@@ -1,0 +1,12 @@
+true
+7
+false
+9
+42
+struct In 16 2
+a off 0 type 0
+b off 8 type 2
+struct Out 32 3
+x off 0 type 2
+i off 8 type 100
+y off 24 type 0

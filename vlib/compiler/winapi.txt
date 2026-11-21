@@ -1,0 +1,8 @@
+GetStdHandle
+WriteFile
+ExitProcess
+CreateFileA
+ReadFile
+CloseHandle
+SetFilePointerEx
+GetCommandLineA

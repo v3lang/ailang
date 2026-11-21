@@ -1,0 +1,186 @@
+# v001 设计说明
+
+## 1. 为什么是解释器
+
+v0.0.1 的目标是"能被读懂的最小实现"，而不是性能。解释器省掉了寄存器分配、
+代码生成、重定位、ELF 写出等一整层工作，却仍然完整覆盖"源码进、程序跑"的闭环。
+因此数据流是：
+
+```
+源码字节 → token 数组 → AST → 遍历执行 → 系统调用输出
+```
+
+## 2. 内存布局（全部在 .bss，静态分配）
+
+| 区域 | 大小 | 说明 |
+|------|------|------|
+| `tok_buf` | 8192 × 24 B = 192 KB | 每条 token：kind / value / len |
+| `node_buf` | 16384 × 40 B = 640 KB | AST arena，节点 5 个 qword：kind,a,b,c,d |
+| `fn_buf` | 128 × 160 B = 20 KB | 函数描述符：name,len,nparams,body,params[8] |
+| `heap_buf` | 32 MiB | 字符串与 `str()` 结果的 bump 分配器 |
+
+字符串一旦生成就不再释放：解释器生命周期短，bump 分配比任何回收策略都简单可靠。
+`rt_alloc` 把请求按 16 字节对齐后推进 `g_heap_cur`，越过 `g_heap_end` 就报
+`out of memory` 并以退出码 2 终止。
+
+## 3. 栈帧模型
+
+每个函数调用分配一个 3856 字节的栈帧（在真实栈上 `sub rsp, FRAMESZ`）：
+
+```
++0   parent frame 指针（当前实现固定为 0：无闭包、无全局作用域）
++8   槽位数
++16  96 个槽，每槽 40 B：name 指针 / name 长度 / 值标签 / 值 / 可变标记
+```
+
+变量查找沿 `g_cur_frame` 链走，先比长度再逐字节比较名字。
+赋值语句 `x = e` 先做查找：找到就检查槽位的"可变标记"，为 0 则报
+`cannot assign to immutable variable`；找不到就在当前帧尾部 `frame_bind` 一个新槽，
+但标记为不可变。因此 `x = 3` 只声明一次，后续修改必须用 `mut x = 3`（或 `mut x := 3`）。
+`x++` / `x--` 走同一条检查，函数参数也按不可变绑定（与 V 语义一致）。
+值统一表示为 `(tag, data)` 二元组：
+
+| tag | 含义 | data |
+|-----|------|------|
+| 0 | int | 整数本身 |
+| 1 | string | 指向 NUL 结尾字符串 |
+| 2 | bool | 0 / 1 |
+
+执行状态用整数返回：`0 OK`、`1 BREAK`、`2 CONTINUE`、`3 RETURN`，
+返回值放在 `g_ret_tag / g_ret_data / g_have_ret`。
+
+## 4. 词法与语法
+
+词法器逐字节扫描，跳过空白与 `//` 注释，识别标识符/关键字（关键字表用
+`(ptr,len,id)` 三元组做线性比较）、整数（十进制与 `0x`）、字符串（转义在
+拷贝时展开）、多字符运算符（`:= == != <= >= && || ++ --`），其余单字符按 ASCII
+直接作为 token kind。
+
+解析器是经典优先级爬升的递归下降：`|| → && → 相等 → 比较 → 加减 → 乘除模 → 一元 → 后缀(.len) → 原子`。
+AST 节点直接写在 `node_buf` 里，用整数下标当指针用，因此不需要回收器。
+
+V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` 两种写法。
+
+## 5. 运行时
+
+- `rt_write` 直接 `syscall 1`；`rt_read_file` 用 `open/read` 把整个文件读进 1 MiB 缓冲。
+- `rt_itoa` / `rt_str_concat` 用 bump 分配器申请结果字符串，`rep movsb` 拷贝。
+- `rt_print_int` / `rt_print_val` 负责按值标签分派输出。
+- 错误统一走 `rt_error`（NUL 结尾消息 + 退出码 2）、`rt_error2`（消息 + `": "` + 片段）、
+  `rt_error3`（消息 + `" at token "` + 序号）。
+
+## 6. 踩过的坑（改代码前请先读）
+
+**a) GAS Intel 语法里 `mov reg, 符号常量` 是"读绝对地址的内存"。**
+`.equ TK_STR, 3` 之后写 `mov rsi, TK_STR`，汇编出来是 `mov 0x3,%rsi`，
+一执行就 SIGSEGV（`si_addr` 恰好等于常量值）。修法：常量后面加 `+0`
+（`mov rsi, TK_STR+0`），或写 `offset TK_STR`，强制走立即数路径。
+本工程对 `vlib/compiler/*.s` 里所有常量操作数统一加了 `+0`。
+
+**b) `+0` 会破坏乘法表达式的运算符优先级。**
+`NODEMAX+0 * NODESZ+0` 实际等于 `NODEMAX + (0*NODESZ) + 0`，于是
+`.zero NODEBYTES` 只分配了 16384 字节，函数表写穿到堆指针上，
+表现为 `t1.v` 报 `undefined function: add`、`fib.v` 报 `out of memory`。
+修法：在 `v001.inc` 里预先算好 `TOKBYTES / NODEBYTES / FNBYTES` 三个常量，
+不再在指令或 `.zero` 里写乘法。
+
+**c) 字符串必须用 `.asciz`，长度要减一。**
+`.ascii` 不会补 NUL，`rt_strlen` 会读穿；`.equ X_len, . - X` 会把结尾 NUL 算进去。
+
+**d) 标签不能和寄存器同名。** 曾用 `sp:` 当标签，和 `sp` 冲突。
+
+**e) `.section .note.GNU-stack` 只能出现在文件末尾。**
+中途插入会把后续代码归到 note 段，链接报 `defined in discarded section`。
+
+**f) `ld` 链接的 freestanding 程序没有 crt0。**
+`_start` 拿到的 `rsp` 就是 argc/argv；不要调用任何 libc 符号。
+
+## 7. AOT 后端（vc.py）
+
+`vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态 ELF；运行时复用 `rt.s`，
+因此生成物同样没有 libc、没有解释器。选择 Python 作为构建工具是为了让
+代码生成逻辑可读可改，它只在编译期运行，不进入产物。
+
+关键约定：
+
+- **值模型**和解释器一致：`(tag,data)`，`tag` 放 `rax`，`data` 放 `rdx`。
+- **栈帧**：`push rbp; mov rbp,rsp; sub rsp,2048`；局部变量占前 64 个 16 字节槽，
+  表达式临时值占后 64 个槽，偏移 `-(16*(slot+1))`，`data` 在高 8 字节。
+- **调用约定**：参数按 `(tag,data)` 放进 `rdi/rsi`、`rdx/rcx`、`r8/r9`，
+  返回值在 `rax/rdx`，所以递归（fib、Ackermann）可以原生跑。
+- **控制流**：`if` / `for` 直接降成 `cmp + jcc`；`break/continue` 用编译期标签栈。
+- **类型检查**：整数运算前显式比较 tag，失败跳统一 `.Ltyperr`（`rt_error`）。
+- **不可变**：编译期查符号表的 `mut` 位，比解释器的运行期检查更早报错。
+- **限制**：最多 3 个参数、每函数 64 个局部变量；超过就报编译错误。
+
+## 8. Windows 端口
+
+解释器的 90% 是纯计算（词法、语法、求值、字符串、整数格式化），只有 I/O 与退出
+和平台相关。因此 `rt.s` 拆成公共运行时 + `rt_linux.s` / `rt_win.s` 两个平台层，
+入口拆成 `start_linux.s`（读 argv）与 `start_win.s`（`GetCommandLineA` 解析）。
+
+设计要点：
+
+- **内部仍用 SysV 约定**：所有模块之间 `rdi/rsi/rdx` 传参、`rax/rdx` 返回值。
+  只有平台层在边界处翻译成 Win64（`rcx/rdx/r8/r9`），并在调用 KERNEL32 前
+  对齐 16 字节、留 32 字节 shadow space。这样 90% 的代码一行都不用改。
+- **PE 怎么来**：Linux 上的 `as` 只出 ELF 目标文件，但 GNU `ld` 带 `i386pep`
+  仿真，能直接把 ELF 目标链成 PE32+；`--stack 8388608` 保证 3856 字节栈帧
+  能递归到千层以上。
+- **导入表**：`rt_win.s` 在 `.winimp` 段里留 8 个 8 字节槽位（GetStdHandle、
+  WriteFile、ExitProcess、CreateFileA、ReadFile、CloseHandle、SetFilePointerEx、
+  GetCommandLineA）。
+  `pewrap.py` 把这些槽位变成 `FirstThunk`，追加 `.vimp` 段存放导入描述符与
+  `IMAGE_IMPORT_BY_NAME`，再把 DataDirectory[1] 指过去。加载器自己填 IAT，
+  并负责 kernel32 的转发解析，运行时不需要 PEB 扫描。
+- **没有 CRT**：入口是 `_start`，直接调 `run_source(path)`；没有 `main`、
+  没有 `__tmainCRTStartup`、没有 C 运行时初始化。
+
+Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（18/18）+
+`tests/run_win_feature_tests.ps1`（4/4）。`start_win.s` 会把 `GetCommandLineA`
+切成完整 `argv[]`，因此 Windows 上 `argc()/arg(n)` 与 Linux 同语义。
+
+## 9. 自举进展
+
+- 解释器/AOT 已支持 `s[i]`（N_INDEX=19）、`argc()`、`arg(n)`、`read_file()`、`chr()`。
+- `examples/vlex.v` 是与汇编词法器逐字节对齐的纯 V 实现；`--tokens` 输出由
+  `tests/compare_tokens.sh` 做全量 diff。
+- 里程碑 3：`examples/vparse.v` 是纯 V 递归下降语法器。汇编版新增 `--ast`
+  作为基准：每个节点一行，子节点先打印、父节点后打印（后缀），函数头为
+  `ast fn <hexname> <nparams>`，参数为 `ast param <hexname>`，字符串为
+  `ast str <len> <hex>`。`tests/compare_ast.sh` 做逐字节 diff。
+- 为让 `i++` 与 `s[i]` 在 AST 中可区分，`N_INC` 保持 19，`N_INDEX` 改为 21；
+  另加只用于打印的 `N_NIL=22`。
+- 语法器不建树：token 被压成 `kind|next|plen|payload` 字符串，按需重新词法，
+  因此不需要数组/结构体；代价是 O(n²) 扫描，当前文件规模可接受。
+- 踩坑：`frame_bind` 原先无条件追加槽位，循环体内 `c := s[i]` 每轮新建同名槽，
+  `frame_lookup` 命中第一个旧槽，导致读到首轮值。现改为先 `frame_lookup_local`
+  命中则覆盖，未命中才追加。
+
+### 里程碑 4：数组、结构体、文件 IO、Windows argv
+
+- **动态数组**：运行时对象 `VT_ARR=3`，payload 指向 24 字节头（len/cap/data），
+  元素 16 字节 `(tag,payload)`。`rt_arr_new/push/get/set` 在 bump 堆上扩容，
+  cap 0→4 后翻倍，旧元素 `rep movsq` 复制。解析侧 `N_ARRAY`、`N_PUSH`，
+  后缀 `parse_postfix` 循环支持 `.len`、`.push(...)`、字段、下标。
+- **结构体**：schema 表与对象内存分离。对象 tag=`100+schema_id`，payload 指向
+  **纯字段区，无隐藏头**；字段按 C 规则顺序排列、自然对齐，总大小按最大对齐
+  向上取整。schema 项 576 B，字段项 32 B。`structs.s` 提供
+  `struct_find/struct_field/struct_dump_all`；`N_STRUCT/N_FINIT/N_FIELD` 负责
+  字面量、初始化、字段读；`N_SET` 处理字段与下标写。
+- **两个结构体 bug**：`FIELDSZ` 必须是 32（4 个 qword），24 会让第一字段的
+  type 与第二字段的 name 重叠；`ID {` 只有在 `struct_find` 命中时才按结构体
+  字面量解析，否则会吞掉 `if k < b {` 的块。
+- **文件 IO**：`rt_write_file` Linux 用 `open/write/close`（577 覆盖、1089 追加、
+  mode 0644）；Windows 用 `CreateFileA/WriteFile/CloseHandle`，追加时
+  `OPEN_ALWAYS + SetFilePointerEx(FILE_END)`，覆盖时 `CREATE_ALWAYS`。
+  内置分派按名字长度 10/11 接 `write_file`/`append_file`。
+- **Windows argv**：`start_win.s` 把命令行切成 `win_argp[]`，写 `g_argc/g_argv`；
+  `arg(0)=exe`、`arg(1)=source`、`arg(2)+` 用户参数，并解析 `--tokens/--ast`。
+
+## 10. 扩展路线
+
+1. 补齐容器：`map`、切片 `a[start..end]`、类型化数组 `[]int{}`、`<<`。
+2. 补齐结构体：位置初始化、结构体作为参数/返回值、数组字段、方法。
+3. 增加全局作用域：`parent = 0` 的帧改成全局帧即可。
+4. 真正的编译后端：把 AST 直接降到 x86-64，输出 ELF，替掉 eval.s。

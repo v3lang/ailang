@@ -1,0 +1,17 @@
+# build outputs
+/bin/
+*.o
+*.obj
+*.exe.tmp
+
+# generated test artifacts
+/tests/features/out.txt
+/tests/tmp/
+/out.txt
+
+# local scratch
+*.tar.gz
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

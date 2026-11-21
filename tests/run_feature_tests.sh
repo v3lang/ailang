@@ -1,0 +1,30 @@
+#!/bin/bash
+# 里程碑 4 功能回归：动态数组、结构体、文件 IO、argv。
+set -u
+cd "$(dirname "$0")/.." || exit 1
+exe=./bin/v001
+fail=0
+for name in array struct fileio; do
+	$exe "tests/features/$name.v" > /tmp/v001_feat_$name.txt 2>&1
+	rc=$?
+	if [ "$rc" -ne 0 ] || ! cmp -s "/tmp/v001_feat_$name.txt" "tests/features/$name.out"; then
+		echo "FAIL  $name (rc=$rc)"
+		diff "tests/features/$name.out" "/tmp/v001_feat_$name.txt" | head -5
+		fail=$((fail + 1))
+	else
+		echo "PASS  $name"
+	fi
+done
+$exe tests/features/args.v alpha beta > /tmp/v001_feat_args.txt 2>&1
+rc=$?
+if [ "$rc" -ne 0 ] || ! cmp -s /tmp/v001_feat_args.txt tests/features/args.out; then
+	echo "FAIL  args (rc=$rc)"
+	diff tests/features/args.out /tmp/v001_feat_args.txt | head -5
+	fail=$((fail + 1))
+else
+	echo "PASS  args"
+fi
+if [ "$fail" -eq 0 ]; then
+	echo "4 passed, 0 failed (arrays / structs / file IO / argv)"
+fi
+exit "$fail"
