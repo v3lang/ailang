@@ -1,0 +1,16 @@
+fn main() {
+	println(i8(127))
+	println(i8(-128))
+	println(i16(-32768))
+	println(i32(-2147483648))
+	println(i64(42))
+	println(u8(255))
+	println(u16(65535))
+	println(u32(4294967295))
+	println(u64(-1))
+	println(i16(2) + i32(3))
+	println(u8(5) + u16(6))
+	println(bool(0))
+	println(byte(65))
+	println(rune(97))
+}

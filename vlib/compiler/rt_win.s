@@ -29,6 +29,8 @@ __imp_GetCommandLineA: .quad 0
 .section .bss
 .globl g_stdout
 g_stdout:   .zero 8
+.globl g_stderr
+g_stderr:   .zero 8
 g_written:  .zero 8
 g_nread:    .zero 8
 
@@ -43,6 +45,9 @@ rt_wininit:
     mov ecx, -11                    /* STD_OUTPUT_HANDLE */
     call qword ptr [rip + __imp_GetStdHandle]
     mov qword ptr [rip + g_stdout], rax
+    mov ecx, -12                    /* STD_ERROR_HANDLE */
+    call qword ptr [rip + __imp_GetStdHandle]
+    mov qword ptr [rip + g_stderr], rax
     mov rsp, rbp
     pop rbp
     ret
@@ -65,6 +70,26 @@ rt_write:
     mov rsp, rbp
     pop rbp
 .Lw_done:
+    ret
+
+/* write to stderr; same ABI as rt_write */
+.globl rt_write_err
+rt_write_err:
+    test rsi, rsi
+    jz .Lwe_done
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 0x30
+    mov r8, rsi
+    mov rdx, rdi
+    mov rcx, qword ptr [rip + g_stderr]
+    lea r9, [rip + g_written]
+    mov qword ptr [rsp + 0x20], 0
+    call qword ptr [rip + __imp_WriteFile]
+    mov rsp, rbp
+    pop rbp
+.Lwe_done:
     ret
 
 /* ---------------- exit: rdi=code ---------------------------------- */
@@ -176,7 +201,7 @@ rt_write_file:
     pop rbp
     ret
 .Lwf_fail:
-    lea rdi, [rip + msg_no_file]
+    lea rdi, [rip + msg_open_file]
     call rt_error
 
 .section .note.GNU-stack,"",@progbits

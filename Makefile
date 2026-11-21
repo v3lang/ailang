@@ -3,20 +3,23 @@ AS      = as
 LD      = ld
 ASFLAGS = --64 -I vlib/compiler
 LDFLAGS =
-MODULES = data rt rt_linux lexer parser eval main start_linux
+MODULES = data rt rt_linux lexer parser structs astdump eval main start_linux
 OBJDIR  = bin/obj
+POSIX_INC = vlib/compiler/rt_posix.inc
+MSG_INC = vlib/compiler/messages.inc
+RT_NUM_INC = vlib/compiler/rt_num.inc
 OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc.sh
 
-.PHONY: all clean test run tokens aot win
+.PHONY: all clean test run tokens aot vgen win bsd macos
 
 all: $(BIN)
 
 $(BIN): $(OBJ)
 	$(LD) $(LDFLAGS) -o $@ $(OBJ)
 
-$(OBJDIR)/%.o: vlib/compiler/%.s vlib/compiler/v001.inc | $(OBJDIR)
+$(OBJDIR)/%.o: vlib/compiler/%.s vlib/compiler/v001.inc $(POSIX_INC) $(MSG_INC) $(RT_NUM_INC) | $(OBJDIR)
 	$(AS) $(ASFLAGS) -o $@ $<
 
 $(OBJDIR):
@@ -28,9 +31,24 @@ test: $(BIN)
 	./tests/compare_tokens.sh
 	./tests/compare_ast.sh
 	./tests/run_feature_tests.sh
+	./tests/run_negative_tests.sh
+	./tests/run_vgen_tests.sh
+	./tests/run_platform_tests.sh
+	./tests/run_message_tests.sh
 
 win: $(BIN)
 	./build_win.sh
+
+bsd:
+	./build_bsd.sh
+
+macos:
+	./build_macos.sh
+
+vgen: $(BIN)
+	python3 vlib/compiler/vc.py examples/vgen.v > bin/vgen.s
+	$(AS) $(ASFLAGS) -o bin/vgen.o bin/vgen.s
+	$(LD) -o bin/vgen bin/vgen.o $(OBJDIR)/rt.o $(OBJDIR)/rt_linux.o $(OBJDIR)/data.o
 
 aot: $(BIN)
 	$(VCC) examples/hello.v bin/hello

@@ -6,7 +6,6 @@
 .include "v001.inc"
 
 .section .rodata
-msg_nomain:  .asciz "no fn main() found"
 name_main:   .asciz "main"
 
 .text

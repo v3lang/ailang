@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 mkdir -p bin/aot
 pass=0
 fail=0
-for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42; do
+for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint; do
 	src="tests/cases/$name.v"
 	out="bin/aot/$name"
 	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then
@@ -31,7 +31,7 @@ for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42; do
 done
 
 # milestone 5: arrays, structs and file IO through the AOT backend
-for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v; do
+for src in tests/features/array.v tests/features/struct_aot.v tests/features/struct_types.v tests/features/float_types.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v; do
 	name=$(basename "$src" .v)
 	out="bin/aot/feat_$name"
 	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then
@@ -54,6 +54,25 @@ for src in tests/features/array.v tests/features/struct_aot.v tests/features/fil
 		fail=$((fail + 1))
 	fi
 done
+
+# argv semantics must match the interpreter exactly: arg(0)=program, arg(1)=source,
+# arg(2) and later are user arguments.
+if vlib/compiler/vcc.sh tests/features/args.v bin/aot/args >/dev/null 2>&1; then
+	want=$("./bin/v001" tests/features/args.v alpha beta 2>&1)
+	want_rc=$?
+	got=$(bin/aot/args alpha beta 2>&1)
+	got_rc=$?
+	if [ "$got" = "$want" ] && [ "$got_rc" -eq "$want_rc" ]; then
+		printf 'PASS  %-8s rc=%s\n' "args" "$got_rc"
+		pass=$((pass + 1))
+	else
+		printf 'FAIL  %-8s argv mismatch (want rc=%s got rc=%s)\n' "args" "$want_rc" "$got_rc"
+		fail=$((fail + 1))
+	fi
+else
+	printf 'FAIL  %-8s compile error\n' "args"
+	fail=$((fail + 1))
+fi
 
 # immutability must be rejected at compile time
 if vlib/compiler/vcc.sh tests/cases/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then

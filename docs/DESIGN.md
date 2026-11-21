@@ -63,7 +63,11 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 
 ## 5. 运行时
 
-- `rt_write` 直接 `syscall 1`；`rt_read_file` 用 `open/read` 把整个文件读进 1 MiB 缓冲。
+- `rt_write` 走平台 `SYS_WRITE`；`rt_read_file` 用平台 `SYS_OPEN/SYS_READ` 把整个文件
+  读进 1 MiB 缓冲，读满后 NUL 终止（超过 1 MiB 会截断）。
+- 所有面向用户的诊断文本集中在 `messages.inc`，由 `rt.s` include；模块只引用
+  `msg_*` 符号。AOT 前端 `vc.py` 启动时解析同一个文件的 `.asciz`，通过
+  `V001_MESSAGES` 可切换到翻译目录。翻译时替换 `.asciz` 内容而不改符号名，详见 `i18n.md`。
 - `rt_itoa` / `rt_str_concat` 用 bump 分配器申请结果字符串，`rep movsb` 拷贝。
 - `rt_print_int` / `rt_print_val` 负责按值标签分派输出。
 - 错误统一走 `rt_error`（NUL 结尾消息 + 退出码 2）、`rt_error2`（消息 + `": "` + 片段）、
@@ -97,8 +101,9 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 
 ## 7. AOT 后端（vc.py）
 
-`vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态 ELF；运行时复用 `rt.s`，
-因此生成物同样没有 libc、没有解释器。选择 Python 作为构建工具是为了让
+`vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态可执行文件；运行时复用
+平台运行时（Linux/BSD 为 `rt_posix.inc` + 平台配置头），因此生成物同样没有 libc、
+没有解释器。选择 Python 作为构建工具是为了让
 代码生成逻辑可读可改，它只在编译期运行，不进入产物。
 
 关键约定：
@@ -117,10 +122,41 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   `structs.s`，也不需要 schema 表。嵌套结构体初始化/赋值用 `rep movsb` 内联复制。
   `write_file/append_file` 直接调 `rt_write_file`。
 
-## 8. Windows 端口
+## 8. POSIX 平台层：Linux / BSD / macOS
+
+原先 Linux 的 `rt_linux.s` 同时承担“共享文件 IO”和“Linux 常量”，BSD/macOS 若复制
+一份就会产生三套会漂移的实现。现在拆成：
+
+```text
+rt_posix.inc     共享逻辑：rt_write / rt_write_err / rt_write_file /
+                 rt_exit / rt_read_file，错误分支调用 CHECK_ERR
+rt_linux.s       常量 + CHECK_ERR = test rax,rax; js
+rt_bsd.s         常量 + CHECK_ERR = jc
+rt_darwin.s      常量 + CHECK_ERR = jc
+```
+
+平台头只定义 `SYS_READ/SYS_WRITE/SYS_OPEN/SYS_CLOSE/SYS_EXIT`、
+`OPEN_TRUNC_FLAGS/OPEN_APPEND_FLAGS` 和 `CHECK_ERR`，然后 include 主体。
+
+**Linux 错误判定必须显式 `test rax, rax`。** `syscall` 返回后 RFLAGS 仍是用户态
+调用前的值，内核不会因为 `rax` 是负 errno 就设置 SF。曾只写 `js`，导致 `open`
+成功返回 fd、`read` 成功返回字节数后仍跳错误分支，19 个解释器用例全报
+`cannot read file`。BSD/Darwin 用 CF 表示错误，`jc` 不受影响。
+
+**BSD** 与 Linux 同为 ELF64 + SysV，差异是 syscall 编号（read/write/open/close/exit
+= 3/4/5/6/1）和 `open` 标志（1537/521）。`start_bsd.s` 直接 include
+`start_linux.s`，因为两者的启动栈都是 `[rsp]=argc`、`[rsp+8]=argv[]`。
+
+**macOS** 也是 x86-64 + SysV，但格式是 Mach-O，syscall 带 `0x2000000` 前缀，
+段名为 `__TEXT,__text` / `__TEXT,__const` / `__DATA,__data` / `__DATA,__bss`。
+`machofix.py` 在链接前展开 `.include`、删除 `.note.GNU-stack`、改段名；
+`start_darwin.s` 提供 `_start`。链接用 `ld -arch x86_64 -e _start -no_pie`，
+不链接 libSystem。详见 [platforms.md](platforms.md)。
+
+## 9. Windows 端口
 
 解释器的 90% 是纯计算（词法、语法、求值、字符串、整数格式化），只有 I/O 与退出
-和平台相关。因此 `rt.s` 拆成公共运行时 + `rt_linux.s` / `rt_win.s` 两个平台层，
+和平台相关。因此 `rt.s` 拆成公共运行时 + `rt_linux.s`（POSIX 主体）/ `rt_win.s` 两个平台层，
 入口拆成 `start_linux.s`（读 argv）与 `start_win.s`（`GetCommandLineA` 解析）。
 
 设计要点：
@@ -140,11 +176,11 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - **没有 CRT**：入口是 `_start`，直接调 `run_source(path)`；没有 `main`、
   没有 `__tmainCRTStartup`、没有 C 运行时初始化。
 
-Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（18/18）+
-`tests/run_win_feature_tests.ps1`（4/4）。`start_win.s` 会把 `GetCommandLineA`
+Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（19/19）+
+`tests/run_win_feature_tests.ps1`（6/6）。`start_win.s` 会把 `GetCommandLineA`
 切成完整 `argv[]`，因此 Windows 上 `argc()/arg(n)` 与 Linux 同语义。
 
-## 9. 自举进展
+## 10. 自举进展
 
 - 解释器/AOT 已支持 `s[i]`（N_INDEX=19）、`argc()`、`arg(n)`、`read_file()`、`chr()`。
 - `examples/vlex.v` 是与汇编词法器逐字节对齐的纯 V 实现；`--tokens` 输出由
@@ -181,8 +217,35 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（1
   内置分派按名字长度 10/11 接 `write_file`/`append_file`。
 - **Windows argv**：`start_win.s` 把命令行切成 `win_argp[]`，写 `g_argc/g_argv`；
   `arg(0)=exe`、`arg(1)=source`、`arg(2)+` 用户参数，并解析 `--tokens/--ast`。
+  AOT 产物通过 `rt_argv_prepare` 在 index 1 插入编译期源路径，使 `argc()/arg(n)`
+  在解释器、AOT 和 `vgen` 产物中完全一致。
 
-## 10. 扩展路线
+### 里程碑 6：`vgen.v` 代码生成器与自举
+
+- **不做 AST 复用**：`vparse.v --ast` 的后缀文本不含数组/结构体节点，无法覆盖
+  里程碑 5。`vgen.v` 自带单遍递归下降解析器，边解析边生成 GAS Intel 汇编。
+- **同 ABI**：值约定 tag=`rax`、data=`rdx`；参数 `rdi/rsi`、`rdx/rcx`、`r8/r9`；
+  帧 2048 B；局部 tag 在 `[rbp-16*(i+1)]`、data 在 `+8`；返回标签
+  `.Lretg_<fn>`。生成的 `.s` 与 `vc.py` 的输出走同一套 `rt.o/rt_linux.o/data.o`。
+- **状态布局**：代码生成器状态放在扁平数组 `g`，`g[0]` 标签、`g[1]` 字符串计数、
+  `g[2]` 变量计数、`g[3]` 结构体计数、`g[4]` 字段计数、`g[5]` 循环深度、
+  `g[6]` 当前函数、`g[8]` 解析位置、`g[9]` 输出汇编行、`g[10..13]` 临时参数；
+  变量 64+3i，结构体 256+5i，字段 336+4i，字符串 1024+2i，循环 3072+3i，
+  函数返回类型 3584+2i。`fillg(g, 4096)`。
+- **3 参数上限**：V 0.0.1 的 AOT 只支持 3 个参数，因此 `parse_*` 统一压成
+  `src,p,g`，名字/sid/mut/循环 end 通过 `g[10..13]` 传递。
+- **类型传播**：函数参数的类型名必须写入变量表（早前误登记为空串，导致
+  `s[i]` 生成 `rt_arr_get`）；函数返回类型存 3584 表，调用表达式返回该类型。
+  未知类型的 `x[i]`、`.len` 在运行期分派：tag=1 走逐字节字符串，tag=3 走
+  `rt_arr_get`/数组头，否则 `type mismatch`。
+- **修掉的 bug**：`a[i] = v` 原先从基名开始解析下标表达式，实际生成
+  `a[a[i]] = v`；改为先 `t_next` 跳过基名。字符串池 608 与循环标签 864 重叠
+  改为 1024/3072；`vc.py` 不支持 `[]string` 参数、`mut` 参数、前向声明。
+- **自举不动点**：`vgen` 编译 `vgen.v` 得到 `vgen2`，`vgen2` 再编译得到
+  `vgen3`，`vgen2.s` 与 `vgen3.s` 逐字节相同；`vgen3` 编译 `hello.v` 输出与
+  解释器一致。`tests/run_vgen_tests.sh` 覆盖 15 个源码用例和三个阶段。
+
+## 11. 扩展路线
 
 1. 补齐容器：`map`、切片 `a[start..end]`、类型化数组 `[]int{}`、`<<`。
 2. 补齐结构体：位置初始化、结构体作为参数/返回值、数组字段、方法。

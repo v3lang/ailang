@@ -6,33 +6,13 @@
  * ===================================================================== */
 .intel_syntax noprefix
 .include "v001.inc"
+.include "messages.inc"
 
 .section .rodata
-err_prefix:     .asciz "v0.0.1: error: "
-.equ err_prefix_len, . - err_prefix - 1
-nl:             .asciz "\n"
-.equ nl_len, . - nl - 1
-sp_text:        .asciz " "
-.equ sp_len, . - sp_text - 1
 true_s:         .asciz "true"
 .equ true_len, . - true_s - 1
 false_s:        .asciz "false"
 .equ false_len, . - false_s - 1
-msg_arrbnd:  .asciz "array index out of range"
-msg_oom:        .asciz "out of memory"
-msg_undef_var:  .asciz "undefined variable"
-msg_bad_type:   .asciz "type mismatch"
-msg_div0:       .asciz "division by zero"
-msg_undef_fn:   .asciz "undefined function"
-.globl msg_immut
-msg_immut:      .asciz "cannot assign to immutable variable"
-msg_argc:       .asciz "wrong number of arguments"
-msg_badcond:    .asciz "condition must be bool"
-.globl msg_no_file
-msg_no_file:    .asciz "cannot open source file"
-msg_argidx:     .asciz "argument index out of range"
-msg_argc_main:  .asciz "usage: v001 <file.v> [--tokens] [--ast]"
-msg_not_fn:     .asciz "not an int"
 
 .text
 /* ---------------- init: set up heap + AST arena ---------------- */
@@ -71,6 +51,55 @@ rt_arg:
 .La_bad:
     lea rdi, [rip + msg_argidx]
     call rt_error
+
+/* AOT binaries receive the source path on the command line in the interpreter,
+ * but the native process only sees program + user args.  Insert it at index 1
+ * so argc()/arg(n) have identical semantics in every execution mode.
+ * rdi = source path string */
+.globl rt_argv_prepare
+rt_argv_prepare:
+    mov r8, rdi
+    mov r9, qword ptr [rip + g_argc]
+    cmp r9, 63
+    ja .Lap_toomany
+    lea r10, [rip + g_argv_synth]
+    mov rax, qword ptr [rip + g_argv]
+    mov rax, qword ptr [rax]
+    mov qword ptr [r10], rax
+    mov qword ptr [r10 + 8], r8
+    mov rcx, 1
+.Lap_loop:
+    cmp rcx, r9
+    jae .Lap_done
+    mov rax, qword ptr [rip + g_argv]
+    mov rax, qword ptr [rax + rcx*8]
+    lea rdx, [rcx + 1]
+    mov qword ptr [r10 + rdx*8], rax
+    inc rcx
+    jmp .Lap_loop
+.Lap_done:
+    lea rax, [r9 + 1]
+    mov qword ptr [rip + g_argc], rax
+    mov qword ptr [rip + g_argv], r10
+    ret
+.Lap_toomany:
+    lea rdi, [rip + msg_toomanyargs]
+    call rt_error
+
+/* ---------------- stderr line: rdi=zero-terminated string ---------- */
+.globl rt_eprintln
+rt_eprintln:
+    push rbx
+    mov rbx, rdi
+    call rt_strlen
+    mov rsi, rax
+    mov rdi, rbx
+    call rt_write_err
+    lea rdi, [rip + nl]
+    mov rsi, nl_len
+    call rt_write_err
+    pop rbx
+    ret
 
 .globl rt_alloc
 rt_alloc:
@@ -216,6 +245,43 @@ rt_str_eq_len:
     xor eax, eax
     ret
 
+
+/* rdi=unsigned 64-bit -> rax=decimal string */
+.globl rt_uitoa
+rt_uitoa:
+    push rbx
+    push r12
+    push r13
+    sub rsp, 32
+    mov rax, rdi
+    lea rbx, [rsp + 31]
+    mov byte ptr [rbx], 0
+    mov rcx, 10
+.Lu_digits:
+    xor rdx, rdx
+    div rcx
+    add dl, 48
+    dec rbx
+    mov byte ptr [rbx], dl
+    test rax, rax
+    jnz .Lu_digits
+    lea r13, [rsp + 31]
+    sub r13, rbx
+    lea rdi, [r13 + 1]
+    call rt_alloc
+    mov qword ptr [rsp], rax
+    mov rdi, rax
+    mov rsi, rbx
+    mov rcx, r13
+    rep movsb
+    mov byte ptr [rdi], 0
+    mov rax, qword ptr [rsp]
+    add rsp, 32
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 /* ---------------- zero-terminated compare: rdi=a rsi=b -> rax 1/0 ---- */
 .globl rt_str_eq
 rt_str_eq:
@@ -336,34 +402,14 @@ rt_print_int:
 .globl rt_print_val
 rt_print_val:
     push rbx
-    mov rbx, rsi
-    cmp rdi, VT_INT+0
-    jne .Lpv_str
-    mov rdi, rbx
-    call rt_print_int
-    pop rbx
-    ret
-.Lpv_str:
-    cmp rdi, VT_STR+0
-    jne .Lpv_bool
+    mov rdi, rdi
+    mov rsi, rsi
+    call rt_value_str
+    mov rbx, rax
     mov rdi, rbx
     call rt_strlen
     mov rsi, rax
     mov rdi, rbx
-    call rt_write
-    pop rbx
-    ret
-.Lpv_bool:
-    test rbx, rbx
-    jz .Lpv_false
-    lea rdi, [rip + true_s]
-    mov rsi, true_len
-    call rt_write
-    pop rbx
-    ret
-.Lpv_false:
-    lea rdi, [rip + false_s]
-    mov rsi, false_len
     call rt_write
     pop rbx
     ret
@@ -375,15 +421,15 @@ rt_error:
     mov rbx, rdi
     lea rdi, [rip + err_prefix]
     mov rsi, err_prefix_len
-    call rt_write
+    call rt_write_err
     mov rdi, rbx
     call rt_strlen
     mov rsi, rax
     mov rdi, rbx
-    call rt_write
+    call rt_write_err
     lea rdi, [rip + nl]
     mov rsi, nl_len
-    call rt_write
+    call rt_write_err
     mov edi, 2
     call rt_exit
     hlt
@@ -399,61 +445,58 @@ rt_error2:
     mov r13, rdx
     lea rdi, [rip + err_prefix]
     mov rsi, err_prefix_len
-    call rt_write
+    call rt_write_err
     mov rdi, rbx
     call rt_strlen
     mov rsi, rax
     mov rdi, rbx
-    call rt_write
+    call rt_write_err
     lea rdi, [rip + colon]
-    mov rsi, 2
-    call rt_write
+    mov rsi, colon_len
+    call rt_write_err
     mov rsi, r13
     mov rdi, r12
-    call rt_write
+    call rt_write_err
     lea rdi, [rip + nl]
     mov rsi, nl_len
-    call rt_write
+    call rt_write_err
     mov edi, 2
     call rt_exit
     hlt
 
-.section .rodata
-colon: .asciz ": "
-
-
-.text
 /* ---------------- error with token position: rdi=msg rsi=pos --------- */
 .globl rt_error3
 rt_error3:
     push rbx
     push r12
+    push r13
     mov rbx, rdi
     mov r12, rsi
     lea rdi, [rip + err_prefix]
     mov rsi, err_prefix_len
-    call rt_write
+    call rt_write_err
     mov rdi, rbx
     call rt_strlen
     mov rsi, rax
     mov rdi, rbx
-    call rt_write
+    call rt_write_err
     lea rdi, [rip + msg_at_tok]
-    mov esi, 10
-    call rt_write
+    mov esi, msg_at_tok_len
+    call rt_write_err
     mov rdi, r12
-    call rt_print_int
+    call rt_itoa
+    mov r13, rax
+    mov rdi, r13
+    call rt_strlen
+    mov rsi, rax
+    mov rdi, r13
+    call rt_write_err
     lea rdi, [rip + nl]
     mov rsi, nl_len
-    call rt_write
+    call rt_write_err
     mov edi, 2
     call rt_exit
     hlt
-
-.section .rodata
-msg_at_tok: .asciz " at token "
-.equ msg_at_tok_len, . - msg_at_tok - 1
-
 
 /* ---------------- print hex: rdi=value (no allocation) ------------- */
 .text
@@ -489,5 +532,6 @@ rt_print_hex:
     pop rbx
     ret
 
+.include "rt_num.inc"
 .section .note.GNU-stack,"",@progbits
 

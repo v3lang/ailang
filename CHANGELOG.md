@@ -1,11 +1,189 @@
 # Changelog
 
-本项目是 V 语言 0.0.1 版本的汇编实现，目标是 Linux ELF 与 Windows PE 双目标、
-零 libc 依赖，并逐步逼近自举。版本号暂与 `v0.0.1` 保持一致，按里程碑推进。
+本项目是 V 语言 0.0.1 版本的汇编实现，以 Linux ELF 与 Windows PE 为主目标，
+并提供 BSD ELF / macOS Mach-O 实验目标；零 libc 依赖，并逐步逼近自举。0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+0.1.2 把面向用户的诊断文本集中到单一消息目录；
+0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
+0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.1.5] - 2026-11-21
 
 ### Added
+
+- **基本数据类型**：新增 `i8/i16/i32/i64`、`u8/u16/u32/u64`、`f32/f64`
+  值标签，以及 `byte`（`u8` 别名）、`rune`（`i32` 别名）；默认 `int` 保持标签 0。
+- **共享数值运行时** `vlib/compiler/rt_num.inc`：范围检查、标签提升、类型转换、
+  f64 构造/格式化、`rt_bin_op` 统一入口；解释器、AOT、`vgen` 三端调用同一套语义。
+- **浮点字面量与输出**：支持 `1.5` 形式；`f64` 输出 6 位定点并裁尾 0；
+  `nan/inf/-inf` 特殊输出。
+- **结构体标量字段**：三端按 1/2/4/8 字节宽度与对齐读写，`f32` 字段 4 字节存储。
+- 新增 `tests/cases/types.v`、`tests/features/struct_types.v`、
+  `tests/features/float_types.v`；全量回归 154 → 163。
+
+### Verified
+
+- Linux：`make clean && make test` 163/163；`vgen -> vgen2 -> vgen3` 不动点仍通过。
+- Windows：交叉编译 `bin/v001.exe`（52,224 B），PowerShell 解释器 20/20、
+  功能 8/8（含 `struct_types`、`float_types`）。
+- `f64(1.5) + 2`、`u64(-1)`、`i8(127)+i8(1)` 溢出、结构体 `i8..f64` 字段
+  在解释器/AOT/vgen 输出一致。
+
+## [0.1.4] - 2026-11-21
+
+### Added
+
+- **`vgen` 编译期文案接入同一目录**：`examples/vgen.v` 新增 `load_msgs()` /
+  `msg_get()` / `die()` 族函数，启动时解析 `vlib/compiler/messages.inc`，
+  把 key/value 存入 `g[700..1023]` 的 V 侧消息表；约 20 处 `die('...')`
+  改为目录键，生成的 `.Lgmsg_type` 也取 `msg_type`。
+- `vgen` 支持 `--messages <文件> <源文件>`，可在不覆盖默认目录的情况下
+  用翻译版本生成程序；默认仍读取相对仓库根的
+  `vlib/compiler/messages.inc`。
+- `tests/run_message_tests.sh` 增加 4 项：`vgen` 源码目录键检查、无 `main`
+  精确文案、中文参数上限、中文 `msg_type` 汇编输出；消息回归 8 → 12，
+  全量 150 → 154。
+
+### Verified
+
+- Linux：`make test` 154/154；`vgen -> vgen2 -> vgen3` 汇编逐字节不动点
+  与第三阶段编译仍通过。
+- `./bin/vgen --messages <中文目录> four.v` 输出
+  `vgen: 错误: 函数最多支持 3 个参数`；生成的 `hello.s` 含
+  `.Lgmsg_type: .asciz "类型不匹配"`。
+
+## [0.1.3] - 2026-11-21
+
+### Added
+
+- **AOT 编译期文案接入同一目录**：`vc.py` 启动时解析
+  `vlib/compiler/messages.inc` 的 `.asciz`，替换 lexer/parser/codegen 中
+  约 30 处硬编码；`V001_MESSAGES` 可在不改源码的情况下选择翻译目录。
+  AOT 专用条目使用 `{name}` 占位，`undefined variable: x` 由
+  `msg_suffix()` 拼接。
+- `docs/i18n.md` 补充 AOT 目录结构、`V001_MESSAGES` 用法和 8 项验证；
+  `tests/run_message_tests.sh` 增加 AOT 未定义变量、参数上限、usage、
+  目录来源、中文目录切换和生成程序类型错误文案检查，回归 144 → 150。
+
+### Fixed
+
+- **AOT 字符串字面量丢弃非 ASCII 字符**：`escape_asm` 把大于 126 的码点
+  全部替换成 `?`，AOT 程序里的中文/UTF-8 字符串会被破坏；改为保留 Unicode
+  字符（只转义引号、反斜杠、NUL 与控制符）。新增中文 `println` 实测和
+  翻译 `msg_type` 的汇编检查。
+
+### Verified
+
+- Linux：`make test` 150/150；`vgen` 自举不动点和第三阶段仍通过。
+- `V001_MESSAGES` 指向临时中文目录时，AOT 精确输出
+  `vc: error: 变量未定义: x`。
+
+## [0.1.2] - 2026-11-21
+
+### Added
+
+- **诊断消息单一来源**：新增 `vlib/compiler/messages.inc`，把解释器/AOT 运行时
+  所有面向用户的错误文本、`err_prefix`、`colon`、`msg_at_tok`、usage 集中；
+  `rt.s` include 后随 `rt.o` 链接到全部目标，翻译只需替换这一个文件。
+  新增 `docs/i18n.md` 和 `tests/run_message_tests.sh`（2 项），回归 142 → 144。
+
+### Fixed
+
+- **未闭合字符串诊断被拼接**：`msg_badstr` / `msg_bignum` 使用 `.ascii`，相邻
+  字符串没有 NUL，`rt_strlen` 会读穿；改为 `.asciz` 并由消息目录统一管理。
+- **Windows 测试在 PowerShell 5.1 下误报**：`2> file` 会把原生 stderr 包成
+  `NativeCommandError` 记录，导致 8 个诊断用例假失败；改用 `Start-Process`
+  重定向，并给脚本加 UTF-8 BOM（无 BOM 的中文注释会让 5.1 把下一条语句并入
+  注释）。PS 5.1 与 PS 7 均为 25/25。
+
+### Verified
+
+- Linux：`make test` 144/144；`bin/v001` / AOT / `vgen` / Windows PE 均从
+  `rt.o` 链接同一份消息目录。
+
+## [0.1.1] - 2026-11-21
+
+### Added
+
+- **Unix / BSD / macOS 兼容层**：运行时拆成共享主体 `rt_posix.inc` 加薄平台配置
+  `rt_linux.s` / `rt_bsd.s` / `rt_darwin.s`。BSD 使用 syscall 3/4/5/6/1 与
+  `open` 标志 1537/521，Darwin 使用 `0x200000x` 与同样的 BSD 标志；错误判定
+  分别使用 `jc`（BSD/Darwin）和 `test rax,rax; js`（Linux）。
+- **BSD 构建链**：新增 `build_bsd.sh`、`start_bsd.s`；在 Linux 上用 GNU as/ld
+  交叉汇编并静态链接 `bin/v001-bsd`。
+- **macOS 实验构建链**：新增 `start_darwin.s`、`machofix.py`、`build_macos.sh`；
+  将 ELF/GAS 文本转换为 Mach-O 段名，使用 `clang` + `ld -e _start` 链接，
+  不依赖 libSystem。macOS 目标仅标记为实验性。
+- **AOT 目标选择**：`vcc.sh` 读取 `V001_TARGET=linux|bsd|darwin`，BSD AOT 已
+  实际链接为静态 ELF；Darwin AOT 走 Mach-O 转换后链接。
+- **平台专项测试**：新增 `tests/run_platform_tests.sh` 6 项，覆盖脚本语法、
+  BSD 静态 ELF、BSD syscall 编号与 CF 分支、BSD AOT、Mach-O 文本转换；已接入
+  `make test`，回归总数 136 → 142。
+- `docs/platforms.md`：记录 ABI/syscall/`open` 标志矩阵、构建命令、macOS
+  未验证项与真机验证清单；README/DESIGN 同步平台说明。
+
+### Fixed
+
+- **Linux `CHECK_ERR` 误用裸 `js`**：`syscall` 返回后 RFLAGS 不会按 `rax`
+  的负 errno 自动置 SF，导致成功的 `open`/`read` 仍跳错误分支，所有解释器用例
+  报 `cannot read file`。改为 `test rax, rax; js` 后恢复 142 项全过。
+- **1 MiB 文件读取越界**：`rt_read_file` 只申请 1 MiB 缓冲，读满后仍写 NUL
+  终止符，恰好越界 1 字节；改为申请 1 MiB + 1，读取上限仍为 1 MiB。
+
+### Verified
+
+- Linux：`make clean && make` 成功，`make test` 142/142。
+- BSD：`bin/v001-bsd`、`bin/hello-bsd` 均为静态 x86-64 ELF；`objdump` 确认
+  BSD syscall 编号和 `jb`（CF）错误分支。
+- macOS：仅完成文本转换和脚本静态检查；本仓库没有 clang/ld64/macOS 环境，
+  Mach-O 汇编、链接、签名、运行均未验证。
+
+### Planned
+
+- 模块/`import`、`map`、进程执行、动态堆扩容。
+
+
+## [0.1.0] - 2026-11-21
+
+首个稳定审计版本：在里程碑 6 的基础上做了一次全量代码/示例/测试审计，
+修正解释器、AOT、`vgen` 与构建脚本中的一致性缺陷。
+
+### Fixed
+
+- **干净构建**：`Makefile` 的模块列表漏掉 `structs.s`、`astdump.s`，导致
+  `make clean && make` 在链接阶段失败；现已与 `build.sh` 对齐。
+- **三段式 `for`**：解释器无法解析 post 的 `i++`/`i--`；`vgen` 把 post 当成
+  循环体第一条语句，并在解析完循环体后才读 post；现在 post 在体前解析、体后发射，
+  `continue` 跳到 post 标签。三个后端都把 `for i := ...` 的初始化变量设为可变。
+- **`arg(n)` 一致性**：AOT 产物原先只有 program+用户参数，`arg(2)` 与解释器不一致；
+  新增 `rt_argv_prepare`，在 index 1 插入编译期源路径，使解释器/AOT/`vgen`
+  统一为 `arg(0)=程序`、`arg(1)=源文件`、`arg(2)+=用户参数`。
+- **多维下标赋值**：`vgen` 原先只支持一层 `a[i] = v`，`m[0][1] = 9` 会被当作
+  表达式并报语法错误；现在 `looks_index_assign` 与 `parse_index_assign` 支持
+  任意深度的连续下标，并在运行期检查中间元素必须是数组。
+- **`vgen` 三段式 `for` 的后置代码**：先解析 post 到临时输出数组，循环体结束后
+  再发射，避免 post 静默丢失或重复执行。
+- **诊断输出**：`rt_error/2/3` 改走 fd 2；新增 `rt_write_err`、`eprintln(s)`
+  内置函数（解释器/AOT/`vgen` 均支持），`vgen` 的编译错误不再污染 stdout 汇编。
+- **文件错误文案**：读失败统一 `cannot read file`，写失败统一 `cannot open file`。
+- **容量保护**：`vgen` 对 64 局部变量、16 结构体、64 字段、1024 字符串、
+  170 层循环、256 个函数返回类型、3 个参数给出明确编译期错误，避免越界覆盖
+  字符串池/结构体表。
+- **Windows 运行时**：新增 `g_stderr` 与 `rt_write_err`，错误输出与 Linux 对齐。
+
+### Added
+
+- `tests/features/for_c.v`：三段式 for、break/continue、嵌套循环。
+- `tests/features/multi_index.v`：二维/多维数组读写、`a[i][j] = v`。
+- `tests/cases/eprint.v`：stderr 行输出。
+- `tests/run_negative_tests.sh`：7 项负例，断言诊断只进 stderr、stdout 不混入，
+  并覆盖 vgen 无 `fn main`、65 局部变量、4 参数、AOT 4 参数的编译失败路径。
+- AOT/vgen 回归加入 args、for_c、multi_index、eprint；解释器 19、AOT 20、
+  token 33、AST 30、功能 6、负例 9、vgen 21 项。
+- `examples/advanced/for_c.v`、`multi_index.v`、`args.v`、`string_ops.v`。
+- Windows 测试脚本改为分离捕获 stdout/stderr，再按固定顺序比较，避免
+  PowerShell `2>&1` 不保证原生写顺序导致 `eprint` 偶发失败；功能脚本扩到 6 项。
+
+### 里程碑 5–6 详细记录
 
 - **里程碑 5：AOT 后端支持数组与结构体**。
   - 动态数组：`[]` 字面量、`.len`、`a[i]` 读/写、`a.push()`，降成
@@ -16,10 +194,21 @@
   - 新增 AOT 功能回归 `tests/features/array.v`、`struct_aot.v`、`fileio.v`，
     AOT 用例从 13 项增至 16 项。
 
-### Planned
+- **里程碑 6：V 写的代码生成器与自举**。
+  - `examples/vgen.v` 用纯 V 读取 `.v` 源码，生成与 `vc.py` 同 ABI 的 GAS
+    Intel 汇编；链接 `rt.o + rt_linux.o + data.o` 后得到零 libc 独立 ELF。
+  - 自带单遍递归下降解析器，覆盖里程碑 5 的数组、C 布局结构体、
+    `write_file/append_file`；不依赖 `vparse.v --ast`。
+  - 字符串参数类型、函数返回值类型进入代码生成器的类型表；未知类型下标与
+    `.len` 在运行期按 tag 分派（字符串/数组），不再一律按数组处理。
+  - 修复 `a[i] = v` 漏跳过基名、把整个 `a[i]` 当索引的 bug；修复后
+    `a[0]=9` 才真正写到 0 号元素。
+  - 修复函数参数类型被登记为空串、导致 `s[i]` 生成 `rt_arr_get` 的问题。
+  - 自举达到不动点：`vgen` 生成 `vgen2`，`vgen2` 生成 `vgen3`，两份汇编
+    逐字节相同；`vgen3` 可编译 `hello.v`。
+  - 新增 `tests/run_vgen_tests.sh`（17 项，含 15 个源码用例、自举不动点、
+    第三阶段编译），新增 `examples/string_fn.v` 与 `examples/README.md`。
 
-- 用 V 写代码生成器 `vgen.v`，把 AST 落成 GAS 汇编。
-- 模块/`import`、`map`、进程执行、动态堆扩容。
 
 ## [0.0.1] - 2026-11-21
 

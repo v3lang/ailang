@@ -14,9 +14,49 @@ return value in rax/rdx.
 
 from __future__ import annotations
 
+import ast
+import os
+import re
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+# User-facing text lives in messages.inc, shared with the assembly runtime and
+# translated as one file. vc.py only parses the .asciz bodies; symbol names stay
+# stable. V001_MESSAGES lets a translated catalog be selected without editing
+# this source file.
+MESSAGE_FILE = os.environ.get("V001_MESSAGES", "messages.inc")
+
+
+def load_messages() -> Dict[str, str]:
+    selected = Path(MESSAGE_FILE)
+    path = selected if selected.is_absolute() else Path(__file__).resolve().with_name(MESSAGE_FILE)
+    catalog: Dict[str, str] = {}
+    pattern = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*):\s*\.asciz\s+("(?:\\.|[^"\\])*")\s*$')
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = pattern.match(line)
+        if m:
+            catalog[m.group(1)] = ast.literal_eval(m.group(2))
+    required = ("vc_prefix", "msg_usage_vc", "msg_aot_expected", "msg_undef_var")
+    missing = [key for key in required if key not in catalog]
+    if missing:
+        raise RuntimeError(f"message catalog {path} is missing: {', '.join(missing)}")
+    return catalog
+
+
+MESSAGES = load_messages()
+
+
+def msg(key: str, **kwargs: object) -> str:
+    """Return a catalog entry, optionally filling {name} placeholders."""
+    text = MESSAGES[key]
+    return text.format(**kwargs) if kwargs else text
+
+
+def msg_suffix(key: str, value: object) -> str:
+    """Compose a shared prefix with a runtime value, e.g. 'undefined variable: x'."""
+    return msg(key) + msg("colon") + str(value)
 
 FRAME_SLOTS = 64        # locals per function
 TEMP_SLOTS = 64         # expression temporaries per frame
@@ -36,6 +76,14 @@ class Tok:
     kind: str
     val: object
     pos: int
+    digits: int = 0
+
+TYPE_TAGS = {
+    "int": 0, "string": 1, "bool": 2,
+    "i8": 10, "i16": 11, "i32": 12, "i64": 13,
+    "u8": 14, "u16": 15, "u32": 16, "u64": 17,
+    "f32": 18, "f64": 19, "byte": 14, "rune": 12,
+}
 
 
 def lex(src: str) -> List[Tok]:
@@ -67,7 +115,7 @@ def lex(src: str) -> List[Tok]:
                 buf.append(ch)
                 i += 1
             if i >= n:
-                raise ValueError("unterminated string")
+                raise ValueError(msg("msg_badstr"))
             i += 1
             toks.append(Tok("str", "".join(buf), i))
             continue
@@ -82,7 +130,8 @@ def lex(src: str) -> List[Tok]:
                 while i < n and src[i].isdigit():
                     i += 1
                 value = int(src[start:i], 10)
-            toks.append(Tok("int", value, start))
+            raw = src[start:i]
+            toks.append(Tok("int", value, start, len(raw) if not raw.lower().startswith("0x") else 0))
             continue
         if c.isalpha() or c == "_":
             start = i
@@ -122,7 +171,7 @@ class Parser:
 
     def take(self, kind: str, val: Optional[str] = None) -> Tok:
         if not self.at(kind, val):
-            raise ValueError(f"expected {val or kind}, got {self.cur().val!r}")
+            raise ValueError(msg("msg_aot_expected", expected=(val or kind), got=repr(self.cur().val)))
         tok = self.cur()
         self.pos += 1
         return tok
@@ -173,7 +222,7 @@ class Parser:
         stmts: List[list] = []
         while not self.at("p", "}"):
             if self.at("eof"):
-                raise ValueError("unexpected EOF in block")
+                raise ValueError(msg("msg_aot_eof"))
             stmts.append(self.parse_stmt())
         self.take_p("}")
         return stmts
@@ -195,6 +244,9 @@ class Parser:
             if self.at("p", "{"):
                 return ("for", None, ("bool", True), None, self.parse_block())
             first = self.parse_simple()
+            if first[0] == "vardecl":
+                # The induction variable of a three-part for must be mutable.
+                first = ("vardecl", first[1], first[2], True)
             if self.at("p", ";"):
                 self.pos += 1
                 if self.at("p", ";"):
@@ -205,7 +257,7 @@ class Parser:
                 post = self.parse_simple()
                 return ("for", first, cond, post, self.parse_block())
             if first[0] != "expr":
-                raise ValueError("for-condition must be an expression")
+                raise ValueError(msg("msg_aot_forcond"))
             return ("for", None, first[1], None, self.parse_block())
         if self.at("kw", "return"):
             self.pos += 1
@@ -307,7 +359,7 @@ class Parser:
                 name = str(self.take("id").val)
                 if self.at("p", "("):
                     if name != "push":
-                        raise ValueError("only .push() is supported")
+                        raise ValueError(msg("msg_aot_push"))
                     self.pos += 1
                     arg = self.parse_expr()
                     self.take_p(")")
@@ -342,6 +394,11 @@ class Parser:
         tok = self.cur()
         if tok.kind == "int":
             self.pos += 1
+            if (self.pos + 1 < len(self.toks) and self.toks[self.pos].kind == "p"
+                    and self.toks[self.pos].val == "." and self.toks[self.pos + 1].kind == "int"):
+                frac = self.toks[self.pos + 1]
+                self.pos += 2
+                return ("float", int(tok.val), int(frac.val), frac.digits)
             return ("int", int(tok.val))
         if tok.kind == "str":
             self.pos += 1
@@ -376,16 +433,18 @@ class Parser:
             node = self.parse_expr()
             self.take_p(")")
             return node
-        raise ValueError(f"unexpected token {tok.val!r}")
+        raise ValueError(msg("msg_aot_unexpected", token=repr(tok.val)))
 
 
 # ------------------------------------------------------------- codegen
 
 class Codegen:
     def __init__(self, funcs: Dict[str, Tuple[List[str], list]],
-                 structs: Dict[str, List[Tuple[str, str]]]) -> None:
+                 structs: Dict[str, List[Tuple[str, str]]],
+                 source_path: str = "") -> None:
         self.funcs = funcs
         self.struct_defs = structs
+        self.source_path = source_path
         self.struct_ids = {name: i for i, name in enumerate(structs)}
         self.layouts: Dict[str, Tuple[int, int, Dict[str, Tuple[int, str]]]] = {}
         for name, fields in structs.items():
@@ -400,16 +459,19 @@ class Codegen:
 
     # ---- struct layout (must match C / the interpreter) -------------
     def type_size_align(self, t: str) -> Tuple[int, int, str]:
-        if t == "int":
-            return 8, 8, "int"
-        if t == "string":
-            return 8, 8, "string"
-        if t == "bool":
-            return 1, 1, "bool"
+        scalar = {
+            "int": (8, 8), "i8": (1, 1), "i16": (2, 2), "i32": (4, 4), "i64": (8, 8),
+            "u8": (1, 1), "u16": (2, 2), "u32": (4, 4), "u64": (8, 8),
+            "f32": (4, 4), "f64": (8, 8), "bool": (1, 1), "string": (8, 8),
+            "byte": (1, 1), "rune": (4, 4),
+        }
+        if t in scalar:
+            size, align = scalar[t]
+            return size, align, t
         if t in self.layouts:
             size, align, _ = self.layouts[t]
             return size, align, "struct"
-        self.err(f"unknown struct field type: {t}")
+        self.err(msg("msg_aot_fieldtype", type=t))
 
     @staticmethod
     def align_up(v: int, a: int) -> int:
@@ -442,7 +504,7 @@ class Codegen:
                 return None
             _, _, placed = self.layouts[parent]
             if str(node[2]) not in placed:
-                self.err(f"unknown field {node[2]} in struct {parent}")
+                self.err(msg("msg_aot_unknown_field", field=node[2], parent=parent))
             ftype = placed[str(node[2])][1]
             return ftype if ftype in self.layouts else None
         return None
@@ -475,14 +537,14 @@ class Codegen:
 
     def lookup(self, name: str) -> Tuple[int, bool]:
         if name not in self.vars:
-            self.err(f"undefined variable: {name}")
+            self.err(msg_suffix("msg_undef_var", name))
         return self.vars[name]
 
     def declare(self, name: str, mutable: bool) -> int:
         if name in self.vars:
             return self.vars[name][0]
         if len(self.vars) >= FRAME_SLOTS:
-            self.err("AOT: too many local variables")
+            self.err(msg("msg_aot_locals"))
         vid = len(self.vars)
         self.vars[name] = (vid, mutable)
         return vid
@@ -518,6 +580,14 @@ class Codegen:
             self.emit(f"mov edx, {node[1]}")
             self.tagged(d, 0)
             self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        elif kind == "float":
+            self.emit(f"mov rdi, {node[1]}")
+            self.emit(f"mov rsi, {node[2]}")
+            self.emit(f"mov rdx, {node[3]}")
+            self.emit("call rt_f64_make")
+            self.emit("mov rdx, rax")
+            self.tagged(d, 19)
+            self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
         elif kind == "str":
             lab = self.string_lit(str(node[1]))
             self.emit(f"lea rdx, [rip + {lab}]")
@@ -550,7 +620,7 @@ class Codegen:
         elif kind == "call":
             self.call(node, d)
         else:
-            self.err(f"unsupported expression: {kind}")
+            self.err(msg("msg_aot_unsupported_expr", kind=kind))
 
     def len_expr(self, node: list, d: int) -> None:
         self.expr(node[1], d + 1)
@@ -639,29 +709,78 @@ class Codegen:
     def field_get(self, node: list, d: int) -> None:
         parent = self.struct_of(node[1])
         if parent is None:
-            self.err(f"cannot infer struct type of .{node[2]}")
+            self.err(msg("msg_aot_infer_struct", field=node[2]))
         _, _, placed = self.layouts[parent]
         if str(node[2]) not in placed:
-            self.err(f"unknown field {node[2]} in struct {parent}")
+            self.err(msg("msg_aot_unknown_field", field=node[2], parent=parent))
         offset, ftype = placed[str(node[2])]
         self.expr(node[1], d + 1)
         self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, {100 + self.struct_id(parent)}")
         self.emit("jne .Ltyperr")
         self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
         self.emit(f"add rax, {offset}")
-        if ftype == "int":
+        if ftype in ("int", "i64", "u64", "string"):
             self.emit("mov rdx, qword ptr [rax]")
-            self.tagged(d, 0)
-        elif ftype == "string":
-            self.emit("mov rdx, qword ptr [rax]")
-            self.tagged(d, 1)
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("i8", "byte"):
+            self.emit("movsx rdx, byte ptr [rax]" if ftype == "i8" else "movzx edx, byte ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("u8",):
+            self.emit("movzx edx, byte ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("i16",):
+            self.emit("movsx rdx, word ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("u16",):
+            self.emit("movzx edx, word ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("i32", "rune"):
+            self.emit("movsxd rdx, dword ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
+        elif ftype in ("u32",):
+            self.emit("mov edx, dword ptr [rax]")
+            self.tagged(d, TYPE_TAGS[ftype])
         elif ftype == "bool":
             self.emit("movzx edx, byte ptr [rax]")
             self.tagged(d, 2)
+        elif ftype == "f64":
+            self.emit("mov rdx, qword ptr [rax]")
+            self.tagged(d, 19)
+        elif ftype == "f32":
+            self.emit("movss xmm0, dword ptr [rax]")
+            self.emit("cvtss2sd xmm0, xmm0")
+            self.emit("movq rdx, xmm0")
+            self.tagged(d, 18)
         else:
             self.emit("mov rdx, rax")
             self.tagged(d, 100 + self.struct_id(ftype))
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+
+    def field_tag(self, ftype: str) -> int:
+        return TYPE_TAGS[ftype] if ftype in TYPE_TAGS else 100 + self.struct_id(ftype)
+
+    def emit_field_store(self, ftype: str, d: int) -> None:
+        if ftype in ("int", "i64", "u64", "string", "f64"):
+            self.emit(f"mov rax, qword ptr {self.tmp_data(d)}")
+            self.emit("mov qword ptr [rdi], rax")
+        elif ftype in ("i8", "u8", "byte", "bool"):
+            self.emit(f"mov al, byte ptr {self.tmp_data(d)}")
+            self.emit("mov byte ptr [rdi], al")
+        elif ftype in ("i16", "u16"):
+            self.emit(f"mov ax, word ptr {self.tmp_data(d)}")
+            self.emit("mov word ptr [rdi], ax")
+        elif ftype in ("i32", "u32", "rune"):
+            self.emit(f"mov eax, dword ptr {self.tmp_data(d)}")
+            self.emit("mov dword ptr [rdi], eax")
+        elif ftype == "f32":
+            self.emit(f"movq xmm0, qword ptr {self.tmp_data(d)}")
+            self.emit("cvtsd2ss xmm0, xmm0")
+            self.emit("movss dword ptr [rdi], xmm0")
+        else:
+            child_size, _, _ = self.layouts[ftype]
+            self.emit(f"mov rsi, qword ptr {self.tmp_data(d)}")
+            self.emit(f"mov rcx, {child_size}")
+            self.emit("rep movsb")
 
     def zero_alloc(self, size: int, d: int) -> None:
         self.emit(f"mov rdi, {size}")
@@ -675,41 +794,21 @@ class Codegen:
     def struct_lit(self, node: list, d: int) -> None:
         name = str(node[1])
         if name not in self.layouts:
-            self.err(f"unknown struct: {name}")
+            self.err(msg("msg_aot_unknown_struct", name=name))
         size, _, placed = self.layouts[name]
         inits = node[2]
         for fname, _ in inits:
             if fname not in placed:
-                self.err(f"unknown field {fname} in struct {name}")
+                self.err(msg("msg_aot_unknown_field", field=fname, parent=name))
         self.zero_alloc(size, d)
         for fname, value in inits:
             offset, ftype = placed[fname]
             self.expr(value, d + 1)
-            if ftype == "int":
-                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 0")
-                self.emit("jne .Ltyperr")
-            elif ftype == "string":
-                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
-                self.emit("jne .Ltyperr")
-            elif ftype == "bool":
-                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 2")
-                self.emit("jne .Ltyperr")
-            else:
-                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, {100 + self.struct_id(ftype)}")
-                self.emit("jne .Ltyperr")
+            self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, {self.field_tag(ftype)}")
+            self.emit("jne .Ltyperr")
             self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
             self.emit(f"add rdi, {offset}")
-            if ftype == "bool":
-                self.emit(f"mov al, byte ptr {self.tmp_data(d + 1)}")
-                self.emit("mov byte ptr [rdi], al")
-            elif ftype in ("int", "string"):
-                self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
-                self.emit("mov qword ptr [rdi], rax")
-            else:
-                child_size, _, _ = self.layouts[ftype]
-                self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 1)}")
-                self.emit(f"mov rcx, {child_size}")
-                self.emit("rep movsb")
+            self.emit_field_store(ftype, d + 1)
         self.tagged(d, 100 + self.struct_id(name))
         self.emit(f"mov rdx, qword ptr {self.tmp_data(d)}")
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
@@ -720,46 +819,17 @@ class Codegen:
         if op in ("&&", "||"):
             self.logical(op, node, d)
             return
+        codes = {"+": 43, "-": 45, "*": 42, "/": 47, "%": 37,
+                 "<": 60, ">": 62, "==": 301, "!=": 302, "<=": 303, ">=": 304}
         self.expr(node[2], d)
         self.expr(node[3], d + 1)
-        self.emit(f"mov rax, qword ptr {self.tmp_tag(d)}")
-        self.emit(f"mov rdx, qword ptr {self.tmp_tag(d + 1)}")
-        if op == "+":
-            self.bin_add(d)
-            return
-        if op in ("==", "!="):
-            self.bin_equality(op, d)
-            return
-        # numeric-only operators
-        self.emit("cmp rax, 0")
-        self.emit("jne .Ltyperr")
-        self.emit("cmp rdx, 0")
-        self.emit("jne .Ltyperr")
-        self.emit(f"mov rax, qword ptr {self.tmp_data(d)}")
-        self.emit(f"mov rcx, qword ptr {self.tmp_data(d + 1)}")
-        if op == "-":
-            self.emit("sub rax, rcx")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 0)
-        elif op == "*":
-            self.emit("imul rax, rcx")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 0)
-        elif op in ("/", "%"):
-            self.emit("cqo")
-            self.emit("idiv rcx")
-            if op == "%":
-                self.emit("mov rax, rdx")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 0)
-        else:
-            cc = {"<": "setl", "<=": "setle", ">": "setg", ">=": "setge"}[op]
-            self.emit("cmp rax, rcx")
-            self.emit(f"{cc} al")
-            self.emit("movzx eax, al")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 2)
-        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        self.emit(f"mov edi, {codes[op]}")
+        self.emit(f"mov rsi, qword ptr {self.tmp_tag(d)}")
+        self.emit(f"mov rdx, qword ptr {self.tmp_data(d)}")
+        self.emit(f"mov rcx, qword ptr {self.tmp_tag(d + 1)}")
+        self.emit(f"mov r8, qword ptr {self.tmp_data(d + 1)}")
+        self.emit("call rt_bin_op")
+        self.store_tmp(d)
 
     def bin_add(self, d: int) -> None:
         ls = self.label("adds")
@@ -839,12 +909,10 @@ class Codegen:
         op = str(node[1])
         self.expr(node[2], d + 1)
         if op == "-":
-            self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 0")
-            self.emit("jne .Ltyperr")
-            self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
-            self.emit("neg rax")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 0)
+            self.emit(f"mov rdi, qword ptr {self.tmp_tag(d + 1)}")
+            self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 1)}")
+            self.emit("call rt_num_neg")
+            self.store_tmp(d)
         else:
             self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 2")
             self.emit("jne .Ltyperr")
@@ -857,6 +925,18 @@ class Codegen:
     def call(self, node: list, d: int) -> None:
         name = str(node[1])
         args: List[list] = node[2]
+        if name in TYPE_TAGS:
+            if len(args) != 1:
+                self.err(msg("msg_aot_arg_one", name=name))
+            self.expr(args[0], d + 1)
+            self.emit(f"mov edi, {TYPE_TAGS[name]}")
+            self.emit(f"mov rsi, qword ptr {self.tmp_tag(d + 1)}")
+            self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 1)}")
+            self.emit("call rt_cast")
+            self.emit("mov rdx, rax")
+            self.tagged(d, TYPE_TAGS[name])
+            self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+            return
         if name in ("println", "print"):
             for arg in args:
                 self.expr(arg, d + 1)
@@ -871,28 +951,40 @@ class Codegen:
             self.emit("xor edx, edx")
             self.store_tmp(d)
             return
+        if name == "eprintln":
+            if len(args) != 1:
+                self.err(msg("msg_aot_arg_eprintln"))
+            self.expr(args[0], d + 1)
+            self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
+            self.emit("jne .Ltyperr")
+            self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
+            self.emit("call rt_eprintln")
+            self.emit("xor eax, eax")
+            self.emit("xor edx, edx")
+            self.store_tmp(d)
+            return
         if name == "str":
             if len(args) != 1:
-                self.err("str() takes exactly one argument")
+                self.err(msg("msg_aot_arg_str"))
             self.str_builtin(args[0], d)
             return
         if name == "exit":
             if len(args) != 1:
-                self.err("exit() takes exactly one argument")
+                self.err(msg("msg_aot_arg_exit"))
             self.expr(args[0], d + 1)
             self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
             self.emit("call rt_exit")
             return
         if name == "argc":
             if len(args) != 0:
-                self.err("argc() takes no arguments")
+                self.err(msg("msg_aot_arg_argc"))
             self.emit("mov rdx, qword ptr [rip + g_argc]")
             self.tagged(d, 0)
             self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
             return
         if name == "chr":
             if len(args) != 1:
-                self.err("chr() takes exactly one argument")
+                self.err(msg("msg_aot_arg_chr"))
             self.expr(args[0], d + 1)
             self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 0")
             self.emit("jne .Ltyperr")
@@ -904,7 +996,7 @@ class Codegen:
             return
         if name in ("write_file", "append_file"):
             if len(args) != 2:
-                self.err(f"{name}() takes exactly two arguments")
+                self.err(msg("msg_aot_arg_two", name=name))
             self.expr(args[0], d + 1)
             self.expr(args[1], d + 2)
             self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
@@ -921,7 +1013,7 @@ class Codegen:
             return
         if name in ("arg", "read_file"):
             if len(args) != 1:
-                self.err(f"{name}() takes exactly one argument")
+                self.err(msg("msg_aot_arg_one", name=name))
             self.expr(args[0], d + 1)
             if name == "arg":
                 self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 0")
@@ -938,12 +1030,12 @@ class Codegen:
             self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
             return
         if name not in self.funcs:
-            self.err(f"undefined function: {name}")
+            self.err(msg_suffix("msg_undef_fn", name))
         params, _ = self.funcs[name]
         if len(args) != len(params):
-            self.err(f"wrong number of arguments for {name}")
+            self.err(msg("msg_aot_wrong_argc", name=name))
         if len(args) > 3:
-            self.err("AOT backend supports at most 3 parameters")
+            self.err(msg("msg_aot_params"))
         for i, arg in enumerate(args):
             self.expr(arg, d + 1 + i)
         regs = (("rdi", "rsi"), ("rdx", "rcx"), ("r8", "r9"))
@@ -955,41 +1047,11 @@ class Codegen:
 
     def str_builtin(self, arg: list, d: int) -> None:
         self.expr(arg, d + 1)
-        keep = self.label("sk")
-        isint = self.label("si")
-        isbool = self.label("sb")
-        done = self.label("sd")
-        self.emit(f"mov rax, qword ptr {self.tmp_tag(d + 1)}")
-        self.emit("cmp rax, 1")
-        self.emit(f"je {keep}")
-        self.emit("cmp rax, 0")
-        self.emit(f"je {isint}")
-        self.emit("cmp rax, 2")
-        self.emit(f"je {isbool}")
-        self.emit("jmp .Ltyperr")
-        self.emit(f"{isint}:")
-        self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
-        self.emit("call rt_itoa")
+        self.emit(f"mov rdi, qword ptr {self.tmp_tag(d + 1)}")
+        self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 1)}")
+        self.emit("call rt_value_str")
         self.emit("mov rdx, rax")
         self.tagged(d, 1)
-        self.emit(f"jmp {done}")
-        self.emit(f"{keep}:")
-        self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 1)}")
-        self.tagged(d, 1)
-        self.emit(f"jmp {done}")
-        self.emit(f"{isbool}:")
-        self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
-        self.emit("test rax, rax")
-        f = self.label("sf")
-        s = self.label("ss")
-        self.emit(f"jz {f}")
-        self.emit("lea rdx, [rip + .Lmsg_true]")
-        self.emit(f"jmp {s}")
-        self.emit(f"{f}:")
-        self.emit("lea rdx, [rip + .Lmsg_false]")
-        self.emit(f"{s}:")
-        self.tagged(d, 1)
-        self.emit(f"{done}:")
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
 
     def set_stmt(self, st: list) -> None:
@@ -999,7 +1061,7 @@ class Codegen:
             if name in self.vars:
                 vid, mutable = self.vars[name]
                 if not mutable:
-                    self.err(f"cannot assign to immutable variable: {name}")
+                    self.err(msg_suffix("msg_immut", name))
             else:
                 vid = self.declare(name, False)
             self.expr(value, 0)
@@ -1017,15 +1079,15 @@ class Codegen:
         if target[0] == "index":
             self.set_index(target, value)
             return
-        self.err("invalid assignment target")
+        self.err(msg("msg_aot_assign_target"))
 
     def set_field(self, target: list, value: list) -> None:
         parent = self.struct_of(target[1])
         if parent is None:
-            self.err(f"cannot infer struct type of .{target[2]}")
+            self.err(msg("msg_aot_infer_struct", field=target[2]))
         _, _, placed = self.layouts[parent]
         if str(target[2]) not in placed:
-            self.err(f"unknown field {target[2]} in struct {parent}")
+            self.err(msg("msg_aot_unknown_field", field=target[2], parent=parent))
         offset, ftype = placed[str(target[2])]
         self.expr(target[1], 1)
         self.emit(f"cmp qword ptr {self.tmp_tag(1)}, {100 + self.struct_id(parent)}")
@@ -1034,30 +1096,10 @@ class Codegen:
         self.emit(f"add rdi, {offset}")
         self.emit(f"mov qword ptr {self.tmp_data(0)}, rdi")
         self.expr(value, 1)
-        if ftype == "int":
-            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 0")
-            self.emit("jne .Ltyperr")
-        elif ftype == "string":
-            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 1")
-            self.emit("jne .Ltyperr")
-        elif ftype == "bool":
-            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 2")
-            self.emit("jne .Ltyperr")
-        else:
-            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, {100 + self.struct_id(ftype)}")
-            self.emit("jne .Ltyperr")
+        self.emit(f"cmp qword ptr {self.tmp_tag(1)}, {self.field_tag(ftype)}")
+        self.emit("jne .Ltyperr")
         self.emit(f"mov rdi, qword ptr {self.tmp_data(0)}")
-        if ftype == "bool":
-            self.emit(f"mov al, byte ptr {self.tmp_data(1)}")
-            self.emit("mov byte ptr [rdi], al")
-        elif ftype in ("int", "string"):
-            self.emit(f"mov rax, qword ptr {self.tmp_data(1)}")
-            self.emit("mov qword ptr [rdi], rax")
-        else:
-            child_size, _, _ = self.layouts[ftype]
-            self.emit(f"mov rsi, qword ptr {self.tmp_data(1)}")
-            self.emit(f"mov rcx, {child_size}")
-            self.emit("rep movsb")
+        self.emit_field_store(ftype, 1)
 
     def set_index(self, target: list, value: list) -> None:
         self.expr(target[1], 1)
@@ -1110,7 +1152,7 @@ class Codegen:
             if name in self.vars:
                 vid, mutable = self.vars[name]
                 if not mutable:
-                    self.err(f"cannot assign to immutable variable: {name}")
+                    self.err(msg_suffix("msg_immut", name))
             else:
                 vid = self.declare(name, False)   # `x = e` declares immutable
             self.expr(expr, 0)
@@ -1122,12 +1164,15 @@ class Codegen:
             name, delta = str(st[1]), int(st[2])
             vid, mutable = self.lookup(name)
             if not mutable:
-                self.err(f"cannot assign to immutable variable: {name}")
-            self.emit(f"cmp qword ptr {self.var_tag(vid)}, 0")
-            self.emit("jne .Ltyperr")
-            self.emit(f"mov rax, qword ptr {self.var_data(vid)}")
-            self.emit(f"add rax, {delta}")
-            self.emit(f"mov qword ptr {self.var_data(vid)}, rax")
+                self.err(msg_suffix("msg_immut", name))
+            self.emit("mov edi, 43")
+            self.emit(f"mov rsi, qword ptr {self.var_tag(vid)}")
+            self.emit(f"mov rdx, qword ptr {self.var_data(vid)}")
+            self.emit("mov rcx, 0")
+            self.emit(f"mov r8, {delta}")
+            self.emit("call rt_bin_op")
+            self.emit(f"mov qword ptr {self.var_tag(vid)}, rax")
+            self.emit(f"mov qword ptr {self.var_data(vid)}, rdx")
         elif kind == "if":
             cond, then, other = st[1], st[2], st[3]
             els = self.label("else")
@@ -1160,11 +1205,11 @@ class Codegen:
             self.emit(f"{end}:")
         elif kind == "break":
             if not self.loops:
-                self.err("break outside loop")
+                self.err(msg("msg_break_outside"))
             self.emit(f"jmp {self.loops[-1][0]}")
         elif kind == "cont":
             if not self.loops:
-                self.err("continue outside loop")
+                self.err(msg("msg_cont_outside"))
             self.emit(f"jmp {self.loops[-1][1]}")
         elif kind == "return":
             expr = st[1]
@@ -1176,7 +1221,7 @@ class Codegen:
                 self.load_tmp(0)
             self.emit(f"jmp {self.ret_label}")
         else:
-            self.err(f"unsupported statement: {kind}")
+            self.err(msg("msg_aot_unsupported_stmt", kind=kind))
 
     # ---- functions / program ------------------------------------
     def function(self, name: str, params: List[str], body: list) -> None:
@@ -1189,7 +1234,7 @@ class Codegen:
         self.emit(f"sub rsp, {FRAME_BYTES}")
         regs = (("rdi", "rsi"), ("rdx", "rcx"), ("r8", "r9"))
         if len(params) > 3:
-            self.err("AOT backend supports at most 3 parameters")
+            self.err(msg("msg_aot_params"))
         for i, pname in enumerate(params):
             vid = self.declare(pname, False)     # V params are immutable
             self.emit(f"mov qword ptr {self.var_tag(vid)}, {regs[i][0]}")
@@ -1203,7 +1248,7 @@ class Codegen:
 
     def program(self) -> str:
         if "main" not in self.funcs:
-            self.err("no fn main() found")
+            self.err(msg("msg_nomain"))
         self.emit(".intel_syntax noprefix")
         self.emit(".section .text")
         self.emit(".globl _start")
@@ -1213,6 +1258,9 @@ class Codegen:
         self.emit("lea rax, [rsp + 8]")
         self.emit("mov qword ptr [rip + g_argv], rax")
         self.emit("call rt_init")
+        src_lab = self.string_lit(self.source_path)
+        self.emit(f"lea rdi, [rip + {src_lab}]")
+        self.emit("call rt_argv_prepare")
         self.emit("call fn_main")
         self.emit("xor edi, edi")
         self.emit("call rt_exit")
@@ -1225,7 +1273,7 @@ class Codegen:
         self.emit('.Lnl: .asciz "\\n"')
         self.emit('.Lmsg_true: .asciz "true"')
         self.emit('.Lmsg_false: .asciz "false"')
-        self.emit('.Lmsg_type: .asciz "type mismatch"')
+        self.emit(f'.Lmsg_type: .asciz "{escape_asm(msg("msg_type"))}"')
         for lab, text in self.strings:
             self.emit(f'{lab}: .asciz "{escape_asm(text)}"')
         self.emit('.section .note.GNU-stack,"",@progbits')
@@ -1247,7 +1295,7 @@ def escape_asm(text: str) -> str:
             out.append("\\r")
         elif ch == "\0":
             out.append("\\0")
-        elif 32 <= ord(ch) <= 126:
+        elif 32 <= ord(ch):
             out.append(ch)
         else:
             out.append("?")
@@ -1256,17 +1304,17 @@ def escape_asm(text: str) -> str:
 
 def main() -> int:
     if len(sys.argv) != 2:
-        print("usage: vc.py <file.v>   (assembly goes to stdout)", file=sys.stderr)
+        print(msg("msg_usage_vc"), file=sys.stderr)
         return 2
     try:
         with open(sys.argv[1], "r", encoding="utf-8") as fh:
             src = fh.read()
         parser = Parser(lex(src))
         funcs = parser.parse_program()
-        asm = Codegen(funcs, parser.structs).program()
+        asm = Codegen(funcs, parser.structs, sys.argv[1]).program()
         sys.stdout.write(asm)
     except (ValueError, OSError) as exc:
-        print(f"vc: error: {exc}", file=sys.stderr)
+        print(msg("vc_prefix") + str(exc), file=sys.stderr)
         return 2
     return 0
 

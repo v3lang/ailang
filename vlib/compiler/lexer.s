@@ -55,8 +55,6 @@ kw_tab:
     .quad 6
     .quad KWS_STRUCT+0
 
-msg_badstr: .ascii "unterminated string literal"
-msg_bignum: .ascii "integer literal too large"
 
 .text
 /* ---------------- internal: emit token rdi=kind rsi=val rdx=len ----- */
@@ -253,6 +251,8 @@ lex_all:
     inc r13
     jmp .Ldec_loop
 .Lnum_done:
+    mov rdx, r13
+    sub rdx, rbx
     mov edi, TK_INT+0
     call .Le_tok
     jmp .Lloop

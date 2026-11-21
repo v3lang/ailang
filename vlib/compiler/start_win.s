@@ -6,7 +6,6 @@
 .include "v001.inc"
 
 .section .rodata
-msg_usage:  .asciz "usage: v001.exe <file.v> [--tokens] [--ast]"
 f_tokens:   .asciz "--tokens"
 f_ast:      .asciz "--ast"
 
@@ -127,7 +126,7 @@ _start:
     xor edi, edi
     call rt_exit
 .Lusage:
-    lea rdi, [rip + msg_usage]
+    lea rdi, [rip + msg_usage_win]
     call rt_error
 
 .section .note.GNU-stack,"",@progbits

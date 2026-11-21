@@ -7,17 +7,9 @@
 .include "v001.inc"
 
 .section .rodata
-msg_undef_var: .asciz "undefined variable"
-msg_type:      .asciz "type mismatch"
-msg_div0:      .asciz "division by zero"
-msg_undef_fn:  .asciz "undefined function"
-msg_argc:      .asciz "wrong number of arguments"
-msg_cond:      .asciz "condition must be bool"
-msg_badnode:   .asciz "internal: bad AST node"
-msg_strlen:    .asciz "value has no length"
-
 b_println:  .asciz "println"
 b_print:    .asciz "print"
+b_eprintln: .asciz "eprintln"
 b_str:      .asciz "str"
 b_exit:     .asciz "exit"
 b_arg:      .asciz "arg"
@@ -30,8 +22,6 @@ b_sdump:    .asciz "sdump"
 
 str_true:   .asciz "true"
 str_false:  .asciz "false"
-sp_text:    .asciz " "
-nl_text:    .asciz "\n"
 
 .text
 /* ---------------- frame_bind: rdi=frame rsi=name rdx=len rcx=tag r8=data r10=mut */
@@ -204,6 +194,8 @@ eval_expr:
     je .Lx_str
     cmp rax, N_BOOL+0
     je .Lx_bool
+    cmp rax, N_FLOAT+0
+    je .Lx_float
     cmp rax, N_VAR+0
     je .Lx_var
     cmp rax, N_BIN+0
@@ -239,6 +231,14 @@ eval_expr:
     mov eax, VT_BOOL+0
     mov rdx, qword ptr [r12 + 8]
     jmp .Lx_done
+.Lx_float:
+    mov rdi, qword ptr [r12 + 8]
+    mov rsi, qword ptr [r12 + 16]
+    mov rdx, qword ptr [r12 + 24]
+    call rt_f64_make
+    mov rdx, rax
+    mov eax, VT_F64+0
+    jmp .Lx_done
 
 .Lx_var:
     mov rdi, qword ptr [r12 + 8]
@@ -261,10 +261,9 @@ eval_expr:
     mov rcx, qword ptr [r12 + 8]
     cmp rcx, 45
     jne .Lxu_not
-    cmp rax, VT_INT+0
-    jne .Lx_type
-    neg rdx
-    xor eax, eax
+    mov rdi, rax
+    mov rsi, rdx
+    call rt_num_neg
     jmp .Lx_done
 .Lxu_not:
     cmp rax, VT_BOOL+0
@@ -381,26 +380,15 @@ eval_expr:
     add rax, r14
     mov rcx, qword ptr [r15 + 24]
     add rsp, 24
-    cmp rcx, 0
-    je .Lx_fld_int
-    cmp rcx, 1
-    je .Lx_fld_str
-    cmp rcx, 2
-    je .Lx_fld_bool
+    cmp rcx, VT_OBJ_BASE+0
+    jae .Lx_fld_struct
+    mov rdi, rax
+    mov rsi, rcx
+    call rt_load_scalar_field
+    jmp .Lx_done
+.Lx_fld_struct:
     mov rdx, rax
     mov rax, rcx
-    jmp .Lx_done
-.Lx_fld_int:
-    mov rdx, qword ptr [rax]
-    xor eax, eax
-    jmp .Lx_done
-.Lx_fld_str:
-    mov rdx, qword ptr [rax]
-    mov eax, VT_STR+0
-    jmp .Lx_done
-.Lx_fld_bool:
-    movzx edx, byte ptr [rax]
-    mov eax, VT_BOOL+0
     jmp .Lx_done
 
 .Lx_struct:
@@ -451,12 +439,14 @@ eval_expr:
     mov rcx, qword ptr [rbx + 24]
     mov rdi, qword ptr [rbx + 16]
     add rdi, qword ptr [rsp + 8]
-    cmp rcx, 0
-    je .Lx_st_int
-    cmp rcx, 1
-    je .Lx_st_str
-    cmp rcx, 2
-    je .Lx_st_bool
+    cmp rcx, VT_OBJ_BASE+0
+    jae .Lx_st_struct
+    cmp rax, rcx
+    jne .Lx_type
+    mov rsi, rcx
+    call rt_store_scalar_field
+    jmp .Lx_st_loop
+.Lx_st_struct:
     cmp rax, rcx
     jne .Lx_type
     mov r8, rcx
@@ -467,21 +457,6 @@ eval_expr:
     mov rcx, qword ptr [r9 + 16]
     mov rsi, rdx
     rep movsb
-    jmp .Lx_st_loop
-.Lx_st_int:
-    cmp rax, VT_INT+0
-    jne .Lx_type
-    mov qword ptr [rdi], rdx
-    jmp .Lx_st_loop
-.Lx_st_str:
-    cmp rax, VT_STR+0
-    jne .Lx_type
-    mov qword ptr [rdi], rdx
-    jmp .Lx_st_loop
-.Lx_st_bool:
-    cmp rax, VT_BOOL+0
-    jne .Lx_type
-    mov byte ptr [rdi], dl
     jmp .Lx_st_loop
 .Lx_st_done:
     mov rax, qword ptr [rsp]
@@ -561,217 +536,7 @@ eval_expr:
 /* ---------------- binary operators -------------------------------- */
 /* rdi=op rsi=ltag rdx=ldata rcx=rtag r8=rdata -> rax=tag rdx=data */
 .apply_bin:
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    mov r14, rcx
-    mov r15, r8
-    cmp rbx, 43
-    je .Lb_add
-    cmp rbx, 45
-    je .Lb_sub
-    cmp rbx, 42
-    je .Lb_mul
-    cmp rbx, 47
-    je .Lb_div
-    cmp rbx, 37
-    je .Lb_mod
-    cmp rbx, P_EQ+0
-    je .Lb_eq
-    cmp rbx, P_NE+0
-    je .Lb_ne
-    cmp rbx, 60
-    je .Lb_lt
-    cmp rbx, 62
-    je .Lb_gt
-    cmp rbx, P_LE+0
-    je .Lb_le
-    cmp rbx, P_GE+0
-    je .Lb_ge
-    jmp .Lb_type
-
-.Lb_add:
-    cmp r12, VT_STR+0
-    je .Lb_concat
-    cmp r14, VT_STR+0
-    je .Lb_concat
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    lea rdx, [r13 + r15]
-    xor eax, eax
-    jmp .Lb_done
-.Lb_concat:
-    cmp r12, VT_STR+0
-    jne .Lb_type
-    cmp r14, VT_STR+0
-    jne .Lb_type
-    mov rdi, r13
-    mov rsi, r15
-    call rt_str_concat
-    mov rdx, rax
-    mov eax, VT_STR+0
-    jmp .Lb_done
-
-.Lb_sub:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    mov rdx, r13
-    sub rdx, r15
-    xor eax, eax
-    jmp .Lb_done
-.Lb_mul:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    mov rdx, r13
-    imul rdx, r15
-    xor eax, eax
-    jmp .Lb_done
-.Lb_div:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    test r15, r15
-    jz .Lb_div0
-    mov rax, r13
-    cqo
-    idiv r15
-    mov rdx, rax
-    xor eax, eax
-    jmp .Lb_done
-.Lb_mod:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    test r15, r15
-    jz .Lb_div0
-    mov rax, r13
-    cqo
-    idiv r15
-    xor eax, eax
-    jmp .Lb_done
-.Lb_eq:
-    cmp r12, r14
-    jne .Lb_false
-    cmp r12, VT_STR+0
-    je .Lb_streq
-    cmp r12, VT_INT+0
-    je .Lb_cmpi
-    cmp r12, VT_BOOL+0
-    je .Lb_cmpi
-    jmp .Lb_false
-.Lb_ne:
-    cmp r12, r14
-    jne .Lb_true
-    cmp r12, VT_STR+0
-    je .Lb_strne
-    cmp r12, VT_INT+0
-    je .Lb_cmpine
-    cmp r12, VT_BOOL+0
-    je .Lb_cmpine
-    jmp .Lb_true
-.Lb_cmpi:
-    cmp r13, r15
-    sete dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_cmpine:
-    cmp r13, r15
-    setne dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_streq:
-    mov rdi, r13
-    mov rsi, r15
-    call rt_str_eq
-    mov edx, eax
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_strne:
-    mov rdi, r13
-    mov rsi, r15
-    call rt_str_eq
-    xor eax, 1
-    mov edx, eax
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_lt:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    cmp r13, r15
-    setl dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_gt:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    cmp r13, r15
-    setg dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_le:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    cmp r13, r15
-    setle dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_ge:
-    cmp r12, VT_INT+0
-    jne .Lb_type
-    cmp r14, VT_INT+0
-    jne .Lb_type
-    cmp r13, r15
-    setge dl
-    movzx edx, dl
-    mov eax, VT_BOOL+0
-    jmp .Lb_done
-.Lb_true:
-    mov eax, VT_BOOL+0
-    mov edx, 1
-    jmp .Lb_done
-.Lb_false:
-    mov eax, VT_BOOL+0
-    xor edx, edx
-    jmp .Lb_done
-.Lb_div0:
-    lea rdi, [rip + msg_div0]
-    call rt_error
-.Lb_type:
-    lea rdi, [rip + msg_type]
-    call rt_error
-.Lb_done:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
+    jmp rt_bin_op
 
 /* ---------------- function / builtin call -------------------------- */
 .globl eval_call
@@ -787,6 +552,30 @@ eval_call:
     mov rbx, rdi
     mov r12, qword ptr [rbx + 8]     /* name */
     mov r13, qword ptr [rbx + 16]    /* name length */
+
+    mov rdi, r12
+    mov rsi, r13
+    call rt_type_tag
+    cmp rax, -1
+    je .Lc_not_cast
+    mov r14, rax
+    mov r15, qword ptr [rbx + 24]
+    test r15, r15
+    jz .Lc_argc
+    cmp qword ptr [r15 + 16], 0
+    jne .Lc_argc
+    mov rdi, qword ptr [r15 + 8]
+    call eval_expr
+    mov rcx, rax
+    mov r8, rdx
+    mov rdi, r14
+    mov rsi, rcx
+    mov rdx, r8
+    call rt_cast
+    mov rdx, rax
+    mov rax, r14
+    jmp .Lc_done
+.Lc_not_cast:
 
     cmp r13, 7
     jne .Lcall_c2
@@ -850,13 +639,23 @@ eval_call:
     jmp .Lcall_c5
 .Lcall_c5:
     cmp r13, 9
-    jne .Lcall_c10
+    jne .Lcall_c8
     lea rsi, [rip + b_read_file]
     mov rdi, r12
     mov edx, 9
     call rt_str_eq_len
     test rax, rax
     jnz .Lc_read_file
+    jmp .Lcall_c8
+.Lcall_c8:
+    cmp r13, 8
+    jne .Lcall_c10
+    lea rsi, [rip + b_eprintln]
+    mov rdi, r12
+    mov edx, 8
+    call rt_str_eq_len
+    test rax, rax
+    jnz .Lc_eprintln
     jmp .Lcall_c10
 .Lcall_c10:
     cmp r13, 10
@@ -879,6 +678,22 @@ eval_call:
     jnz .Lc_append_file
     jmp .Lc_user
 
+.Lc_eprintln:
+    mov r15, qword ptr [rbx + 24]
+    test r15, r15
+    jz .Lc_argc
+    cmp qword ptr [r15 + 16], 0
+    jne .Lc_argc
+    mov rdi, qword ptr [r15 + 8]
+    call eval_expr
+    cmp rax, VT_STR+0
+    jne .Lc_type
+    mov rdi, rdx
+    call rt_eprintln
+    xor eax, eax
+    xor edx, edx
+    jmp .Lc_done
+
 .Lc_println:
     xor r14d, r14d
     mov r15, qword ptr [rbx + 24]
@@ -900,7 +715,7 @@ eval_call:
     mov r15, qword ptr [r15 + 16]
     jmp .Lc_pl_loop
 .Lc_pl_end:
-    lea rdi, [rip + nl_text]
+    lea rdi, [rip + nl]
     mov rsi, 1
     call rt_write
     xor eax, eax
@@ -944,27 +759,10 @@ eval_call:
     jz .Lc_argc
     mov rdi, qword ptr [rdi + 8]
     call eval_expr
-    cmp rax, VT_INT+0
-    je .Lc_str_int
-    cmp rax, VT_BOOL+0
-    je .Lc_str_bool
-    cmp rax, VT_STR+0
-    je .Lc_done
-    jmp .Lc_type
-.Lc_str_int:
-    mov rdi, rdx
-    call rt_itoa
+    mov rdi, rax
+    mov rsi, rdx
+    call rt_value_str
     mov rdx, rax
-    mov eax, VT_STR+0
-    jmp .Lc_done
-.Lc_str_bool:
-    test rdx, rdx
-    jz .Lc_str_false
-    lea rdx, [rip + str_true]
-    mov eax, VT_STR+0
-    jmp .Lc_done
-.Lc_str_false:
-    lea rdx, [rip + str_false]
     mov eax, VT_STR+0
     jmp .Lc_done
 
@@ -1326,29 +1124,16 @@ exec_stmt:
     mov rcx, qword ptr [r15 + 24]
     mov rdi, qword ptr [r15 + 16]
     add rdi, r14
-    cmp rcx, 0
-    je .Ls_sf_int
-    cmp rcx, 1
-    je .Ls_sf_str
-    cmp rcx, 2
-    je .Ls_sf_bool
+    cmp rcx, VT_OBJ_BASE+0
+    jae .Ls_sf_struct
+    cmp rax, rcx
+    jne .Ls_type
+    mov rsi, rcx
+    call rt_store_scalar_field
+    jmp .Ls_ok
+.Ls_sf_struct:
     mov qword ptr [rdi], rax
     mov qword ptr [rdi + 8], rdx
-    jmp .Ls_ok
-.Ls_sf_int:
-    cmp rax, VT_INT+0
-    jne .Ls_type
-    mov qword ptr [rdi], rdx
-    jmp .Ls_ok
-.Ls_sf_str:
-    cmp rax, VT_STR+0
-    jne .Ls_type
-    mov qword ptr [rdi], rdx
-    jmp .Ls_ok
-.Ls_sf_bool:
-    cmp rax, VT_BOOL+0
-    jne .Ls_type
-    mov byte ptr [rdi], dl
     jmp .Ls_ok
 .Ls_set_index:
     mov rdi, qword ptr [rbx + 8]
@@ -1382,11 +1167,15 @@ exec_stmt:
     jz .Ls_undef
     cmp qword ptr [rax + 32], 0
     je .Ls_assign_ro
-    cmp qword ptr [rax + 16], VT_INT+0
-    jne .Ls_type
-    mov rcx, qword ptr [rax + 24]
-    add rcx, r15
-    mov qword ptr [rax + 24], rcx
+    mov rbx, rax
+    mov rdi, 43
+    mov rsi, qword ptr [rbx + 16]
+    mov rdx, qword ptr [rbx + 24]
+    mov rcx, VT_INT+0
+    mov r8, r15
+    call rt_bin_op
+    mov qword ptr [rbx + 16], rax
+    mov qword ptr [rbx + 24], rdx
     jmp .Ls_ok
 
 .Ls_if:

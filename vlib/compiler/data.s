@@ -58,6 +58,8 @@ heap_buf:   .zero HEAPSZ+0
 g_argc:     .zero 8
 .globl g_argv
 g_argv:     .zero 8
+.globl g_argv_synth
+g_argv_synth: .zero 512
 .globl g_dbg_tokens
 g_dbg_tokens: .zero 8
 .globl g_dbg_ast

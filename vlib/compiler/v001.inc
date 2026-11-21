@@ -63,6 +63,7 @@
 .equ N_FINIT,   26
 .equ N_SET,     27
 .equ N_PUSH,    28
+.equ N_FLOAT,   29
 
 /* ---- arrays / structs ---- */
 .equ VT_ARR,      3
@@ -95,6 +96,17 @@
 .equ VT_INT,    0
 .equ VT_STR,    1
 .equ VT_BOOL,   2
+.equ VT_I8,     10
+.equ VT_I16,    11
+.equ VT_I32,    12
+.equ VT_I64,    13
+.equ VT_U8,     14
+.equ VT_U16,    15
+.equ VT_U32,    16
+.equ VT_U64,    17
+.equ VT_F32,    18
+.equ VT_F64,    19
+.equ VT_NUM_END,20
 
 /* ---- exec status ---- */
 .equ ST_OK,     0

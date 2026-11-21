@@ -7,17 +7,12 @@
 .include "v001.inc"
 
 .section .rodata
-msg_syntax:   .asciz "syntax error"
-msg_nodeoom:  .asciz "AST arena exhausted"
-msg_parambig: .asciz "too many parameters"
-msg_forform:  .asciz "bad for loop"
-msg_break_outside: .asciz "break outside loop"
-msg_cont_outside: .asciz "continue outside loop"
 name_len:     .asciz "len"
 name_push:    .asciz "push"
 ty_int:       .asciz "int"
 ty_bool:      .asciz "bool"
 ty_string:    .asciz "string"
+ty_f64:       .asciz "f64"
 
 .text
 /* ---------------- token helpers ------------------------------------ */
@@ -310,43 +305,32 @@ parse_struct:
     mov rbx, qword ptr [rax + 8]
     mov rbp, qword ptr [rax + 16]
     call .p_next
-    xor r9d, r9d
-    mov qword ptr [rsp], 0
-    mov r10d, 8
-    mov r11d, 8
     cmp rbp, 3
-    jne .Lps_not_int
+    jne .Lps_try_tag
     mov rdi, rbx
-    lea rsi, [rip + ty_int]
+    lea rsi, [rip + ty_f64]
     mov edx, 3
     call rt_str_eq_len
     test rax, rax
-    jnz .Lps_typed
-.Lps_not_int:
-    cmp rbp, 4
-    jne .Lps_not_bool
+    jnz .Lps_f64
+.Lps_try_tag:
     mov rdi, rbx
-    lea rsi, [rip + ty_bool]
-    mov edx, 4
-    call rt_str_eq_len
-    test rax, rax
-    jz .Lps_not_bool
-    mov r9d, 2
-    mov qword ptr [rsp], 2
-    mov r10d, 1
-    mov r11d, 1
+    mov rsi, rbp
+    call rt_type_tag
+    cmp rax, -1
+    je .Lps_nested
+    mov r9, rax
+    mov qword ptr [rsp], rax
+    mov rdi, rax
+    call rt_type_size_align
+    mov r10, rax
+    mov r11, rdx
     jmp .Lps_typed
-.Lps_not_bool:
-    cmp rbp, 6
-    jne .Lps_nested
-    mov rdi, rbx
-    lea rsi, [rip + ty_string]
-    mov edx, 6
-    call rt_str_eq_len
-    test rax, rax
-    jz .Lps_nested
-    mov r9d, 1
-    mov qword ptr [rsp], 1
+.Lps_f64:
+    mov r9d, VT_F64+0
+    mov qword ptr [rsp], r9
+    mov r10d, 8
+    mov r11d, 8
     jmp .Lps_typed
 .Lps_nested:
     mov rdi, rbx
@@ -371,10 +355,11 @@ parse_struct:
     mov r11, qword ptr [rcx + 24]
 .Lps_typed:
     mov rax, qword ptr [r14 + 16]
-    cmp r11, 8
-    jne .Lps_off_ready
-    add rax, 7
-    and rax, -8
+    lea rdx, [rax + r11 - 1]
+    mov rcx, r11
+    neg rcx
+    and rdx, rcx
+    mov rax, rdx
 .Lps_off_ready:
     mov r8, rax
     mov rax, qword ptr [r14 + 32]
@@ -676,6 +661,10 @@ parse_stmt:
     jnz .Lst_for_inf
     call parse_stmt
     mov r12, rax
+    cmp qword ptr [r12], N_VARDECL+0
+    jne .Lst_for_init_done
+    mov qword ptr [r12 + 32], 1
+.Lst_for_init_done:
     mov edi, 59
     call .p_is_punct
     test rax, rax
@@ -797,7 +786,13 @@ parse_simple_stmt:
     cmp qword ptr [rax], TK_PUNCT+0
     jne .Lss_expr
     cmp qword ptr [rax + 8], 61
-    jne .Lss_expr
+    je .Lss_assign
+    cmp qword ptr [rax + 8], P_INC+0
+    je .Lss_postinc
+    cmp qword ptr [rax + 8], P_DEC+0
+    je .Lss_postdec
+    jmp .Lss_expr
+.Lss_assign:
     call .p_cur
     mov r12, qword ptr [rax + 8]
     mov r13, qword ptr [rax + 16]
@@ -810,6 +805,40 @@ parse_simple_stmt:
     mov qword ptr [rax + 8], r12
     mov qword ptr [rax + 16], r13
     mov qword ptr [rax + 24], r14
+    pop r14
+    pop r13
+    pop r12
+    ret
+.Lss_postinc:
+    mov r12d, 43
+    jmp .Lss_post
+.Lss_postdec:
+    mov r12d, 45
+.Lss_post:
+    /* i++ / i-- in a for-post: rewrite to i = i + 1 / i = i - 1 */
+    call .p_cur
+    mov r13, qword ptr [rax + 8]
+    mov r14, qword ptr [rax + 16]
+    mov rdi, N_VAR+0
+    call new_node
+    mov qword ptr [rax + 8], r13
+    mov qword ptr [rax + 16], r14
+    push rax
+    mov rdi, N_INT+0
+    call new_node
+    mov qword ptr [rax + 8], 1
+    mov rdx, rax
+    pop rsi
+    mov rdi, r12
+    call .mk_bin
+    mov rbx, rax
+    mov rdi, N_ASSIGN+0
+    call new_node
+    mov qword ptr [rax + 8], r13
+    mov qword ptr [rax + 16], r14
+    mov qword ptr [rax + 24], rbx
+    call .p_next
+    call .p_next
     pop r14
     pop r13
     pop r12
@@ -1183,6 +1212,28 @@ parse_primary:
 .Lpr_int:
     mov r12, qword ptr [rbx + 8]
     call .p_next
+    call .p_cur
+    cmp qword ptr [rax], TK_PUNCT+0
+    jne .Lpr_int_node
+    cmp qword ptr [rax + 8], 46
+    jne .Lpr_int_node
+    mov r15, qword ptr [rip + g_tok_pos]
+    call .p_next
+    call .p_cur
+    cmp qword ptr [rax], TK_INT+0
+    jne .Lpr_int_restore
+    mov r13, qword ptr [rax + 8]
+    mov r14, qword ptr [rax + 16]
+    call .p_next
+    mov rdi, N_FLOAT+0
+    call new_node
+    mov qword ptr [rax + 8], r12
+    mov qword ptr [rax + 16], r13
+    mov qword ptr [rax + 24], r14
+    jmp .Lpr_done
+.Lpr_int_restore:
+    mov qword ptr [rip + g_tok_pos], r15
+.Lpr_int_node:
     mov rdi, N_INT+0
     call new_node
     mov qword ptr [rax + 8], r12

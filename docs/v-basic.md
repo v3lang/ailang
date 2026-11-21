@@ -1,6 +1,6 @@
 # V 0.0.1 语法（v001 实现版）
 
-这份文档描述 `v001` 真正支持的那部分 V 语法。超出的部分（切片、映射、浮点、
+这份文档描述 `v001` 真正支持的那部分 V 语法。超出的部分（切片、映射、结构体之外的自定义类型、
 方法、泛型、模块、`or {}`、`?`、闭包……）一律不支持，写了会报错。
 
 ## 1. 文件与注释
@@ -23,7 +23,7 @@ fn main() {
 ```
 
 - 形如 `fn 名字(参数表) [返回类型] { 语句 }`，返回类型可以省略（相当于不返回值）。
-- 参数必须写成 `名字 类型`；类型目前只有 `int`、`string`、`bool` 三种含义。
+- 参数必须写成 `名字 类型`；类型写入函数签名时只作兼容语法，值本身仍由运行期 `(tag, data)` 决定。
 - 参数默认**不可变**，在函数里 `a = 1` 会报 `cannot assign to immutable variable`。
 - 支持递归（`fib`、Ackermann 都已实测）；解释器最多 8 个参数，AOT 最多 3 个。
 - 同一个文件内可以先调用后定义：解析阶段会先收集全部 `fn`，再执行 `main`。
@@ -46,15 +46,30 @@ z--            // 自减
 - 要可变，声明时必须带 `mut`。
 - 声明时不能写类型标注（`x int = 3` 不支持）。
 - 变量作用域是词法作用域：`{}` 内声明的变量出了块就看不到；内层同名声明会遮蔽外层。
-- 函数参数、`for` 的初始化变量同样遵守不可变规则。
+- 函数参数遵守不可变规则；三段式 `for` 的初始化变量是例外：它在循环内可变，
+  所以 `for i := 0; i < n; i++` 可以正常工作。
 
 ## 4. 类型与值
 
 | 类型 | 字面量 | 说明 |
 | --- | --- | --- |
-| `int` | `42`、`0x2a` | 64 位有符号整数；支持十进制和十六进制 |
+| `int` | `42`、`0x2a` | 默认 64 位有符号整数；支持十进制和十六进制 |
+| `i8/i16/i32/i64` | `i8(1)` 等 | 有符号整数，范围分别为 8/16/32/64 位 |
+| `u8/u16/u32/u64` | `u8(255)` 等 | 无符号整数；`u64` 按 64 位无符号解释 |
+| `byte/rune` | `byte(65)`、`rune(97)` | `byte` 是 `u8` 别名，`rune` 是 `i32` 别名 |
+| `f32/f64` | `1.5`、`f64(3.14)` | IEEE-754；`f32` 转换时量化到单精度，算术统一提升为 `f64` |
 | `string` | `'hi'`、`"hi"` | 单双引号等价；存在 32 MiB 堆里 |
-| `bool` | `true`、`false` | 只能来自比较或逻辑运算 |
+| `bool` | `true`、`false` | 只能来自比较或逻辑运算；`bool(1)` 可显式转换 |
+
+数值类型通过内建同名函数转换，例如 `i8(1)`、`f64(2)`、`string(3.5)`。
+转换时检查目标类型范围，越界报 `integer overflow`；非法转换报
+`type mismatch`。整数与浮点混合运算按运行期标签提升：任一浮点结果为
+`f64`；窄整数按宽度提升，有符号/无符号混合同宽时提升到下一档有符号宽度
+（`i8 + u8 -> i16`）。赋值不会改变变量已有的运行期标签，需要新类型时显式转换。
+
+浮点字面量只支持 `1.5` 形式，不支持 `.5` 和指数 `1e3`。`f64` 输出为
+最多 6 位小数并裁掉末尾多余的 0（至少保留 1 位，如 `1.0`）；`nan`/`inf`
+按特殊值输出，超过 2^63 的有限值当前退化为 `inf`。
 
 字符串转义支持 `\n`、`\t`、`\r`、`\\`、`\'`、`\"`、`\0`。
 字符串长度用 `.len`：
@@ -213,25 +228,25 @@ fn sign(n int) int {
 | --- | --- |
 | `println(a, b, ...)` | 依次打印，值之间一个空格，末尾换行 |
 | `print(a, b, ...)` | 同上，但不换行 |
+| `eprintln(s)` | 把一个 string 写到 stderr 并换行；用于编译器/工具诊断 |
 | `str(v)` | 把 int/bool/string 转成 string，用于拼接 |
 | `exit(code)` | 立即退出进程，`code` 作为退出码 |
 | `chr(n)` | int 转单字节 string，用于逐字节拼字符串 |
-| `argc()` | 返回进程参数个数（含程序名） |
-| `arg(n)` | 返回第 n 个参数（string），越界报 `argument index out of range` |
+| `argc()` | 返回参数个数（含程序名和源文件路径，至少 2） |
+| `arg(n)` | 返回第 n 个参数（string）：0=程序、1=源文件、2+=用户参数；越界报错 |
 | `read_file(path)` | 读整个文件返回 string；失败退出并报 `cannot read file` |
 | `write_file(path, data)` | 覆盖写整个文件，成功返回 `true`；失败报 `cannot open file` |
 | `append_file(path, data)` | 追加写文件，成功返回 `true`；失败报 `cannot open file` |
 
 `println` 不是关键字，只是保留的内置名字；用户不能定义同名函数。
 
-注意 `arg(n)` 的语义随运行方式不同：**解释器**里 `arg(0)` 是 `./bin/v001`（Windows 上是 `v001.exe` 的路径）、
-`arg(1)` 是正在执行的 `.v` 源文件、`arg(2)` 起才是用户参数；**AOT 产物**里
-`arg(0)` 是产物自身、`arg(1)` 起就是用户参数。写同时兼容两者的程序可以这样取目标文件：
+解释器与 AOT 产物的 `arg(n)` 语义已经统一：`arg(0)` 是程序自身路径，
+`arg(1)` 是源文件路径（AOT 在编译期嵌入），`arg(2)` 起才是用户参数。
+因此 `argc()` 至少为 2；取用户参数的第一个应写 `arg(2)`。
 
 ```v
-mut k := 1
-if argc() > 2 { k = 2 }
-path := arg(k)
+println(arg(1))
+println(arg(2))
 ```
 
 ## 8. 程序示例
@@ -279,14 +294,43 @@ fn main() {
 - `condition must be bool`
 - `cannot assign to immutable variable: x`
 - `syntax error at token N`
-- `cannot open source file`
+- `cannot read file` / `cannot open file`
 
-AOT（`vlib/compiler/vcc.sh`）支持数组、结构体与 `write_file/append_file`；
+AOT（`vlib/compiler/vcc.sh`）支持数组、结构体、`read_file` 与 `write_file/append_file`；
 结构体布局在编译期按同样的 C 规则算好，生成物里没有 schema 表，也没有 `sdump()`。
-它把其中一部分提前到编译期：未定义变量/函数、
+诊断信息写到 stderr。它把其中一部分提前到编译期：未定义变量/函数、
 参数个数、不可变赋值、`break` 在循环外都会直接报 `vc: error: ...`（退出码 2）。
 编译产物里运行期类型错误统一显示 `type mismatch`，不再细分
 `condition must be bool` 等消息；除零在产物里表现为 `SIGFPE`。
+
+## 9.1 `vgen` 代码生成器
+
+`examples/vgen.v` 是 V 写的 AOT 前端，直接读 `.v` 源码并输出 GAS Intel 汇编，
+链接现有零 libc 运行时后得到独立 ELF：
+
+```sh
+make vgen
+./bin/vgen examples/string_fn.v > /tmp/string_fn.s
+as --64 -I vlib/compiler -o /tmp/string_fn.o /tmp/string_fn.s
+ld -o /tmp/string_fn /tmp/string_fn.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
+/tmp/string_fn
+```
+
+`examples/string_fn.v` 展示了它需要的类型传播：
+
+```v
+fn greet(name string) string {
+	return 'hello, ' + name
+}
+
+fn first_byte(s string) int {
+	return s[0]
+}
+```
+
+字符串参数、返回值类型会进入代码生成器的类型表，所以 `msg.len`、`msg[i]` 按
+字符串处理。类型未知的 `x[i]`/`.len` 会在运行期检查 tag：字符串走逐字节下标，
+数组走 `rt_arr_get`/数组头。自举不动点用 `./tests/run_vgen_tests.sh` 验证。
 
 ## 10. 与真实 V 的差距
 
