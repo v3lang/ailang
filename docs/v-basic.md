@@ -192,7 +192,7 @@ for {                          // 无限循环
 - 三段式必须写全：初始化语句、条件、后置语句都不可省略（条件恒真可以写 `true`）。
 - `break` 跳出当前循环，`continue` 进入下一轮；写在循环外用会报
   `break outside loop` / `continue outside loop`。
-- 没有 `for x in arr`——没有数组。
+- 没有 `for x in arr`；数组只能用 `for i < n` 加下标遍历。
 
 ### return / break / continue
 
@@ -281,7 +281,9 @@ fn main() {
 - `syntax error at token N`
 - `cannot open source file`
 
-AOT（`vlib/compiler/vcc.sh`）把其中一部分提前到编译期：未定义变量/函数、
+AOT（`vlib/compiler/vcc.sh`）支持数组、结构体与 `write_file/append_file`；
+结构体布局在编译期按同样的 C 规则算好，生成物里没有 schema 表，也没有 `sdump()`。
+它把其中一部分提前到编译期：未定义变量/函数、
 参数个数、不可变赋值、`break` 在循环外都会直接报 `vc: error: ...`（退出码 2）。
 编译产物里运行期类型错误统一显示 `type mismatch`，不再细分
 `condition must be bool` 等消息；除零在产物里表现为 `SIGFPE`。

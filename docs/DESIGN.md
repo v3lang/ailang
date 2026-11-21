@@ -112,6 +112,10 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - **类型检查**：整数运算前显式比较 tag，失败跳统一 `.Ltyperr`（`rt_error`）。
 - **不可变**：编译期查符号表的 `mut` 位，比解释器的运行期检查更早报错。
 - **限制**：最多 3 个参数、每函数 64 个局部变量；超过就报编译错误。
+- **数组/结构体（里程碑 5）**：数组直接调用运行时 `rt_arr_new/push/get/set`；
+  结构体布局在 Python 端按 C 规则算好，字段访问编译成固定偏移，不链接
+  `structs.s`，也不需要 schema 表。嵌套结构体初始化/赋值用 `rep movsb` 内联复制。
+  `write_file/append_file` 直接调 `rt_write_file`。
 
 ## 8. Windows 端口
 

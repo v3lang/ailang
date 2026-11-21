@@ -68,12 +68,14 @@ vlib/compiler/vcc.sh examples/fib.v bin/fib
 ldd bin/fib            # not a dynamic executable
 ```
 
-AOT 覆盖的范围与解释器一致：函数（最多 3 个参数）、递归、`mut` 不可变检查、
+AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、递归、`mut` 不可变检查、
 `if/else`、`for`、`break/continue`、`println/print/str/exit`、字符串拼接与比较、
-`.len`。区别只有两点：
+`.len`、动态数组、结构体（静态布局、字段读写、嵌套）、`write_file/append_file`。
+区别主要有三点：
 
 - 不可变变量在**编译期**就报 `cannot assign to immutable variable`；
 - 运行期类型错误统一报 `type mismatch`（解释器会区分 `condition must be bool` 等）。
+- `sdump()` 只有解释器有，AOT 不生成 schema 表；结构体字段偏移在编译期就算好。
 
 实现说明：`vlib/compiler/vc.py` 是构建工具（Python 3，只生成 `.s`，不参与运行），
 生成的代码用 `(tag,data)` 值模型、每个函数 2048 字节栈帧（64 局部槽 + 64 临时槽），
@@ -133,7 +135,7 @@ vlib/compiler/vc.py     AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.sh    AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（Linux）、v001.exe（Windows）、AOT 产物、bin/obj 中间文件
-tests/          回归测试（18 个解释器用例 + 13 项 AOT + 30 项 token + 28 项 AST）
+tests/          回归测试（18 个解释器用例 + 16 项 AOT + 30 项 token + 28 项 AST）
 docs/           DESIGN.md 设计文档、v-basic.md 语法参考
 ```
 
@@ -142,7 +144,8 @@ docs/           DESIGN.md 设计文档、v-basic.md 语法参考
 - 里程碑 1（补语言能力）：已完成字符串下标 `s[i]`、`argc()`/`arg(n)`、
   `read_file(path)`、`chr(n)`、动态数组（字面量/.len/下标/push/下标赋值）、
   结构体（C 布局、命名初始化、字段读写、嵌套）、文件写入
-  `write_file`/`append_file`、Windows argv。切片、位运算仍未做。
+  `write_file`/`append_file`、Windows argv；AOT 后端也补上了数组/结构体/文件 IO。
+  切片、位运算仍未做。
 - 里程碑 2（V 写词法器）：`examples/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
   `tests/compare_tokens.sh` 对 `examples/*.v` 与 `tests/cases/*.v` 逐字节比对
   `--tokens` 输出（当前 30 个文件全部一致）。
@@ -151,7 +154,7 @@ docs/           DESIGN.md 设计文档、v-basic.md 语法参考
 ## 测试
 
 ```sh
-make test        # 解释器 18 个用例 + AOT 13 项
+make test        # 解释器 18 + AOT 16 + token 30 + AST 28 + 功能 4
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh

@@ -30,6 +30,31 @@ for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42; do
 	fi
 done
 
+# milestone 5: arrays, structs and file IO through the AOT backend
+for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v; do
+	name=$(basename "$src" .v)
+	out="bin/aot/feat_$name"
+	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then
+		printf 'FAIL  %-8s compile error\n' "feat_$name"
+		fail=$((fail + 1))
+		continue
+	fi
+	want=$("./bin/v001" "$src" 2>&1)
+	want_rc=$?
+	got=$("$out" 2>&1)
+	got_rc=$?
+	if [ "$got" = "$want" ] && [ "$got_rc" -eq "$want_rc" ]; then
+		printf 'PASS  %-8s rc=%s\n' "feat_$name" "$got_rc"
+		pass=$((pass + 1))
+	else
+		printf 'FAIL  %-8s (want rc=%s got rc=%s)\n' "feat_$name" "$want_rc" "$got_rc"
+		printf '%s\n' "$want" > /tmp/v001_aot_want.txt
+		printf '%s\n' "$got" > /tmp/v001_aot_got.txt
+		diff /tmp/v001_aot_want.txt /tmp/v001_aot_got.txt | head -5
+		fail=$((fail + 1))
+	fi
+done
+
 # immutability must be rejected at compile time
 if vlib/compiler/vcc.sh tests/cases/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then
 	printf 'FAIL  %-8s immutable assignment compiled\n' "err_immut"

@@ -27,7 +27,7 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
-    "break", "continue",
+    "break", "continue", "struct",
 }
 
 
@@ -110,6 +110,7 @@ class Parser:
     def __init__(self, toks: List[Tok]) -> None:
         self.toks = toks
         self.pos = 0
+        self.structs: Dict[str, List[Tuple[str, str]]] = {}
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -133,6 +134,9 @@ class Parser:
     def parse_program(self) -> Dict[str, Tuple[List[str], list]]:
         funcs: Dict[str, Tuple[List[str], list]] = {}
         while not self.at("eof"):
+            if self.at("kw", "struct"):
+                self.parse_struct_decl()
+                continue
             self.take("kw", "fn")
             name = str(self.take("id").val)
             self.take_p("(")
@@ -149,6 +153,20 @@ class Parser:
             body = self.parse_block()
             funcs[name] = (params, body)
         return funcs
+
+    def parse_struct_decl(self) -> None:
+        self.take("kw", "struct")
+        name = str(self.take("id").val)
+        self.take_p("{")
+        fields: List[Tuple[str, str]] = []
+        while not self.at("p", "}"):
+            fname = str(self.take("id").val)
+            ftype = str(self.take("id").val)
+            fields.append((fname, ftype))
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p("}")
+        self.structs[name] = fields
 
     def parse_block(self) -> list:
         self.take_p("{")
@@ -209,6 +227,12 @@ class Parser:
 
     def parse_simple(self) -> list:
         if self.at("id"):
+            start = self.pos
+            target = self.parse_postfix()
+            if self.at("p", "="):
+                self.pos += 1
+                return ("set", target, self.parse_expr())
+            self.pos = start
             nxt = self.toks[self.pos + 1] if self.pos + 1 < len(self.toks) else None
             if nxt and nxt.kind == "p" and nxt.val in (":=", "="):
                 name = str(self.take("id").val)
@@ -280,14 +304,37 @@ class Parser:
         while True:
             if self.at("p", "."):
                 self.pos += 1
-                if str(self.take("id").val) != "len":
-                    raise ValueError("only .len is supported")
-                node = ("len", node)
+                name = str(self.take("id").val)
+                if self.at("p", "("):
+                    if name != "push":
+                        raise ValueError("only .push() is supported")
+                    self.pos += 1
+                    arg = self.parse_expr()
+                    self.take_p(")")
+                    node = ("push", node, arg)
+                elif name == "len":
+                    node = ("len", node)
+                else:
+                    node = ("field", node, name)
             elif self.at("p", "["):
                 self.pos += 1
                 idx = self.parse_expr()
                 self.take_p("]")
                 node = ("index", node, idx)
+            elif self.at("p", "{"):
+                if node[0] != "var" or str(node[1]) not in self.structs:
+                    return node
+                sid = str(node[1])
+                self.pos += 1
+                inits: List[Tuple[str, list]] = []
+                while not self.at("p", "}"):
+                    fname = str(self.take("id").val)
+                    self.take_p(":")
+                    inits.append((fname, self.parse_expr()))
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p("}")
+                node = ("structlit", sid, inits)
             else:
                 return node
 
@@ -302,6 +349,15 @@ class Parser:
         if tok.kind == "kw" and tok.val in ("true", "false"):
             self.pos += 1
             return ("bool", tok.val == "true")
+        if tok.kind == "p" and tok.val == "[":
+            self.pos += 1
+            items: List[list] = []
+            while not self.at("p", "]"):
+                items.append(self.parse_expr())
+                if self.at("p", ","):
+                    self.pos += 1
+            self.take_p("]")
+            return ("array", items)
         if tok.kind == "id":
             self.pos += 1
             name = str(tok.val)
@@ -326,14 +382,73 @@ class Parser:
 # ------------------------------------------------------------- codegen
 
 class Codegen:
-    def __init__(self, funcs: Dict[str, Tuple[List[str], list]]) -> None:
+    def __init__(self, funcs: Dict[str, Tuple[List[str], list]],
+                 structs: Dict[str, List[Tuple[str, str]]]) -> None:
         self.funcs = funcs
+        self.struct_defs = structs
+        self.struct_ids = {name: i for i, name in enumerate(structs)}
+        self.layouts: Dict[str, Tuple[int, int, Dict[str, Tuple[int, str]]]] = {}
+        for name, fields in structs.items():
+            self.layouts[name] = self.layout_struct(fields)
         self.out: List[str] = []
         self.strings: List[Tuple[str, str]] = []
         self.lab = 0
         self.vars: Dict[str, Tuple[int, bool]] = {}
+        self.var_struct: Dict[str, str] = {}
         self.ret_label = ""
         self.loops: List[Tuple[str, str]] = []
+
+    # ---- struct layout (must match C / the interpreter) -------------
+    def type_size_align(self, t: str) -> Tuple[int, int, str]:
+        if t == "int":
+            return 8, 8, "int"
+        if t == "string":
+            return 8, 8, "string"
+        if t == "bool":
+            return 1, 1, "bool"
+        if t in self.layouts:
+            size, align, _ = self.layouts[t]
+            return size, align, "struct"
+        self.err(f"unknown struct field type: {t}")
+
+    @staticmethod
+    def align_up(v: int, a: int) -> int:
+        return (v + a - 1) // a * a
+
+    def layout_struct(self, fields: List[Tuple[str, str]]) -> Tuple[int, int, Dict[str, Tuple[int, str]]]:
+        off = 0
+        maxa = 1
+        placed: Dict[str, Tuple[int, str]] = {}
+        for fname, ftype in fields:
+            size, align, kind = self.type_size_align(ftype)
+            off = self.align_up(off, align)
+            placed[fname] = (off, ftype)
+            off += size
+            maxa = max(maxa, align)
+        return self.align_up(off, maxa), maxa, placed
+
+    def struct_id(self, name: str) -> int:
+        return self.struct_ids[name]
+
+    def struct_of(self, node: list) -> Optional[str]:
+        kind = node[0]
+        if kind == "var":
+            return self.var_struct.get(str(node[1]))
+        if kind == "structlit":
+            return str(node[1])
+        if kind == "field":
+            parent = self.struct_of(node[1])
+            if parent is None:
+                return None
+            _, _, placed = self.layouts[parent]
+            if str(node[2]) not in placed:
+                self.err(f"unknown field {node[2]} in struct {parent}")
+            ftype = placed[str(node[2])][1]
+            return ftype if ftype in self.layouts else None
+        return None
+
+    def type_of_var(self, vid: int) -> None:
+        pass
 
     # helpers -----------------------------------------------------
     def emit(self, line: str) -> None:
@@ -421,27 +536,53 @@ class Codegen:
         elif kind == "un":
             self.unop(node, d)
         elif kind == "len":
-            self.expr(node[1], d + 1)
-            self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
-            self.emit("jne .Ltyperr")
-            self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
-            self.emit("call rt_strlen")
-            self.emit("mov rdx, rax")
-            self.tagged(d, 0)
-            self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+            self.len_expr(node, d)
         elif kind == "index":
             self.index(node, d)
+        elif kind == "array":
+            self.array_lit(node, d)
+        elif kind == "structlit":
+            self.struct_lit(node, d)
+        elif kind == "field":
+            self.field_get(node, d)
+        elif kind == "push":
+            self.array_push(node, d)
         elif kind == "call":
             self.call(node, d)
         else:
             self.err(f"unsupported expression: {kind}")
 
+    def len_expr(self, node: list, d: int) -> None:
+        self.expr(node[1], d + 1)
+        str_lab = self.label("lstr")
+        done = self.label("ldone")
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
+        self.emit(f"je {str_lab}")
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 3")
+        self.emit("jne .Ltyperr")
+        self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 1)}")
+        self.emit("mov rdx, qword ptr [rdx]")
+        self.tagged(d, 0)
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        self.emit(f"jmp {done}")
+        self.emit(f"{str_lab}:")
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
+        self.emit("call rt_strlen")
+        self.emit("mov rdx, rax")
+        self.tagged(d, 0)
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        self.emit(f"{done}:")
+
     def index(self, node: list, d: int) -> None:
         self.expr(node[1], d + 1)
         self.expr(node[2], d + 2)
-        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
-        self.emit("jne .Ltyperr")
+        arr_lab = self.label("iax")
+        done = self.label("idone")
         self.emit(f"cmp qword ptr {self.tmp_tag(d + 2)}, 0")
+        self.emit("jne .Ltyperr")
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 3")
+        self.emit(f"je {arr_lab}")
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
         self.emit("jne .Ltyperr")
         self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
         self.emit(f"mov rcx, qword ptr {self.tmp_data(d + 2)}")
@@ -462,6 +603,117 @@ class Codegen:
         self.emit("mov rdx, rax")
         self.tagged(d, 0)
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        self.emit(f"jmp {done}")
+        self.emit(f"{arr_lab}:")
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
+        self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 2)}")
+        self.emit("call rt_arr_get")
+        self.emit(f"mov qword ptr {self.tmp_tag(d)}, rax")
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        self.emit(f"{done}:")
+
+    def array_lit(self, node: list, d: int) -> None:
+        self.emit("call rt_arr_new")
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rax")
+        for item in node[1]:
+            self.expr(item, d + 1)
+            self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+            self.emit(f"mov rsi, qword ptr {self.tmp_tag(d + 1)}")
+            self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 1)}")
+            self.emit("call rt_arr_push")
+        self.tagged(d, 3)
+
+    def array_push(self, node: list, d: int) -> None:
+        self.expr(node[1], d + 1)
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 3")
+        self.emit("jne .Ltyperr")
+        self.expr(node[2], d + 2)
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
+        self.emit(f"mov rsi, qword ptr {self.tmp_tag(d + 2)}")
+        self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 2)}")
+        self.emit("call rt_arr_push")
+        self.emit(f"mov rdx, qword ptr {self.tmp_data(d + 1)}")
+        self.tagged(d, 3)
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+
+    def field_get(self, node: list, d: int) -> None:
+        parent = self.struct_of(node[1])
+        if parent is None:
+            self.err(f"cannot infer struct type of .{node[2]}")
+        _, _, placed = self.layouts[parent]
+        if str(node[2]) not in placed:
+            self.err(f"unknown field {node[2]} in struct {parent}")
+        offset, ftype = placed[str(node[2])]
+        self.expr(node[1], d + 1)
+        self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, {100 + self.struct_id(parent)}")
+        self.emit("jne .Ltyperr")
+        self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
+        self.emit(f"add rax, {offset}")
+        if ftype == "int":
+            self.emit("mov rdx, qword ptr [rax]")
+            self.tagged(d, 0)
+        elif ftype == "string":
+            self.emit("mov rdx, qword ptr [rax]")
+            self.tagged(d, 1)
+        elif ftype == "bool":
+            self.emit("movzx edx, byte ptr [rax]")
+            self.tagged(d, 2)
+        else:
+            self.emit("mov rdx, rax")
+            self.tagged(d, 100 + self.struct_id(ftype))
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+
+    def zero_alloc(self, size: int, d: int) -> None:
+        self.emit(f"mov rdi, {size}")
+        self.emit("call rt_alloc")
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rax")
+        self.emit("mov rdi, rax")
+        self.emit("xor eax, eax")
+        self.emit(f"mov rcx, {size}")
+        self.emit("rep stosb")
+
+    def struct_lit(self, node: list, d: int) -> None:
+        name = str(node[1])
+        if name not in self.layouts:
+            self.err(f"unknown struct: {name}")
+        size, _, placed = self.layouts[name]
+        inits = node[2]
+        for fname, _ in inits:
+            if fname not in placed:
+                self.err(f"unknown field {fname} in struct {name}")
+        self.zero_alloc(size, d)
+        for fname, value in inits:
+            offset, ftype = placed[fname]
+            self.expr(value, d + 1)
+            if ftype == "int":
+                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 0")
+                self.emit("jne .Ltyperr")
+            elif ftype == "string":
+                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
+                self.emit("jne .Ltyperr")
+            elif ftype == "bool":
+                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 2")
+                self.emit("jne .Ltyperr")
+            else:
+                self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, {100 + self.struct_id(ftype)}")
+                self.emit("jne .Ltyperr")
+            self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+            self.emit(f"add rdi, {offset}")
+            if ftype == "bool":
+                self.emit(f"mov al, byte ptr {self.tmp_data(d + 1)}")
+                self.emit("mov byte ptr [rdi], al")
+            elif ftype in ("int", "string"):
+                self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
+                self.emit("mov qword ptr [rdi], rax")
+            else:
+                child_size, _, _ = self.layouts[ftype]
+                self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 1)}")
+                self.emit(f"mov rcx, {child_size}")
+                self.emit("rep movsb")
+        self.tagged(d, 100 + self.struct_id(name))
+        self.emit(f"mov rdx, qword ptr {self.tmp_data(d)}")
+        self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+
 
     def binop(self, node: list, d: int) -> None:
         op = str(node[1])
@@ -650,6 +902,23 @@ class Codegen:
             self.tagged(d, 1)
             self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
             return
+        if name in ("write_file", "append_file"):
+            if len(args) != 2:
+                self.err(f"{name}() takes exactly two arguments")
+            self.expr(args[0], d + 1)
+            self.expr(args[1], d + 2)
+            self.emit(f"cmp qword ptr {self.tmp_tag(d + 1)}, 1")
+            self.emit("jne .Ltyperr")
+            self.emit(f"cmp qword ptr {self.tmp_tag(d + 2)}, 1")
+            self.emit("jne .Ltyperr")
+            self.emit(f"mov rdi, qword ptr {self.tmp_data(d + 1)}")
+            self.emit(f"mov rsi, qword ptr {self.tmp_data(d + 2)}")
+            self.emit("mov edx, " + ("1" if name == "append_file" else "0"))
+            self.emit("call rt_write_file")
+            self.emit("mov edx, 1")
+            self.tagged(d, 2)
+            self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+            return
         if name in ("arg", "read_file"):
             if len(args) != 1:
                 self.err(f"{name}() takes exactly one argument")
@@ -723,6 +992,87 @@ class Codegen:
         self.emit(f"{done}:")
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
 
+    def set_stmt(self, st: list) -> None:
+        target, value = st[1], st[2]
+        if target[0] == "var":
+            name = str(target[1])
+            if name in self.vars:
+                vid, mutable = self.vars[name]
+                if not mutable:
+                    self.err(f"cannot assign to immutable variable: {name}")
+            else:
+                vid = self.declare(name, False)
+            self.expr(value, 0)
+            self.load_tmp(0)
+            self.store_var(vid)
+            stype = self.struct_of(value)
+            if stype is not None:
+                self.var_struct[name] = stype
+            else:
+                self.var_struct.pop(name, None)
+            return
+        if target[0] == "field":
+            self.set_field(target, value)
+            return
+        if target[0] == "index":
+            self.set_index(target, value)
+            return
+        self.err("invalid assignment target")
+
+    def set_field(self, target: list, value: list) -> None:
+        parent = self.struct_of(target[1])
+        if parent is None:
+            self.err(f"cannot infer struct type of .{target[2]}")
+        _, _, placed = self.layouts[parent]
+        if str(target[2]) not in placed:
+            self.err(f"unknown field {target[2]} in struct {parent}")
+        offset, ftype = placed[str(target[2])]
+        self.expr(target[1], 1)
+        self.emit(f"cmp qword ptr {self.tmp_tag(1)}, {100 + self.struct_id(parent)}")
+        self.emit("jne .Ltyperr")
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(1)}")
+        self.emit(f"add rdi, {offset}")
+        self.emit(f"mov qword ptr {self.tmp_data(0)}, rdi")
+        self.expr(value, 1)
+        if ftype == "int":
+            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 0")
+            self.emit("jne .Ltyperr")
+        elif ftype == "string":
+            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 1")
+            self.emit("jne .Ltyperr")
+        elif ftype == "bool":
+            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 2")
+            self.emit("jne .Ltyperr")
+        else:
+            self.emit(f"cmp qword ptr {self.tmp_tag(1)}, {100 + self.struct_id(ftype)}")
+            self.emit("jne .Ltyperr")
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(0)}")
+        if ftype == "bool":
+            self.emit(f"mov al, byte ptr {self.tmp_data(1)}")
+            self.emit("mov byte ptr [rdi], al")
+        elif ftype in ("int", "string"):
+            self.emit(f"mov rax, qword ptr {self.tmp_data(1)}")
+            self.emit("mov qword ptr [rdi], rax")
+        else:
+            child_size, _, _ = self.layouts[ftype]
+            self.emit(f"mov rsi, qword ptr {self.tmp_data(1)}")
+            self.emit(f"mov rcx, {child_size}")
+            self.emit("rep movsb")
+
+    def set_index(self, target: list, value: list) -> None:
+        self.expr(target[1], 1)
+        self.expr(target[2], 2)
+        self.expr(value, 3)
+        self.emit(f"cmp qword ptr {self.tmp_tag(1)}, 3")
+        self.emit("jne .Ltyperr")
+        self.emit(f"cmp qword ptr {self.tmp_tag(2)}, 0")
+        self.emit("jne .Ltyperr")
+        self.emit(f"mov rdi, qword ptr {self.tmp_data(1)}")
+        self.emit(f"mov rsi, qword ptr {self.tmp_data(2)}")
+        self.emit(f"mov rdx, qword ptr {self.tmp_tag(3)}")
+        self.emit(f"mov rcx, qword ptr {self.tmp_data(3)}")
+        self.emit("call rt_arr_set")
+
     # ---- statements ---------------------------------------------
     def block(self, stmts: list) -> None:
         for st in stmts:
@@ -750,6 +1100,11 @@ class Codegen:
                 self.expr(expr, 0)
                 self.load_tmp(0)
             self.store_var(vid)
+            stype = self.struct_of(expr) if expr is not None else None
+            if stype is not None:
+                self.var_struct[str(name)] = stype
+            else:
+                self.var_struct.pop(str(name), None)
         elif kind == "assign":
             name, expr = str(st[1]), st[2]
             if name in self.vars:
@@ -761,6 +1116,8 @@ class Codegen:
             self.expr(expr, 0)
             self.load_tmp(0)
             self.store_var(vid)
+        elif kind == "set":
+            self.set_stmt(st)
         elif kind == "inc":
             name, delta = str(st[1]), int(st[2])
             vid, mutable = self.lookup(name)
@@ -824,6 +1181,7 @@ class Codegen:
     # ---- functions / program ------------------------------------
     def function(self, name: str, params: List[str], body: list) -> None:
         self.vars = {}
+        self.var_struct = {}
         self.ret_label = f".Lret_{name}"
         self.emit(f"fn_{name}:")
         self.emit("push rbp")
@@ -903,8 +1261,9 @@ def main() -> int:
     try:
         with open(sys.argv[1], "r", encoding="utf-8") as fh:
             src = fh.read()
-        funcs = Parser(lex(src)).parse_program()
-        asm = Codegen(funcs).program()
+        parser = Parser(lex(src))
+        funcs = parser.parse_program()
+        asm = Codegen(funcs, parser.structs).program()
         sys.stdout.write(asm)
     except (ValueError, OSError) as exc:
         print(f"vc: error: {exc}", file=sys.stderr)

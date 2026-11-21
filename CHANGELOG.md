@@ -5,9 +5,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- **里程碑 5：AOT 后端支持数组与结构体**。
+  - 动态数组：`[]` 字面量、`.len`、`a[i]` 读/写、`a.push()`，降成
+    `rt_arr_new/push/get/set` 调用。
+  - 结构体：`struct` 声明、命名初始化、字段读/写、嵌套结构体；布局在 Python
+    端按 C 规则计算，字段访问降成固定偏移，生成物不依赖 schema 表。
+  - 文件 IO：`write_file(path, data)`、`append_file(path, data)` 进入 AOT。
+  - 新增 AOT 功能回归 `tests/features/array.v`、`struct_aot.v`、`fileio.v`，
+    AOT 用例从 13 项增至 16 项。
+
 ### Planned
 
-- 里程碑 5：AOT 后端支持动态数组、结构体、字段读写与下标赋值。
 - 用 V 写代码生成器 `vgen.v`，把 AST 落成 GAS 汇编。
 - 模块/`import`、`map`、进程执行、动态堆扩容。
 
@@ -66,13 +76,13 @@
 
 ### Tests
 
-- Linux：解释器 18/18、AOT 13/13、token 30/30、AST 28/28、功能 4/4。
+- Linux：解释器 18/18、AOT 16/16、token 30/30、AST 28/28、功能 4/4。
 - Windows：解释器 18/18、功能 4/4（`tests/run_win_tests.ps1`、
   `tests/run_win_feature_tests.ps1`）。
 
 ### Known limitations
 
-- AOT `vc.py` 尚不支持 `N_ARRAY/N_STRUCT/N_FIELD/N_SET/N_PUSH`。
+- AOT 不支持 `sdump()`；结构体仍只支持命名初始化、静态类型可推断的字段访问。
 - 结构体只支持命名初始化；无位置初始化、方法、数组字段、作为参数/返回值。
 - 数组无类型化字面量 `[]int{}`、`<<`、切片、`for x in arr`。
 - 无模块/`import`、`map`、浮点、全局变量、闭包。
