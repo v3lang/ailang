@@ -183,11 +183,15 @@ for i, x in s {
 - 自动方法：每个 struct 都可调用 `.str()` / `.new()` / `.del()`，显式同名方法优先。
   `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；它是唯一隐式
   触发的自动方法：`println/print/eprintln` 的结构体参数、`str(p)` / `string(p)`、带
-  字符串操作数的 `+` 都按静态类型生成 `p.str()`（仅使用值接收者、零参数、返回
+  字符串操作数的 `+`、声明为 `string` 的函数/方法实参、`string` 返回值，以及写入
+  `string` 变量/字段/数组元素/map 值和结构体字面量 `string` 字段的赋值，都按静态类型
+  生成 `p.str()`（仅使用值接收者、零参数、返回
   `string` 的显式 `str()`，否则自动 helper）。`CGen.type_of` 负责字符串表达式
-  推断，`field_repr` / `string_arg` / `print_arg` 负责结构体转换。运行期通过
+  推断，`field_repr` / `string_arg` / `print_arg` / `value_for` 负责结构体转换；
+  `sem.Analyzer.compatible` 在目标为 `string` 时接受结构体实参。运行期通过
   `g_struct_str` 钩子与 `v_struct_str_dispatch` 按 `sid` 分派，数组、map（输出
   `{key: value}`）和嵌套字段中的结构体同样输出 `S{...}`，无注册时仍回退 `<struct>`。
+  显式 `str()` 内转换自身类型时强制自动 helper，防止递归。
   `.new()` 有显式版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成
   零值对象；`.del()` 只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归
   清理嵌套对象。`.new()` / `.del()` 不会被隐式触发。

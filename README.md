@@ -83,10 +83,13 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   显式方法覆盖。
 - 自动结构体方法：每个 `struct` 无需声明即可使用 `.str()`、`.new()`、`.del()`；显式同名
   方法优先。`.str()` 在需要字符串的位置自动生效：`println/print/eprintln` 的结构体参数、
-  `str(p)` / `string(p)`，以及带字符串操作数的 `+`；输出 `S{field: value, ...}`，嵌套
+  `str(p)` / `string(p)`、带字符串操作数的 `+`、声明为 `string` 的函数/方法实参、返回
+  `string` 的 `return`，以及写入 `string` 变量、字段、数组元素或 map 值的赋值（含结构体
+  字面量的 `string` 字段）；输出 `S{field: value, ...}`，嵌套
   结构体优先调用其显式 `str()`。数组、map 和结构体字段里的容器通过运行期
   `sid → formatter` 分派表递归格式化，例如 `[P:Ann, S{...}]`、`{k: P:Ann}`。隐式转换只使用
-  值接收者、零参数且返回 `string` 的显式 `str()`，其他签名回退自动 helper。
+  值接收者、零参数且返回 `string` 的显式 `str()`，其他签名回退自动 helper；在显式
+  `str()` 内把自身结构体转成字符串时也强制走自动 helper，避免递归。
   `.new()` 有显式版本时调用显式方法，否则生成字段全为零值的新实例；`.del()` 要求
   `mut` 接收者，把字段重置为零值，不释放底层 C 分配，也不递归清理嵌套对象。`.new()`、
   `.del()` 不会被隐式触发。
@@ -361,7 +364,8 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 - 数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；没有类型化字面量、`<<`、切片、
   `for x in arr`。
 - 结构体字段按 C 布局排列（无隐藏头），只支持命名初始化；没有位置初始化。结构体
-  方法仅 C 后端支持，见 `docs/status.md`；共享子集仍不能把结构体作为函数参数/返回值。
+  方法仅 C 后端支持，见 `docs/status.md`；共享子集仍不能把结构体作为函数参数/返回值，
+  C-only 仅在目标类型为 `string` 时允许并自动调用 `.str()`。
   字段支持标量、`[]T` 数组和嵌套结构体。
 - 文件 IO 只有整文件 `read_file`、`write_file`、`append_file`；没有逐行读写、没有目录操作。
 - Windows argv 已合成完整 `argv[]`：`arg(0)` 是 exe，`arg(1)` 是源文件，`arg(2)` 起是用户参数。
