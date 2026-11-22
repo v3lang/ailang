@@ -127,8 +127,10 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   `.del()` 只把字段重置为零值，不释放对象，因为当前 `Value` 没有所有权信息且可能
   别名共享。自动 `str` 是唯一隐式触发的自动方法：`println/print/eprintln`、`str/string`
   内建和字符串 `+` 在静态类型为结构体时生成 `p.str()`；`CGen` 通过 `type_of` 判定
-  上下文，`string_arg` / `print_arg` / `field_repr` 选择显式或自动 helper。数组/map
-  内元素仍在运行期走 `v_to_str`，显示 `<struct>`，因为没有 `sid → formatter` 表。
+  上下文，`string_arg` / `print_arg` / `field_repr` 选择显式或自动 helper。运行期由
+  `v_struct_str_dispatch(sid, Value)` 按 `sid` 分派到同一个选择逻辑，`v_to_str` 与
+  `v_print_value` 通过 `g_struct_str` 钩子调用它，因此数组、map 和嵌套字段中的结构体
+  也输出 `S{...}`，而不再回退 `<struct>`。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以

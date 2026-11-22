@@ -61,7 +61,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   `string(p)` 和带字符串操作数的 `+` 现在按静态类型调用 `p.str()`，显式 `str()` 优先。
   `CGen.type_of` 补上字面量/`+` 的字符串类型推断；`string_arg` / `print_arg` /
   `field_repr` 统一选择显式或自动 helper。`println(p)` 不再输出 `<struct>`；
-  数组/map 内部结构体仍显示 `<struct>`，等待运行期 `sid → formatter` 表。
+- **容器内自动 `.str()`**：生成 `v_struct_str_dispatch(sid, Value)`，通过运行期
+  `g_struct_str` 钩子供 `v_to_str` / `v_print_value` 查询。数组、map 和嵌套结构体
+  字段中的结构体现在递归输出 `S{...}`，显式 `str()` 保持优先；`v_to_str` 的 map
+  分支同时从 `<map>` 改为 `{key: value}`。
 - **运行期修复**：`v_to_str` 的数组字符串化不再在每个元素后追加 `]`，多元素数组
   经 `v_add` 拼接时输出 `[1, 2]` 而不是 `[1], 2]`。
 - **C-only 测试**：新增 `tests/c_only/` 与 `tests/run_c_only_tests.py`，成功用例在
@@ -85,9 +88,9 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 23/23
   （4 个成功用例 × 优化开关 + 15 个诊断用例）；优化开/关输出一致。
-- Linux 侧在 `f9fc248` 上重新 clone 验证：C-only 的 TCC 0.9.28rc / gcc 11.4
+- Linux 侧在 `51618f4` 上重新 clone 验证：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 23/23，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
-  自动 `.str()` 的隐式字符串上下文用例在 Linux 与 Windows 上输出一致。
+  自动 `.str()` 的隐式字符串上下文与容器内结构体格式化在 Linux 与 Windows 上输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。
