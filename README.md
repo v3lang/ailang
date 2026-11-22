@@ -55,8 +55,9 @@ w64devkit GCC 15.2。
 TCC 位置：Windows 优先 `third\tcc\tcc.exe`，也可用 `TCC` 环境变量或 PATH；
 Linux 用 `TCC=/path/to/tcc` 或 PATH。`--release` 依次寻找 clang → gcc → cc，
 Windows 还会检查 `third\pygcc` / `third\w64devkit` 内的 GCC；都没有时退回
-TCC `-O2` 并给出警告——TCC 的优化能力有限。编译细节和验证矩阵见
-[docs/tcc-backend.md](docs/tcc-backend.md)。
+TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实测：TCC
+`-O0` 约 1257 ms，w64devkit GCC 15.2 `-O2` 约 95 ms（约 14×），产物 46 KB。
+编译细节和验证矩阵见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 平台支持
 
