@@ -1,0 +1,13 @@
+P:Ann
+Wrap{p: P:Ann}
+Plain{name: , age: 0, tags: []}
+Empty{}
+P:
+Temp{n: 5, s: hi, xs: [1, 2]}
+Temp{n: 0, s: , xs: []}
+0
+true
+0
+5
+1
+-1

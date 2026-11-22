@@ -157,10 +157,15 @@ static Value v_to_str(Value v) {
                 strcpy(n, out);
                 if (i) strcat(n, ", ");
                 strcat(n, si);
-                strcat(n, "]");
                 out = n;
             }
-            return v_str(out);
+            {
+                char *closed = (char *)malloc(strlen(out) + 2);
+                if (!closed) v_die(VMSG_OOM);
+                strcpy(closed, out);
+                strcat(closed, "]");
+                return v_str(closed);
+            }
         }
     }
     if (v.tag >= 100) return v_str("<struct>");

@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 18/18**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 23/23**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -53,6 +53,10 @@
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
 - 方法按 `fn_m_<id>_<name>` 生成，接收者是第一个 `Value` 参数；值接收者额外生成
   `v_copy_<id>(Value)` 做浅拷贝，`mut` 接收者直接传原结构体。
+- 每个结构体额外生成内部 `v_auto_str_<id>`（默认 `S{field: value, ...}`）；没有显式
+  `del` 的结构体生成 `v_auto_del_<id>`（字段重置为零值）。显式 `str`/`del` 在调用点
+  优先；`S.new()` 有显式 `new` 时用新零值对象作为接收者调用显式方法，否则直接调用
+  已有的 `v_new_<id>()`。
 - `main` 包装负责把 `argv[0]`、源文件路径、用户参数拼成与解释器一致的 `argc/arg()` 视图。
 
 ### 源文件布局：include `.c`，不建头文件
@@ -176,6 +180,11 @@ for i, x in s {
 - 结构体方法：`fn (p S) name(...)` 为值接收者，方法内不可变，调用时复制结构体；
   `fn (mut p S) name(...)` 直接修改调用方，调用点必须是 `mut` 根变量下的变量、
   字段或下标。方法可链式调用，也可在数组/切片元素、map 值上调用。
+- 自动方法：每个 struct 都可调用 `.str()` / `.new()` / `.del()`，显式同名方法优先。
+  `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；`.new()` 有显式
+  版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成零值对象；`.del()`
+  只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归清理嵌套对象。
+  数组/map 的字符串化统一走 `v_to_str`。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
@@ -283,8 +292,9 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器与方法是 C-only**：`map`、切片、`for-in`、结构体方法没有回填旧端；map
    不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，
-   字符串按字节下标。方法首版不支持 `&S` 指针接收者、重载、方法表达式、接口方法
-   和可见性，`push`/`len` 方法名与内建成员语法冲突。
+   字符串按字节下标。方法首版不支持 `&S` 指针接收者、同名多签名重载、方法表达式、
+   接口方法和可见性，`push`/`len` 方法名与内建成员语法冲突。自动 `.del()` 只做字段
+   清零，不是析构函数；自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的

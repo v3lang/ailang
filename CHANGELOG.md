@@ -51,10 +51,18 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   浅拷贝，`mut` 接收者要求根变量可写，临时值上的字段赋值会报
   `assignment target is not a variable, field or index`。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
+- **自动结构体方法**：每个 struct 无需声明即可使用 `.str()`、`.new()`、`.del()`，
+  显式同名方法优先。`.str()` 输出 `S{field: value, ...}`，嵌套字段优先调用只读零参数
+  `str()`；`.new()` 显式优先，缺失时生成字段零值对象，类型级调用会把新建零值对象
+  作为显式方法的接收者；`.del()` 要求 `mut` 接收者，把字段重置为零值，不释放底层
+  C 分配。新增 `AUTO_STRUCT_METHODS`、`v_auto_str_<id>` / `v_auto_del_<id>` 生成器和
+  3 个自动方法诊断。
+- **运行期修复**：`v_to_str` 的数组字符串化不再在每个元素后追加 `]`，多元素数组
+  经 `v_add` 拼接时输出 `[1, 2]` 而不是 `[1], 2]`。
 - **C-only 测试**：新增 `tests/c_only/` 与 `tests/run_c_only_tests.py`，成功用例在
   优化开/关两种模式下比对 `.out`，诊断用例比对 `.err`；`make test-c-only` 接入。
-  `methods.v` 覆盖值/`mut` 接收者、链式调用、字段/数组元素/map 值接收者，另有
-  6 个方法诊断用例。
+  `methods.v` 覆盖值/`mut` 接收者、链式调用、字段/数组元素/map 值接收者，
+  `auto_methods.v` 覆盖自动 `str/new/del` 与显式覆盖，另有 9 个方法诊断用例。
 - 新增 [docs/status.md](docs/status.md) 能力矩阵，明确 `c-only` 与共享子集的边界。
 - 新增 [docs/tcc-backend.md](docs/tcc-backend.md)；`roadmap.md` 更新为“C/TCC 默认 +
   release 优化 + IR 优化层”的 P2 路线。
@@ -70,8 +78,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 18/18
-  （3 个成功用例 × 优化开关 + 12 个诊断用例）；优化开/关输出一致。
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 23/23
+  （4 个成功用例 × 优化开关 + 15 个诊断用例）；优化开/关输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。

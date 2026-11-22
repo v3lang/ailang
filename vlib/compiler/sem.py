@@ -34,6 +34,7 @@ NUMERIC = {
 }
 FLOATS = {"f32", "f64"}
 INTEGERS = NUMERIC - FLOATS
+AUTO_STRUCT_METHODS = {"str", "new", "del"}
 TAG_TYPES = {
     0: "int", 1: "string", 2: "bool",
     10: "i8", 11: "i16", 12: "i32", 13: "i64",
@@ -332,6 +333,22 @@ class Analyzer:
             return self.root_name(node[1])
         return None
 
+    def require_mutable_receiver(self, receiver: Node, rtype: str, name: str) -> None:
+        root = self.root_name(receiver)
+        sym = self.lookup(root) if root is not None else None
+        if root is None or sym is None or not sym.mutable:
+            raise ValueError(_msg("msg_sem_mut_receiver", struct=rtype, name=name))
+
+    def check_method_args(self, rtype: str, name: str, method: MethodDecl, args: list) -> None:
+        if len(args) != len(method.params):
+            raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                  name=name, arity=len(method.params), actual=len(args)))
+        for (pname, ptype), arg in zip(method.param_types, args):
+            atype = self.expr_type(arg)
+            if not _compatible(ptype, atype):
+                raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
+                                      name=name, param=pname, expected=ptype, actual=atype))
+
     def check_target(self, target: Node, value_type: str) -> None:
         kind = target[0]
         if kind == "var":
@@ -526,6 +543,16 @@ class Analyzer:
             return ""
         if kind == "methodcall":
             receiver, name, args = node[1], str(node[2]), node[3]
+            type_name = str(receiver[1]) if receiver[0] == "var" else ""
+            if name == "new" and type_name in self.structs:
+                method = self.methods.get((type_name, name))
+                if method is not None:
+                    self.check_method_args(type_name, name, method, args)
+                    return method.ret
+                if args:
+                    raise ValueError(_msg("msg_sem_method_arity", struct=type_name,
+                                          name=name, arity=0, actual=len(args)))
+                return type_name
             rtype = self.expr_type(receiver)
             if not _known(rtype):
                 for arg in args:
@@ -534,22 +561,23 @@ class Analyzer:
             if rtype not in self.structs:
                 raise ValueError(_msg("msg_sem_bad_receiver", name=name, type=rtype))
             method = self.methods.get((rtype, name))
-            if method is None:
-                raise ValueError(_msg("msg_sem_unknown_method", struct=rtype, name=name))
-            if method.mutable:
-                root = self.root_name(receiver)
-                sym = self.lookup(root) if root is not None else None
-                if root is None or sym is None or not sym.mutable:
-                    raise ValueError(_msg("msg_sem_mut_receiver", struct=rtype, name=name))
-            if len(args) != len(method.params):
-                raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
-                                      name=name, arity=len(method.params), actual=len(args)))
-            for (pname, ptype), arg in zip(method.param_types, args):
-                atype = self.expr_type(arg)
-                if not _compatible(ptype, atype):
-                    raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
-                                          name=name, param=pname, expected=ptype, actual=atype))
-            return method.ret
+            if method is not None:
+                if method.mutable:
+                    self.require_mutable_receiver(receiver, rtype, name)
+                self.check_method_args(rtype, name, method, args)
+                return method.ret
+            if name in AUTO_STRUCT_METHODS:
+                if name == "del":
+                    self.require_mutable_receiver(receiver, rtype, name)
+                if args:
+                    raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                          name=name, arity=0, actual=len(args)))
+                if name == "str":
+                    return "string"
+                if name == "new":
+                    return rtype
+                return ""
+            raise ValueError(_msg("msg_sem_unknown_method", struct=rtype, name=name))
         if kind == "call":
             return self.call_type(str(node[1]), node[2])
         # Unknown expression nodes are left to the C generator.

@@ -1,0 +1,1 @@
+sem: mut method `Point.del` requires a mutable receiver

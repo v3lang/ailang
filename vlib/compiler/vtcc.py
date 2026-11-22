@@ -58,6 +58,8 @@ class CGen:
         self.methods = methods or {}
         self.func_param_types = param_types or {}
         self.func_returns = ret_types or {}
+        self.auto_str = {name for name in structs}
+        self.auto_del = {name for name in structs if (name, "del") not in self.methods}
         self.struct_ids = {name: i for i, name in enumerate(structs)}
         self.out: List[str] = []
         self.indent = 0
@@ -151,9 +153,21 @@ class CGen:
                         return ftype
             return ""
         if kind == "methodcall":
+            name = str(node[2])
+            if name == "new" and node[1][0] == "var" and str(node[1][1]) in self.struct_ids:
+                type_name = str(node[1][1])
+                method = self.methods.get((type_name, name))
+                return method.ret if method is not None else type_name
             parent = self.type_of(node[1])
-            method = self.methods.get((parent, str(node[2])))
-            return method.ret if method is not None else ""
+            method = self.methods.get((parent, name))
+            if method is not None:
+                return method.ret
+            if parent in self.struct_defs:
+                if name == "str":
+                    return "string"
+                if name == "new":
+                    return parent
+            return ""
         if kind == "call":
             name = str(node[1])
             if name in self.func_returns:
@@ -315,16 +329,36 @@ class CGen:
     def method_call(self, node: list) -> str:
         receiver = node[1]
         name = str(node[2])
+        if name == "new" and receiver[0] == "var" and str(receiver[1]) in self.struct_ids:
+            type_name = str(receiver[1])
+            sid = self.struct_ids[type_name]
+            method = self.methods.get((type_name, name))
+            if method is not None:
+                args = [self.expr(a) for a in node[3]]
+                recv = f"v_new_{sid}()"
+                if not method.mutable:
+                    recv = f"v_copy_{sid}({recv})"
+                return f"{self.c_method(method)}({', '.join([recv] + args)})"
+            return f"v_new_{sid}()"
         rtype = self.type_of(receiver)
         method = self.methods.get((rtype, name))
-        if method is None:
-            self.err(msg("msg_sem_unknown_method", struct=rtype, name=name))
-        recv = self.expr(receiver)
-        args = [self.expr(a) for a in node[3]]
-        if not method.mutable:
+        if method is not None:
+            recv = self.expr(receiver)
+            args = [self.expr(a) for a in node[3]]
+            if not method.mutable:
+                sid = self.struct_ids[rtype]
+                recv = f"v_copy_{sid}({recv})"
+            return f"{self.c_method(method)}({', '.join([recv] + args)})"
+        if rtype in self.struct_defs:
             sid = self.struct_ids[rtype]
-            recv = f"v_copy_{sid}({recv})"
-        return f"{self.c_method(method)}({', '.join([recv] + args)})"
+            if name == "str":
+                return f"v_auto_str_{sid}({self.expr(receiver)})"
+            if name == "new":
+                return f"({self.expr(receiver)}, v_new_{sid}())"
+            if name == "del":
+                return f"v_auto_del_{sid}({self.expr(receiver)})"
+        self.err(msg("msg_sem_unknown_method", struct=rtype, name=name))
+        return "v_void()"
 
     def c_method(self, method: MethodDecl) -> str:
         sid = self.struct_ids[method.struct]
@@ -652,6 +686,16 @@ class CGen:
                 self.emit(f"Value {self.c_field(fname)};")
             self.indent -= 1
             self.emit(f"}} S_{sid};")
+        # Method and generated-helper prototypes. They only use `Value`, so they
+        # can precede the struct constructors; this lets generated `.str()` call
+        # an explicit method on a nested struct regardless of declaration order.
+        for method in self.methods.values():
+            sig = ", ".join(["Value"] * (1 + len(method.params)))
+            self.emit(f"Value {self.c_method(method)}({sig});")
+        for name in self.auto_str:
+            self.emit(f"Value v_auto_str_{self.struct_ids[name]}(Value v);")
+        for name in self.auto_del:
+            self.emit(f"Value v_auto_del_{self.struct_ids[name]}(Value v);")
         # constructors
         for name, fields in self.struct_defs.items():
             sid = self.struct_ids[name]
@@ -686,6 +730,62 @@ class CGen:
                 self.emit(f"return v_obj({T_OBJ + sid}, dst);")
                 self.indent -= 1
                 self.emit("}")
+        self.generated_methods_code()
+
+    def field_repr(self, ftype: str, expr: str) -> str:
+        if ftype in self.struct_defs:
+            fsid = self.struct_ids[ftype]
+            method = self.methods.get((ftype, "str"))
+            if (method is not None and not method.mutable and not method.params
+                    and method.ret == "string"):
+                return f"fn_m_{fsid}_str({expr})"
+            return f"v_auto_str_{fsid}({expr})"
+        return f"v_to_str({expr})"
+
+    def generated_methods_code(self) -> None:
+        # Every struct gets an internal `.str()` helper. An explicit `str` method
+        # shadows it for `p.str()`; nested fields use the explicit method only
+        # when it is a read-only, zero-argument `string` function.
+        for name, fields in self.struct_defs.items():
+            if name not in self.auto_str:
+                continue
+            sid = self.struct_ids[name]
+            empty = f"{name}{{}}"
+            self.emit(f"Value v_auto_str_{sid}(Value v) {{")
+            self.indent += 1
+            self.emit(f"S_{sid} *p = (S_{sid} *)v.u.p;")
+            self.emit(f"if (!p) return v_str({self.c_string(empty)});")
+            if not fields:
+                self.emit(f"return v_str({self.c_string(empty)});")
+                self.indent -= 1
+                self.emit("}")
+                continue
+            self.emit(f"Value out = v_str({self.c_string(name + '{')});")
+            for index, (fname, ftype) in enumerate(fields):
+                label = f"{fname}: "
+                if index:
+                    self.emit(f"out = v_add(out, v_str({self.c_string(', ')}));")
+                self.emit(f"out = v_add(out, v_str({self.c_string(label)}));")
+                self.emit(f"out = v_add(out, {self.field_repr(ftype, f'p->{self.c_field(fname)}')});")
+            self.emit(f"return v_add(out, v_str({self.c_string('}')}));")
+            self.indent -= 1
+            self.emit("}")
+        # Default `.del()`: reset every field to its type's zero value. This
+        # releases the struct's references logically, but does not free the C
+        # allocation itself: there is no ownership/GC yet and fields may alias.
+        for name, fields in self.struct_defs.items():
+            if name not in self.auto_del:
+                continue
+            sid = self.struct_ids[name]
+            self.emit(f"Value v_auto_del_{sid}(Value v) {{")
+            self.indent += 1
+            self.emit(f"S_{sid} *p = (S_{sid} *)v.u.p;")
+            self.emit("if (!p) return v_void();")
+            for fname, ftype in fields:
+                self.emit(f"p->{self.c_field(fname)} = v_zero({self.field_tag(ftype)});")
+            self.emit("return v_void();")
+            self.indent -= 1
+            self.emit("}")
 
     def zero_code(self) -> None:
         self.emit("static Value v_zero(long long tag) {")
@@ -730,10 +830,6 @@ class CGen:
         for name, (params, _) in self.funcs.items():
             sig = ", ".join("Value" for _ in params) if params else "void"
             self.emit(f"Value {self.c_func(name)}({sig});")
-        # Method prototypes (receiver is the first Value argument)
-        for method in self.methods.values():
-            sig = ", ".join(["Value"] * (1 + len(method.params)))
-            self.emit(f"Value {self.c_method(method)}({sig});")
         # Functions
         for name, (params, body) in self.funcs.items():
             self.function(name, params, body)

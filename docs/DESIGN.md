@@ -121,6 +121,11 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - **不复制前端**：`vtcc.py` 直接 `import vc`，使用 `lex()`、`Parser`、`parse_program()`。
 - **运行时模型**：`Value` 保留 `(tag,data)` 语义；字符串 `char*`、数组 `Arr`、
   结构体 `S_<id>` 全部由生成代码自带，不依赖 `vc.py` 的汇编运行时。
+- **自动结构体方法**：CGen 为每个 `S_<id>` 生成内部 `v_auto_str_<id>` 和（无显式
+  `del` 时）`v_auto_del_<id>`；显式方法 `fn_m_<id>_<name>` 在调用点优先。`S.new()`
+  有显式 `new` 时以新零值对象为接收者调用显式方法，否则复用 `v_new_<id>()`。
+  `.del()` 只把字段重置为零值，不释放对象，因为当前 `Value` 没有所有权信息且可能
+  别名共享。自动 `str` 的字段遍历按字段类型选择显式/自动嵌套 `str` 或 `v_to_str`。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以
@@ -283,7 +288,9 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（1
 ## 11. 扩展路线
 
 1. 容器：`map`、切片 `a[start..end]`、数组 `for-in` 已在 C-only 阶段落地；旧端补齐或等晋级共享子集。类型化数组字面量、`<<` 仍待做。
-2. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用和链式返回；指针接收者、可见性、接口方法仍待做。
+2. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用、链式返回，
+   以及自动 `str/new/del`；指针接收者、可见性、接口方法仍待做。自动 `.del()` 当前
+   不是析构函数，只做字段清零。
 3. 补齐结构体：位置初始化、结构体作为参数/返回值、数组字段。
 4. 增加全局作用域：`parent = 0` 的帧改成全局帧即可。
 5. 真正的编译后端：把 AST 直接降到 x86-64，输出 ELF，替掉 eval.s。

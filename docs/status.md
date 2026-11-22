@@ -15,7 +15,7 @@
 | `map` 字面量、读写、`.len`、`in` | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
-| 结构体方法（值接收者 / `mut` 接收者） | 否 | 是 | 否 | 否 | `c-only` |
+| 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
 | 模块、`enum`、`match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
@@ -117,12 +117,55 @@ fn main() {
 - 方法调用写作 `p.name(args)`，可链式使用返回值：`p.scaled(2).sum()`。接收者可以是
   变量、结构体字段、数组/切片元素或 map 值。
 - 方法可以调用同结构体的其他方法，也可以调用顶层函数。
-- 首版限制：不支持 `&S` 指针接收者、方法重载、方法表达式、接口方法、方法可见性；
+- 首版限制：不支持 `&S` 指针接收者、同名多签名重载、方法表达式、接口方法、方法可见性；
   方法名 `push` / `len` 与现有内建成员语法冲突，暂不可用。赋值目标不是变量/字段/
-  下标（如 `p.scaled(2).x = 9`）会报错。
+  下标（如 `p.scaled(2).x = 9`）会报错。自动 `str/new/del` 可被同名显式方法覆盖，
+  但不是多签名重载。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
+
+#### 自动方法：`.str()` / `.new()` / `.del()`
+
+每个 `struct` 即使没有声明方法，也可以调用这三个方法。若存在同名显式方法，显式方法
+优先；自动版本只作为缺失时的回退。
+
+```v
+struct Point {
+	x int
+	y int
+}
+
+fn main() {
+	p := Point{x: 1, y: 2}
+	println(p.str())     // Point{x: 1, y: 2}
+
+	q := Point.new()     // 字段全为零值
+	println(q.str())     // Point{x: 0, y: 0}
+
+	mut r := Point{x: 3, y: 4}
+	r.del()              // 字段重置为零值
+	println(r.str())     // Point{x: 0, y: 0}
+}
+```
+
+- `.str()`：零参数，返回 `string`，默认格式为 `S{field: value, ...}`；空结构体输出
+  `S{}`，空指针也回退为 `S{}`。字符串字段不加引号；数组/map 字段走 `v_to_str`；
+  嵌套结构体字段若定义了零参数、值接收者且返回 `string` 的显式 `str()` 就调用它，
+  否则调用自动 `.str()`。显式 `str()` 覆盖后，`p.str()` 直接走显式版本；`println(p)`
+  仍输出 `<struct>`，不会自动调用 `.str()`。
+- `.new()`：类型级 `S.new(...)` 存在显式 `new` 时调用显式方法（接收者是新建的零值
+  对象，参数按显式方法检查），否则必须零参数并生成字段零值的新对象；实例级
+  `p.new(...)` 同样显式优先，缺失时返回新的零值对象，原接收者只作为表达式求值保留
+  副作用。
+- `.del()`：零参数，接收者必须是 `mut` 根变量下的变量、字段或下标，返回 `void`。
+  自动版本把每个字段重置为对应类型的零值（数组为空数组头，map 为空 map）；它**不**
+  `free` 结构体本身，也不递归调用嵌套对象的 `.del()`，因为当前运行时没有所有权/GC，
+  `Value` 可能共享底层对象。存在显式 `del()` 时走显式版本，显式版本同样要求
+  `mut` 接收者。
+- 诊断：自动 `str`/`new` 带参数报 `method ... expects 0 argument(s)`；对不可变接收者
+  调用自动 `del` 报 `mut method ... requires a mutable receiver`。显式方法按普通方法
+  规则检查参数、返回和接收者可变性。
 
 ## 与旧端的关系
 
@@ -151,9 +194,10 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 18 | `containers`、`typed`、`methods` 各跑优化开关；12 个诊断用例；Linux/Windows 的 TCC/gcc 均 18/18 |
+| `make test-c-only` | 23 | `containers`、`typed`、`methods`、`auto_methods` 各跑优化开关；15 个诊断用例；Linux/Windows 的 TCC/gcc 均 23/23 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`，
 `typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
-值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者；`err_*.v/.err` 锁定
-语义诊断文本。
+值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
+显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖；
+`err_*.v/.err` 锁定语义诊断文本。
