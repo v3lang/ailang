@@ -68,6 +68,8 @@ class CGen:
         self.loop_stack: List[Tuple[str, str]] = []
         self.uid = 0
         self.label_id = 0
+        self.current_ret = ""
+        self.current_str_type = ""
 
     # ---------------------------------------------------------------- utils
     def emit(self, line: str = "") -> None:
@@ -341,7 +343,7 @@ class CGen:
         args: List[str] = []
         for fname, ftype in fields:
             if fname in inits:
-                args.append(self.expr(inits[fname]))
+                args.append(self.value_for(ftype, inits[fname]))
             else:
                 args.append(f"v_zero({self.field_tag(ftype)})")
         sid = self.struct_ids[name]
@@ -355,7 +357,7 @@ class CGen:
             sid = self.struct_ids[type_name]
             method = self.methods.get((type_name, name))
             if method is not None:
-                args = [self.expr(a) for a in node[3]]
+                args = self.args_for(method.param_types, node[3])
                 recv = f"v_new_{sid}()"
                 if not method.mutable:
                     recv = f"v_copy_{sid}({recv})"
@@ -365,7 +367,7 @@ class CGen:
         method = self.methods.get((rtype, name))
         if method is not None:
             recv = self.expr(receiver)
-            args = [self.expr(a) for a in node[3]]
+            args = self.args_for(method.param_types, node[3])
             if not method.mutable:
                 sid = self.struct_ids[rtype]
                 recv = f"v_copy_{sid}({recv})"
@@ -425,6 +427,7 @@ class CGen:
         if name == "sdump":
             return "v_void()"
         if name in self.funcs:
+            args = self.args_for(self.func_param_types.get(name, []), node[2])
             return f"{self.c_func(name)}({', '.join(args)})"
         self.err(msg("msg_undef_fn") + msg("colon") + name)
         return "v_void()"
@@ -449,9 +452,11 @@ class CGen:
                 mutable = self.lookup(name)
                 if not mutable:
                     self.err(msg("msg_immut") + msg("colon") + name)
+                value = self.value_for(self.var_types.get(name, ""), st[2])
             else:
                 self.declare(name, False, self.type_of(st[2]))
-            self.emit(f"{self.c_name(name)} = {self.expr(st[2])};")
+                value = self.expr(st[2])
+            self.emit(f"{self.c_name(name)} = {value};")
             return
         if kind == "inc":
             name = str(st[1])
@@ -496,7 +501,7 @@ class CGen:
             if st[1] is None:
                 self.emit("return v_void();")
             else:
-                self.emit(f"return {self.expr(st[1])};")
+                self.emit(f"return {self.value_for(self.current_ret, st[1])};")
             return
         if kind == "break":
             if not self.loop_stack:
@@ -512,17 +517,17 @@ class CGen:
 
     def set_stmt(self, target: list, value: list) -> None:
         tkind = target[0]
-        val = self.expr(value)
         if tkind == "var":
             name = str(target[1])
             if self.has_var(name):
                 mutable = self.lookup(name)
                 if not mutable:
                     self.err(msg("msg_immut") + msg("colon") + name)
+                val = self.value_for(self.var_types.get(name, ""), value)
                 self.emit(f"{self.c_name(name)} = {val};")
             else:
                 self.declare(name, False, self.type_of(value))
-                self.emit(f"Value {self.c_name(name)} = {val};")
+                self.emit(f"Value {self.c_name(name)} = {self.expr(value)};")
             return
         if tkind == "field":
             parent = self.type_of(target[1])
@@ -538,11 +543,18 @@ class CGen:
             sid = self.struct_ids[parent]
             p = self.expr(target[1])
             tag = self.field_tag(ftype)
+            val = self.value_for(ftype, value)
             self.emit(f"((S_{sid} *)({p}).u.p)->{self.c_field(str(target[2]))} = v_cast({val}, {tag});")
             return
         if tkind == "index":
             base = self.expr(target[1])
             idx = self.expr(target[2])
+            base_type = self.type_of(target[1])
+            if base_type.startswith("[]"):
+                target_type = base_type[2:]
+            else:
+                _, target_type = sem._map_parts(base_type)
+            val = self.value_for(target_type, value)
             self.emit(f"v_set_index({base}, {idx}, {val});")
             return
         self.err(msg("msg_c_bad_assign"))
@@ -662,6 +674,10 @@ class CGen:
 
     # ---------------------------------------------------------------- program
     def function(self, name: str, params: List[str], body: list) -> None:
+        previous_ret = self.current_ret
+        previous_str = self.current_str_type
+        self.current_ret = self.func_returns.get(name, "")
+        self.current_str_type = ""
         self.push_scope()
         decl = ", ".join(f"Value {self.c_name(p)}" for p in params) or "void"
         self.emit(f"Value {self.c_func(name)}({decl}) {{")
@@ -675,8 +691,19 @@ class CGen:
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
+        self.current_ret = previous_ret
+        self.current_str_type = previous_str
 
     def method_function(self, method: MethodDecl) -> None:
+        previous_ret = self.current_ret
+        previous_str = self.current_str_type
+        self.current_ret = method.ret
+        self.current_str_type = (
+            method.struct
+            if (method.name == "str" and not method.mutable and not method.params
+                and method.ret == "string")
+            else ""
+        )
         self.push_scope()
         recv = str(method.recv)
         self.declare(recv, bool(method.mutable), str(method.struct))
@@ -694,6 +721,8 @@ class CGen:
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
+        self.current_ret = previous_ret
+        self.current_str_type = previous_str
 
     def structs_code(self) -> None:
         # C struct definitions
@@ -773,15 +802,29 @@ class CGen:
         self.indent -= 1
         self.emit("}")
 
-    def field_repr(self, ftype: str, expr: str) -> str:
+    def field_repr(self, ftype: str, expr: str, allow_explicit: bool = True) -> str:
         if ftype in self.struct_defs:
             fsid = self.struct_ids[ftype]
             method = self.methods.get((ftype, "str"))
-            if (method is not None and not method.mutable and not method.params
-                    and method.ret == "string"):
+            if (allow_explicit and ftype != self.current_str_type
+                    and method is not None and not method.mutable
+                    and not method.params and method.ret == "string"):
                 return f"fn_m_{fsid}_str({expr})"
             return f"v_auto_str_{fsid}({expr})"
         return f"v_to_str({expr})"
+
+    def value_for(self, ftype: str, node: list) -> str:
+        # Static string targets accept a struct operand and format it through
+        # the same explicit-or-auto `.str()` selection used by print/str.
+        if ftype == "string" and self.type_of(node) in self.struct_defs:
+            return self.field_repr(self.type_of(node), self.expr(node))
+        return self.expr(node)
+
+    def args_for(self, param_types: List[Tuple[str, str]], nodes: list) -> List[str]:
+        return [
+            self.value_for(param_types[i][1] if i < len(param_types) else "", node)
+            for i, node in enumerate(nodes)
+        ]
 
     def string_arg(self, node: list) -> str:
         ftype = self.type_of(node)

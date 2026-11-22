@@ -196,6 +196,13 @@ class Analyzer:
         if new_scope:
             self.pop()
 
+    def compatible(self, expected: str, actual: str) -> bool:
+        # A struct may be used where a string is expected; CGen applies the
+        # same explicit-or-auto `.str()` fallback as print/str/string contexts.
+        if expected == "string" and actual in self.structs:
+            return True
+        return _compatible(expected, actual)
+
     # statements ----------------------------------------------------
     def stmt(self, st: Stmt) -> None:
         kind = st[0]
@@ -212,7 +219,7 @@ class Analyzer:
             if sym is not None:
                 if not sym.mutable:
                     raise ValueError(_msg("msg_sem_immutable_assign", name=name))
-                if not _compatible(sym.type, stype):
+                if not self.compatible(sym.type, stype):
                     raise ValueError(_msg("msg_sem_assign_type", actual=stype, name=name, expected=sym.type))
             else:
                 self.declare(name, stype, False)
@@ -315,7 +322,7 @@ class Analyzer:
             rtype = self.expr_type(expr)
             if self.ret_type == "void":
                 raise ValueError(_msg("msg_sem_void_return"))
-            if not _compatible(self.ret_type, rtype):
+            if not self.compatible(self.ret_type, rtype):
                 raise ValueError(_msg("msg_sem_return_type", actual=rtype, expected=self.ret_type))
             return
         if kind in ("break", "cont"):
@@ -345,7 +352,7 @@ class Analyzer:
                                   name=name, arity=len(method.params), actual=len(args)))
         for (pname, ptype), arg in zip(method.param_types, args):
             atype = self.expr_type(arg)
-            if not _compatible(ptype, atype):
+            if not self.compatible(ptype, atype):
                 raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
                                       name=name, param=pname, expected=ptype, actual=atype))
 
@@ -358,7 +365,7 @@ class Analyzer:
                 # immutable name, matching the existing C generator.
                 self.declare(str(target[1]), value_type, False)
                 return
-            if not _compatible(sym.type, value_type):
+            if not self.compatible(sym.type, value_type):
                 raise ValueError(_msg("msg_sem_assign_type", actual=value_type, name=sym.name, expected=sym.type))
             return
         if kind == "field":
@@ -368,7 +375,7 @@ class Analyzer:
                 found = dict(self.structs.get(parent_type, [])).get(field)
                 if found is None:
                     raise ValueError(_msg("msg_sem_no_field", parent=parent_type, field=field))
-                if not _compatible(found, value_type):
+                if not self.compatible(found, value_type):
                     raise ValueError(_msg("msg_sem_field_assign", actual=value_type, parent=parent_type, field=field, expected=found))
             return
         if kind == "index":
@@ -378,14 +385,14 @@ class Analyzer:
                 elem = _array_elem(base_type)
                 if _known(key_type) and key_type not in INTEGERS:
                     raise ValueError(_msg("msg_sem_array_index"))
-                if not _compatible(elem, value_type):
+                if not self.compatible(elem, value_type):
                     raise ValueError(_msg("msg_sem_array_elem_assign", actual=value_type, base=base_type))
                 return
             ktype, vtype = _map_parts(base_type)
             if ktype:
                 if not _compatible(ktype, key_type):
                     raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key_type))
-                if not _compatible(vtype, value_type):
+                if not self.compatible(vtype, value_type):
                     raise ValueError(_msg("msg_sem_map_value_assign", actual=value_type, expected=vtype))
                 return
             if base_type == "string":
@@ -445,7 +452,7 @@ class Analyzer:
                 if fname not in fields:
                     raise ValueError(_msg("msg_sem_no_field", parent=sid, field=fname))
                 vtype = self.expr_type(value)
-                if not _compatible(fields[fname], vtype):
+                if not self.compatible(fields[fname], vtype):
                     raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
             return sid
         if kind == "bin":
@@ -611,7 +618,7 @@ class Analyzer:
             )
         for (pname, ptype), arg in zip(sig.params, args):
             atype = self.expr_type(arg)
-            if not _compatible(ptype, atype):
+            if not self.compatible(ptype, atype):
                 raise ValueError(_msg("msg_sem_arg_type", name=pname, expected=ptype, actual=atype))
         return sig.ret
 

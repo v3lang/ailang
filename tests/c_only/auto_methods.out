@@ -29,3 +29,16 @@ list=[P:Ann, P:Bob, Plain{name: , age: 0, tags: []}]
 [Empty{}]
 Group{title: T, people: [P:Ann, P:Bob, Plain{name: , age: 0, tags: []}], lookup: {a: P:Ann}}
 Group{title: T, people: [P:Ann, P:Bob, Plain{name: , age: 0, tags: []}], lookup: {a: P:Ann}}
+F:P:Ann
+F:Plain{name: , age: 0, tags: []}
+P:Ann
+Plain{name: , age: 0, tags: []}
+LP:Ann
+P:M
+P:Ann
+Plain{name: , age: 0, tags: []}
+Plain{name: , age: 0, tags: []}
+[P:Ann, y]
+{a: Plain{name: , age: 0, tags: []}}
+P:Ann
+Loop{n: 9}

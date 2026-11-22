@@ -35,8 +35,40 @@ struct Group {
 	lookup map[string]Person
 }
 
+struct Label {
+	text string
+}
+
+struct Loop {
+	n int
+}
+
 fn (p Person) str() string {
 	return 'P:' + p.name
+}
+
+fn (l Loop) str() string {
+	return l
+}
+
+fn prefix(s string) string {
+	return 'F:' + s
+}
+
+fn raw(p Person) string {
+	return p
+}
+
+fn auto_raw(q Plain) string {
+	return q
+}
+
+fn (l Label) with(s string) string {
+	return l.text + s
+}
+
+fn (l Label) first() string {
+	return Person{name: 'M', age: 0}
 }
 
 fn (s Seed) new() Seed {
@@ -101,4 +133,32 @@ fn main() {
 	g := Group{title: 'T', people: ps, lookup: people}
 	println(g)
 	println(str(g))
+
+	println(prefix(p))
+	println(prefix(q))
+	println(raw(p))
+	println(auto_raw(q))
+	println(Label{text: 'L'}.with(p))
+	println(Label{text: 'L'}.first())
+
+	mut text := ''
+	text = p
+	println(text)
+	text = q
+	println(text)
+
+	mut g2 := Group{title: '', people: ps, lookup: people}
+	g2.title = q
+	println(g2.title)
+
+	mut names := ['x', 'y']
+	names[0] = p
+	println(names)
+	mut by := {'a': 'x'}
+	by['a'] = q
+	println(by)
+
+	g3 := Group{title: p, people: [], lookup: people}
+	println(g3.title)
+	println(Loop{n: 9})
 }
