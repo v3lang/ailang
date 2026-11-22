@@ -91,6 +91,17 @@ for i, c in 'abc' { }  // i 是字节下标
 - 当某个 `c-only` 特性稳定后，按“先规范、再四端实现、最后晋级矩阵”的顺序
   迁入共享子集。
 
+## 诊断消息
+
+`c-only` 的错误文案不在 Python 或 C 源码里写死：
+
+- `sem.py` / `vtcc.py` 引用 `messages.inc` 的 `sem_prefix`、`msg_sem_*`、
+  `msg_c_*`；改文案或翻译只动消息目录。
+- C 运行时 `v_die()` 引用 `vlib/compiler/crt/messages.h` 的 `VMSG_*` 宏；
+  `vtcc.py -o` 会把该头文件复制到生成 C 的目录。
+- `run_c_only_tests.py` 在跑用例前检查目录键是否存在、是否残留内联文案、
+  `VMSG_*` 是否全部有定义。
+
 ## 测试
 
 | 套件 | 数量 | 说明 |

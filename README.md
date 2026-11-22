@@ -37,8 +37,9 @@ make                  # 等价，另外提供 make test / make run / make tokens
 新的默认编译入口是 `vcc`：复用 `vc.py` 的词法/语法前端，由 `vtcc.py` 生成 C99，
 默认交给 **TinyCC** 编译。TCC 启动快、依赖少，适合日常开发；`--release` 优先使用
 clang/gcc 的 `-O2` 产出优化版本，Windows 下会自动使用 `third/pygcc` 中解压的
-w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时，不使用
-头文件；`vtcc.py -o` 会把 `funcs.c` 复制到产物目录。
+w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时；`funcs.c`
+再引入只含 `VMSG_*` 文案的 `crt/messages.h`。`vtcc.py -o` 会把 `funcs.c` 与
+`messages.h` 一起复制到产物目录。
 
 生成 C 之前还有一层默认开启的 **IR 优化**（`vlib/compiler/viropt.py`）：表达式降为
 三地址 IR 后做常量折叠，语句层做常量传播、常量条件分支删除和不可达代码删除。
@@ -239,7 +240,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 vlib/compiler/v001.inc  全部常量：token 种类、关键字、节点种类、结构尺寸、值标签
 vlib/compiler/data.s    .bss 全局状态与四块缓冲区（token / AST / 函数表 / 堆）
 vlib/compiler/rt.s          运行时公共部分：bump 分配、字符串、动态数组、结构体对象
-vlib/compiler/messages.inc  全部面向用户的诊断文本（汇编运行时 + AOT vc.py 共同读取）
+vlib/compiler/messages.inc  面向用户的诊断文本（汇编运行时、AOT vc.py、C-only sem.py/vtcc.py）
+vlib/compiler/crt/messages.h C 运行时 v_die() 的 VMSG_* 诊断文本
 vlib/compiler/rt_posix.inc  共享 POSIX 文件/输出/退出实现（Linux、BSD、Darwin 复用）
 vlib/compiler/rt_linux.s    Linux 配置：syscall 编号、open 标志、test/js 错误判定
 vlib/compiler/rt_bsd.s      BSD 配置：3/4/5/6/1、1537/521、jc 错误判定
@@ -263,14 +265,14 @@ vlib/compiler/vc.py     Legacy AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.py    默认编译驱动（TCC/C，--release 优化，--asm 回退）
 vlib/compiler/vtcc.py   C99 后端（复用 vc.py 的 lex/Parser）
 vlib/compiler/viropt.py 表达式三地址 IR + 语句级常量传播/死分支/不可达删除
-vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入，无头文件）
+vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入）
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
 vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
+tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 9 C-only + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -303,7 +305,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 9 项（2 个成功用例 × 优化开关 + 5 个诊断用例；需要 tcc）
+make test-c-only # C-only 9 项（2 个成功用例 × 优化开关 + 5 个诊断用例；先检查诊断目录）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh

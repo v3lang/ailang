@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,41 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VTCC = ROOT / "vlib" / "compiler" / "vtcc.py"
+SEM = ROOT / "vlib" / "compiler" / "sem.py"
+FUNCS_C = ROOT / "vlib" / "compiler" / "crt" / "funcs.c"
+MESSAGES_H = ROOT / "vlib" / "compiler" / "crt" / "messages.h"
+MESSAGES_INC = ROOT / "vlib" / "compiler" / "messages.inc"
 IS_WINDOWS = os.name == "nt"
+
+
+def check_diagnostics() -> list[str]:
+    """C-only diagnostics must come from catalogs, never inline literals."""
+    errors: list[str] = []
+    catalog = set(re.findall(
+        r'^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\.asciz',
+        MESSAGES_INC.read_text(encoding="utf-8"), re.MULTILINE))
+    sem_text = SEM.read_text(encoding="utf-8")
+    vtcc_text = VTCC.read_text(encoding="utf-8")
+    for path, text in ((SEM, sem_text), (VTCC, vtcc_text)):
+        for key in re.findall(r'\b_?msg\("([A-Za-z_][A-Za-z0-9_]*)"', text):
+            if key not in catalog:
+                errors.append(f"{path.name}: missing catalog key {key}")
+    if re.search(r'raise ValueError\(f?["\']', sem_text):
+        errors.append("sem.py: inline ValueError text")
+    if re.search(r'self\.err\(f?["\']', vtcc_text):
+        errors.append("vtcc.py: inline self.err text")
+    funcs_text = FUNCS_C.read_text(encoding="utf-8")
+    if re.search(r'v_die\(["\']', funcs_text):
+        errors.append("funcs.c: inline v_die text")
+    if not MESSAGES_H.is_file():
+        errors.append("crt/messages.h: missing runtime catalog")
+        return errors
+    defined = set(re.findall(r'#define\s+(VMSG_[A-Z0-9_]+)',
+                             MESSAGES_H.read_text(encoding="utf-8")))
+    used = set(re.findall(r'\bVMSG_[A-Z0-9_]+\b', funcs_text + vtcc_text))
+    for macro in sorted(used - defined):
+        errors.append(f"runtime message macro not defined: {macro}")
+    return errors
 
 
 def find_tcc() -> str | None:
@@ -62,6 +97,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cc", choices=("tcc", "gcc"), default="tcc")
     args = ap.parse_args()
+
+    diag_errors = check_diagnostics()
+    if diag_errors:
+        for error in diag_errors:
+            print(f"FAIL(diagnostic catalog) {error}")
+        return 1
 
     cc = find_tcc() if args.cc == "tcc" else find_gcc()
     if not cc:

@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS
+from vc import TYPE_TAGS, msg as _catalog
 
 Node = tuple
 Stmt = tuple
@@ -40,6 +40,11 @@ TAG_TYPES = {
     14: "u8", 15: "u16", 16: "u32", 17: "u64",
     18: "f32", 19: "f64",
 }
+
+
+def _msg(key: str, **kwargs: object) -> str:
+    """Return a C-only diagnostic from messages.inc, prefixed with `sem: `."""
+    return _catalog("sem_prefix") + _catalog(key, **kwargs)
 
 
 def _known(t: str) -> bool:
@@ -62,7 +67,7 @@ def _numeric_result(a: str, b: str) -> str:
     if not _known(a) or not _known(b):
         return ""
     if a not in NUMERIC or b not in NUMERIC:
-        raise ValueError(f"sem: numeric operands required, got {a} and {b}")
+        raise ValueError(_msg("msg_sem_numeric", left=a, right=b))
     if a in FLOATS or b in FLOATS:
         return "f64" if a == "f64" or b == "f64" else "f32"
     return "int"
@@ -142,13 +147,13 @@ class Analyzer:
         if not self.scopes:
             self.push()
         if name in self.scopes[-1]:
-            raise ValueError(f"sem: redeclaration of `{name}` in the same scope")
+            raise ValueError(_msg("msg_sem_redecl", name=name))
         self.scopes[-1][name] = Symbol(name, stype, mutable)
 
     def require(self, name: str) -> Symbol:
         sym = self.lookup(name)
         if sym is None:
-            raise ValueError(f"sem: unknown variable `{name}`")
+            raise ValueError(_msg("msg_sem_unknown_var", name=name))
         return sym
 
     # entry ---------------------------------------------------------
@@ -190,9 +195,9 @@ class Analyzer:
             sym = self.lookup(name)
             if sym is not None:
                 if not sym.mutable:
-                    raise ValueError(f"sem: cannot assign to immutable `{name}`")
+                    raise ValueError(_msg("msg_sem_immutable_assign", name=name))
                 if not _compatible(sym.type, stype):
-                    raise ValueError(f"sem: cannot assign {stype} to `{name}` of type {sym.type}")
+                    raise ValueError(_msg("msg_sem_assign_type", actual=stype, name=name, expected=sym.type))
             else:
                 self.declare(name, stype, False)
             return
@@ -203,14 +208,14 @@ class Analyzer:
             before = self.lookup(root) if root is not None else None
             self.check_target(target, value_type)
             if before is not None and not before.mutable:
-                raise ValueError(f"sem: cannot assign to immutable `{root}`")
+                raise ValueError(_msg("msg_sem_immutable_assign", name=root))
             return
         if kind == "inc":
             sym = self.require(str(st[1]))
             if not sym.mutable:
-                raise ValueError(f"sem: cannot mutate immutable `{sym.name}`")
+                raise ValueError(_msg("msg_sem_immutable_mutate", name=sym.name))
             if _known(sym.type) and sym.type not in NUMERIC:
-                raise ValueError(f"sem: `{sym.name}` is not numeric")
+                raise ValueError(_msg("msg_sem_not_numeric", name=sym.name))
             return
         if kind == "expr":
             self.expr_type(st[1])
@@ -221,7 +226,7 @@ class Analyzer:
         if kind == "if":
             ctype = self.expr_type(st[1])
             if _known(ctype) and ctype != "bool":
-                raise ValueError(f"sem: if condition must be bool, got {ctype}")
+                raise ValueError(_msg("msg_sem_if_cond", type=ctype))
             self.block(st[2])
             other = st[3]
             if other is not None:
@@ -236,7 +241,7 @@ class Analyzer:
                 self.stmt(st[1])
             ctype = self.expr_type(st[2])
             if _known(ctype) and ctype != "bool":
-                raise ValueError(f"sem: for condition must be bool, got {ctype}")
+                raise ValueError(_msg("msg_sem_for_cond", type=ctype))
             self.loop_depth += 1
             self.block(st[4])
             self.loop_depth -= 1
@@ -257,7 +262,7 @@ class Analyzer:
                     self.declare(names[0], "int", False)
                     self.declare(names[1], elem, False)
                 else:
-                    raise ValueError("sem: for-in accepts one or two variables")
+                    raise ValueError(_msg("msg_sem_forin_vars"))
             elif _map_parts(itype) != ("", ""):
                 ktype, vtype = _map_parts(itype)
                 if len(names) == 1:
@@ -266,7 +271,7 @@ class Analyzer:
                     self.declare(names[0], ktype, False)
                     self.declare(names[1], vtype, False)
                 else:
-                    raise ValueError("sem: for-in accepts one or two variables")
+                    raise ValueError(_msg("msg_sem_forin_vars"))
             elif itype == "string":
                 if len(names) == 1:
                     self.declare(names[0], "string", False)
@@ -274,7 +279,7 @@ class Analyzer:
                     self.declare(names[0], "int", False)
                     self.declare(names[1], "string", False)
             elif _known(itype):
-                raise ValueError(f"sem: cannot iterate over {itype}")
+                raise ValueError(_msg("msg_sem_forin_type", type=itype))
             else:
                 for n in names:
                     self.declare(n, "", False)
@@ -287,17 +292,17 @@ class Analyzer:
             expr = st[1]
             if expr is None:
                 if _known(self.ret_type) and self.ret_type != "void":
-                    raise ValueError(f"sem: function must return {self.ret_type}")
+                    raise ValueError(_msg("msg_sem_return_missing", type=self.ret_type))
                 return
             rtype = self.expr_type(expr)
             if self.ret_type == "void":
-                raise ValueError("sem: void function cannot return a value")
+                raise ValueError(_msg("msg_sem_void_return"))
             if not _compatible(self.ret_type, rtype):
-                raise ValueError(f"sem: cannot return {rtype} from {self.ret_type} function")
+                raise ValueError(_msg("msg_sem_return_type", actual=rtype, expected=self.ret_type))
             return
         if kind in ("break", "cont"):
             if self.loop_depth == 0:
-                raise ValueError(f"sem: `{kind}` outside a loop")
+                raise ValueError(_msg("msg_sem_loop_control", kind=kind))
             return
         # Unknown statements are left to the C generator.
 
@@ -320,7 +325,7 @@ class Analyzer:
                 self.declare(str(target[1]), value_type, False)
                 return
             if not _compatible(sym.type, value_type):
-                raise ValueError(f"sem: cannot assign {value_type} to `{sym.name}` of type {sym.type}")
+                raise ValueError(_msg("msg_sem_assign_type", actual=value_type, name=sym.name, expected=sym.type))
             return
         if kind == "field":
             parent_type = self.expr_type(target[1])
@@ -328,9 +333,9 @@ class Analyzer:
             if _known(parent_type):
                 found = dict(self.structs.get(parent_type, [])).get(field)
                 if found is None:
-                    raise ValueError(f"sem: struct {parent_type} has no field `{field}`")
+                    raise ValueError(_msg("msg_sem_no_field", parent=parent_type, field=field))
                 if not _compatible(found, value_type):
-                    raise ValueError(f"sem: cannot assign {value_type} to field {parent_type}.{field} of type {found}")
+                    raise ValueError(_msg("msg_sem_field_assign", actual=value_type, parent=parent_type, field=field, expected=found))
             return
         if kind == "index":
             base_type = self.expr_type(target[1])
@@ -338,23 +343,23 @@ class Analyzer:
             if base_type.startswith("[]"):
                 elem = _array_elem(base_type)
                 if _known(key_type) and key_type not in INTEGERS:
-                    raise ValueError("sem: array index must be an integer")
+                    raise ValueError(_msg("msg_sem_array_index"))
                 if not _compatible(elem, value_type):
-                    raise ValueError(f"sem: cannot assign {value_type} to {base_type} element")
+                    raise ValueError(_msg("msg_sem_array_elem_assign", actual=value_type, base=base_type))
                 return
             ktype, vtype = _map_parts(base_type)
             if ktype:
                 if not _compatible(ktype, key_type):
-                    raise ValueError(f"sem: map key must be {ktype}, got {key_type}")
+                    raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key_type))
                 if not _compatible(vtype, value_type):
-                    raise ValueError(f"sem: cannot assign {value_type} to map value {vtype}")
+                    raise ValueError(_msg("msg_sem_map_value_assign", actual=value_type, expected=vtype))
                 return
             if base_type == "string":
-                raise ValueError("sem: cannot assign into a string index")
+                raise ValueError(_msg("msg_sem_string_index_assign"))
             if _known(base_type):
-                raise ValueError(f"sem: indexed assignment requires an array or map, got {base_type}")
+                raise ValueError(_msg("msg_sem_index_assign", type=base_type))
             return
-        raise ValueError(f"sem: unsupported assignment target `{kind}`")
+        raise ValueError(_msg("msg_sem_bad_target", kind=kind))
 
     # expressions ---------------------------------------------------
     def expr_type(self, node: Node) -> str:
@@ -400,14 +405,14 @@ class Analyzer:
         if kind == "structlit":
             sid = str(node[1])
             if sid not in self.structs:
-                raise ValueError(f"sem: unknown struct `{sid}`")
+                raise ValueError(_msg("msg_sem_unknown_struct", name=sid))
             fields = dict(self.structs[sid])
             for fname, value in node[2]:
                 if fname not in fields:
-                    raise ValueError(f"sem: struct {sid} has no field `{fname}`")
+                    raise ValueError(_msg("msg_sem_no_field", parent=sid, field=fname))
                 vtype = self.expr_type(value)
                 if not _compatible(fields[fname], vtype):
-                    raise ValueError(f"sem: field {sid}.{fname} expects {fields[fname]}, got {vtype}")
+                    raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
             return sid
         if kind == "bin":
             op = str(node[1])
@@ -416,7 +421,7 @@ class Analyzer:
             if op in ("&&", "||"):
                 for t in (left, right):
                     if _known(t) and t != "bool":
-                        raise ValueError(f"sem: `{op}` requires bool operands, got {t}")
+                        raise ValueError(_msg("msg_sem_bool_operands", op=op, type=t))
                 return "bool"
             if op in ("==", "!=", "<", "<=", ">", ">="):
                 return "bool"
@@ -428,60 +433,60 @@ class Analyzer:
             operand = self.expr_type(node[2])
             if op == "!":
                 if _known(operand) and operand != "bool":
-                    raise ValueError(f"sem: `!` requires bool, got {operand}")
+                    raise ValueError(_msg("msg_sem_not_bool", type=operand))
                 return "bool"
             if _known(operand) and operand not in NUMERIC:
-                raise ValueError(f"sem: unary `-` requires a number, got {operand}")
+                raise ValueError(_msg("msg_sem_unary_numeric", type=operand))
             return operand or "int"
         if kind == "len":
             t = self.expr_type(node[1])
             if _known(t) and not (t == "string" or t.startswith("[]") or _map_parts(t) != ("", "")):
-                raise ValueError(f"sem: .len is not defined for {t}")
+                raise ValueError(_msg("msg_sem_len_type", type=t))
             return "int"
         if kind == "index":
             base = self.expr_type(node[1])
             key = self.expr_type(node[2])
             if base.startswith("[]"):
                 if _known(key) and key not in INTEGERS:
-                    raise ValueError("sem: array index must be an integer")
+                    raise ValueError(_msg("msg_sem_array_index"))
                 return _array_elem(base)
             if _map_parts(base) != ("", ""):
                 ktype, vtype = _map_parts(base)
                 if not _compatible(ktype, key):
-                    raise ValueError(f"sem: map key must be {ktype}, got {key}")
+                    raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key))
                 return vtype
             if base == "string":
                 if _known(key) and key not in INTEGERS:
-                    raise ValueError("sem: string index must be an integer")
+                    raise ValueError(_msg("msg_sem_string_index"))
                 return "string"
             if _known(base):
-                raise ValueError(f"sem: cannot index {base}")
+                raise ValueError(_msg("msg_sem_bad_index", type=base))
             return ""
         if kind == "slice":
             base = self.expr_type(node[1])
             for bound in (node[2], node[3]):
                 bt = self.expr_type(bound)
                 if _known(bt) and bt not in INTEGERS:
-                    raise ValueError("sem: slice bounds must be integers")
+                    raise ValueError(_msg("msg_sem_slice_bounds"))
             if base.startswith("[]") or base == "string":
                 return base
             if _known(base):
-                raise ValueError(f"sem: cannot slice {base}")
+                raise ValueError(_msg("msg_sem_bad_slice", type=base))
             return ""
         if kind == "in":
             needle = self.expr_type(node[1])
             container = self.expr_type(node[2])
             if container.startswith("[]"):
                 if not _compatible(_array_elem(container), needle):
-                    raise ValueError("sem: `in` element type mismatch")
+                    raise ValueError(_msg("msg_sem_in_elem"))
             elif _map_parts(container) != ("", ""):
                 if not _compatible(_map_parts(container)[0], needle):
-                    raise ValueError("sem: `in` map key type mismatch")
+                    raise ValueError(_msg("msg_sem_in_key"))
             elif container == "string":
                 if _known(needle) and needle != "string":
-                    raise ValueError("sem: `in` on a string requires a string needle")
+                    raise ValueError(_msg("msg_sem_in_string"))
             elif _known(container):
-                raise ValueError(f"sem: `in` requires an array, map or string, got {container}")
+                raise ValueError(_msg("msg_sem_in_type", type=container))
             return "bool"
         if kind == "field":
             parent = self.expr_type(node[1])
@@ -490,17 +495,17 @@ class Analyzer:
                 return ""
             fields = dict(self.structs.get(parent, []))
             if field not in fields:
-                raise ValueError(f"sem: struct {parent} has no field `{field}`")
+                raise ValueError(_msg("msg_sem_no_field", parent=parent, field=field))
             return fields[field]
         if kind == "push":
             base = self.expr_type(node[1])
             value = self.expr_type(node[2])
             if not base.startswith("[]"):
                 if _known(base):
-                    raise ValueError(f"sem: .push requires an array, got {base}")
+                    raise ValueError(_msg("msg_sem_push_type", type=base))
                 return ""
             if not _compatible(_array_elem(base), value):
-                raise ValueError("sem: .push value type mismatch")
+                raise ValueError(_msg("msg_sem_push_elem"))
             return ""
         if kind == "call":
             return self.call_type(str(node[1]), node[2])
@@ -522,13 +527,13 @@ class Analyzer:
         if name in builtins:
             arity, ret = builtins[name]
             if arity >= 0 and len(args) != arity:
-                raise ValueError(f"sem: `{name}` expects {arity} argument(s), got {len(args)}")
+                raise ValueError(_msg("msg_sem_arity", name=name, arity=arity, actual=len(args)))
             for arg in args:
                 self.expr_type(arg)
             return ret
         sig = self.sigs.get(name)
         if sig is None:
-            raise ValueError(f"sem: unknown function `{name}`")
+            raise ValueError(_msg("msg_sem_unknown_fn", name=name))
         if len(args) != len(sig.params):
             raise ValueError(
                 f"sem: `{name}` expects {len(sig.params)} argument(s), got {len(args)}"
@@ -536,7 +541,7 @@ class Analyzer:
         for (pname, ptype), arg in zip(sig.params, args):
             atype = self.expr_type(arg)
             if not _compatible(ptype, atype):
-                raise ValueError(f"sem: argument `{pname}` expects {ptype}, got {atype}")
+                raise ValueError(_msg("msg_sem_arg_type", name=pname, expected=ptype, actual=atype))
         return sig.ret
 
 

@@ -38,7 +38,7 @@
 | `tests/run_tcc_tests.sh` | Linux 回归：C 产物与解释器逐项对比 |
 | `tests/run_tcc_tests.ps1` | Windows 回归：同上 |
 | `tests/run_ir_tests.py` | IR 专项：统计断言、输出比对、`--no-opt` 一致性 |
-| `tests/run_c_only_tests.py` | C-only 专项：成功用例在优化开/关下比对 `.out`，诊断用例比对 `.err` |
+| `tests/run_c_only_tests.py` | C-only 专项：成功用例在优化开/关下比对 `.out`，诊断用例比对 `.err`；先检查诊断目录无内联文案 |
 
 生成代码的运行时模型：
 
@@ -271,7 +271,8 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 3. **容器仅 C-only**：`map`、切片、`for-in` 没有回填旧端；map 不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，字符串按字节下标。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
-6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，没有解释器的细分消息。
+6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的
+   `VMSG_*` 输出；编译期错误走 `messages.inc`。消息数量仍比解释器少。
 7. **未接模块/多文件**：仍是单文件编译；`import`、模块、包管理属于 P1/P4。
 8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows

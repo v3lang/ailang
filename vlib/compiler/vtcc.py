@@ -42,6 +42,7 @@ T_VOID = -1
 INT_TAGS = {0, 10, 11, 12, 13, 14, 15, 16, 17}
 
 FUNCS_C = Path(__file__).resolve().with_name("crt") / "funcs.c"
+MESSAGES_H = FUNCS_C.with_name("messages.h")
 
 
 class CGen:
@@ -91,7 +92,7 @@ class CGen:
 
     def declare(self, name: str, mutable: bool, stype: str = "") -> None:
         if name in self.scopes[-1]:
-            self.err(msg("msg_syntax") + ": duplicate variable " + name)
+            self.err(msg("msg_syntax") + msg("colon") + msg("msg_c_dup_var", name=name))
         self.scopes[-1][name] = mutable
         if stype:
             self.var_types[name] = stype
@@ -100,7 +101,7 @@ class CGen:
         for s in reversed(self.scopes):
             if name in s:
                 return s[name]
-        self.err(msg("msg_undef_var") + ": " + name)
+        self.err(msg("msg_c_unknown_var", name=name))
         return False
 
     def has_var(self, name: str) -> bool:
@@ -199,7 +200,7 @@ class CGen:
                 return f"v_bool(v_truth({left}) && v_truth({right}))"
             if op == "||":
                 return f"v_bool(v_truth({left}) || v_truth({right}))"
-            self.err("unsupported operator: " + op)
+            self.err(msg("msg_c_unsupported_op", op=op))
         if kind == "un":
             op = str(node[1])
             val = self.expr(node[2])
@@ -207,7 +208,7 @@ class CGen:
                 return f"v_neg({val})"
             if op == "!":
                 return f"v_not({val})"
-            self.err("unsupported unary operator: " + op)
+            self.err(msg("msg_c_unsupported_unop", op=op))
         if kind == "len":
             return f"v_len({self.expr(node[1])})"
         if kind == "index":
@@ -218,7 +219,7 @@ class CGen:
             return f"v_arr_pushv({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "call":
             return self.call(node)
-        self.err("unsupported expression node: " + kind)
+        self.err(msg("msg_c_unsupported_expr", kind=kind))
 
     def c_string(self, text: str) -> str:
         out = ['"']
@@ -259,7 +260,7 @@ class CGen:
     def struct_lit(self, node: list) -> str:
         name = str(node[1])
         if name not in self.struct_defs:
-            self.err("unknown struct: " + name)
+            self.err(msg("msg_c_unknown_struct", name=name))
         fields = self.struct_defs[name]
         inits = {str(k): v for k, v in node[2]}
         for key in inits:
@@ -288,7 +289,7 @@ class CGen:
             return f"({call}, v_void())"
         if name in ("str", "string"):
             if len(args) != 1:
-                self.err("str/string expects one argument")
+                self.err(msg("msg_c_str_arg"))
             return f"v_to_str({args[0]})"
         if name == "int":
             return f"v_int(v_to_i({args[0]}))"
@@ -314,7 +315,7 @@ class CGen:
             return "v_void()"
         if name in self.funcs:
             return f"{self.c_func(name)}({', '.join(args)})"
-        self.err(msg("msg_undef_fn") + ": " + name)
+        self.err(msg("msg_undef_fn") + msg("colon") + name)
         return "v_void()"
 
     # ---------------------------------------------------------------- stmts
@@ -336,7 +337,7 @@ class CGen:
             if self.has_var(name):
                 mutable = self.lookup(name)
                 if not mutable:
-                    self.err(msg("msg_immut") + ": " + name)
+                    self.err(msg("msg_immut") + msg("colon") + name)
             else:
                 self.declare(name, False, self.type_of(st[2]))
             self.emit(f"{self.c_name(name)} = {self.expr(st[2])};")
@@ -345,7 +346,7 @@ class CGen:
             name = str(st[1])
             mutable = self.lookup(name)
             if not mutable:
-                self.err(msg("msg_immut") + ": " + name)
+                self.err(msg("msg_immut") + msg("colon") + name)
             self.emit(f"{self.c_name(name)} = v_inc({self.c_name(name)}, {int(st[2])});")
             return
         if kind == "set":
@@ -396,7 +397,7 @@ class CGen:
                 self.err(msg("msg_cont_outside"))
             self.emit(f"goto {self.loop_stack[-1][1]};")
             return
-        self.err("unsupported statement node: " + kind)
+        self.err(msg("msg_c_unsupported_stmt", kind=kind))
 
     def set_stmt(self, target: list, value: list) -> None:
         tkind = target[0]
@@ -406,7 +407,7 @@ class CGen:
             if self.has_var(name):
                 mutable = self.lookup(name)
                 if not mutable:
-                    self.err(msg("msg_immut") + ": " + name)
+                    self.err(msg("msg_immut") + msg("colon") + name)
                 self.emit(f"{self.c_name(name)} = {val};")
             else:
                 self.declare(name, False, self.type_of(value))
@@ -433,7 +434,7 @@ class CGen:
             idx = self.expr(target[2])
             self.emit(f"v_set_index({base}, {idx}, {val});")
             return
-        self.err("unsupported assignment target")
+        self.err(msg("msg_c_bad_assign"))
 
     def for_stmt(self, st: list) -> None:
         init, cond, post, body = st[1], st[2], st[3], st[4]
@@ -541,7 +542,7 @@ class CGen:
         self.indent -= 1
         self.emit("} else {")
         self.indent += 1
-        self.emit('v_die("for-in on unsupported value");')
+        self.emit("v_die(VMSG_FORIN_UNSUPPORTED);")
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
@@ -581,7 +582,7 @@ class CGen:
             self.emit(f"Value v_new_{sid}(void) {{")
             self.indent += 1
             self.emit(f"S_{sid} *p = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
-            self.emit("if (!p) v_die(\"out of memory\");")
+            self.emit("if (!p) v_die(VMSG_OOM);")
             for fname, ftype in fields:
                 tag = self.field_tag(ftype)
                 self.emit(f"p->{self.c_field(fname)} = v_zero({tag});")
@@ -592,7 +593,7 @@ class CGen:
             self.emit(f"Value v_make_{sid}({params}) {{")
             self.indent += 1
             self.emit(f"S_{sid} *p = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
-            self.emit("if (!p) v_die(\"out of memory\");")
+            self.emit("if (!p) v_die(VMSG_OOM);")
             for i, (fname, ftype) in enumerate(fields):
                 tag = self.field_tag(ftype)
                 self.emit(f"p->{self.c_field(fname)} = v_cast(a{i}, {tag});")
@@ -722,6 +723,7 @@ def main() -> int:
                 f.write(code)
             # Keep the include literal: generated C says #include "funcs.c".
             shutil.copyfile(FUNCS_C, out.with_name("funcs.c"))
+            shutil.copyfile(MESSAGES_H, out.with_name("messages.h"))
         else:
             sys.stdout.write(code)
     except (ValueError, OSError) as exc:

@@ -210,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
             return rc
     finally:
         if cleanup:
-            for path in (c_out, c_out.with_name("funcs.c")):
+            for path in (c_out, c_out.with_name("funcs.c"), c_out.with_name("messages.h")):
                 try:
                     path.unlink()
                 except OSError:

@@ -22,8 +22,12 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   字段读写、文件 I/O、`argc/arg()` 与编译期不可变检查。
 - **C 运行时改为无头文件布局**：通用运行时从 `vtcc.py` 的字符串常量搬到
   `vlib/compiler/crt/funcs.c`；生成 C 以 `#include "funcs.c"` 引入，程序特有的
-  结构体/函数/`main` 继续写在生成 C 中。`vtcc.py -o` 自动把 `funcs.c` 复制到
-  产物目录，`vcc` 临时构建后清理副本。
+  结构体/函数/`main` 继续写在生成 C 中。`vtcc.py -o` 自动把 `funcs.c` 与
+  `crt/messages.h` 复制到产物目录，`vcc` 临时构建后清理副本。
+- **C-only 诊断集中管理**：`sem.py` / `vtcc.py` 不再内联错误文案，统一引用
+  `messages.inc` 的 `sem_prefix` / `msg_sem_*` / `msg_c_*`；C 运行时 `v_die()`
+  文案集中到 `vlib/compiler/crt/messages.h` 的 `VMSG_*` 宏。`run_c_only_tests.py`
+  新增目录完整性与“无内联文案”检查。
 - **release 自动发现本地 GCC**：Windows 下 `vcc --release` 自动检查
   `third/pygcc` 与 `third/w64devkit` 内的 `gcc.exe`，并临时把其 `bin` 加入
   子进程 `PATH`；实测 `fib(32)` 从 TCC 的约 1.26 s 降到 GCC `-O2` 的约 95 ms。

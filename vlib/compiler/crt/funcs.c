@@ -3,6 +3,8 @@
 #include <string.h>
 #include <stdarg.h>
 
+#include "messages.h"
+
 typedef struct Value {
     long long tag;
     union { long long i; double f; void *p; } u;
@@ -101,7 +103,7 @@ static int v_truth(Value v) {
 
 static char *v_strdup_len(const char *s, long long n) {
     char *p = (char *)malloc((size_t)n + 1);
-    if (!p) v_die("out of memory");
+    if (!p) v_die(VMSG_OOM);
     if (n) memcpy(p, s, (size_t)n);
     p[n] = 0;
     return p;
@@ -151,7 +153,7 @@ static Value v_to_str(Value v) {
                 Value s = v_to_str(item);
                 const char *si = (const char *)s.u.p;
                 char *n = (char *)malloc(strlen(out) + strlen(si) + 4);
-                if (!n) v_die("out of memory");
+                if (!n) v_die(VMSG_OOM);
                 strcpy(n, out);
                 if (i) strcat(n, ", ");
                 strcat(n, si);
@@ -194,7 +196,7 @@ static Value v_add(Value a, Value b) {
         Value sa = v_to_str(a), sb = v_to_str(b);
         const char *x = (const char *)sa.u.p, *y = (const char *)sb.u.p;
         char *p = (char *)malloc(strlen(x) + strlen(y) + 1);
-        if (!p) v_die("out of memory");
+        if (!p) v_die(VMSG_OOM);
         strcpy(p, x); strcat(p, y);
         return v_str(p);
     }
@@ -217,7 +219,7 @@ static Value v_mul(Value a, Value b) {
 
 static Value v_div(Value a, Value b) {
     long long d = v_to_i(b);
-    if (d == 0) v_die("division by zero");
+    if (d == 0) v_die(VMSG_DIV_ZERO);
     if (a.tag == 18 || a.tag == 19 || b.tag == 18 || b.tag == 19)
         return v_float(v_to_d(a) / (double)d);
     return v_int(v_to_i(a) / d);
@@ -225,7 +227,7 @@ static Value v_div(Value a, Value b) {
 
 static Value v_mod(Value a, Value b) {
     long long d = v_to_i(b);
-    if (d == 0) v_die("division by zero");
+    if (d == 0) v_die(VMSG_DIV_ZERO);
     return v_int(v_to_i(a) % d);
 }
 
@@ -265,10 +267,10 @@ static int v_cmp(Value a, Value b, int *ok) {
     return x < y ? -1 : (x > y ? 1 : 0);
 }
 
-static Value v_lt(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die("type mismatch"); return v_bool(c < 0); }
-static Value v_le(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die("type mismatch"); return v_bool(c <= 0); }
-static Value v_gt(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die("type mismatch"); return v_bool(c > 0); }
-static Value v_ge(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die("type mismatch"); return v_bool(c >= 0); }
+static Value v_lt(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die(VMSG_TYPE_MISMATCH); return v_bool(c < 0); }
+static Value v_le(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die(VMSG_TYPE_MISMATCH); return v_bool(c <= 0); }
+static Value v_gt(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die(VMSG_TYPE_MISMATCH); return v_bool(c > 0); }
+static Value v_ge(Value a, Value b) { int ok; int c = v_cmp(a, b, &ok); if (!ok) v_die(VMSG_TYPE_MISMATCH); return v_bool(c >= 0); }
 
 static Value v_inc(Value a, long long d) {
     Value r = v_add(a, v_int(d));
@@ -278,7 +280,7 @@ static Value v_inc(Value a, long long d) {
 
 static Value v_arr_new(void) {
     Arr *a = (Arr *)malloc(sizeof(Arr));
-    if (!a) v_die("out of memory");
+    if (!a) v_die(VMSG_OOM);
     a->len = 0;
     a->cap = 0;
     a->data = NULL;
@@ -287,12 +289,12 @@ static Value v_arr_new(void) {
 
 static Value v_arr_pushv(Value arr, Value item) {
     Arr *a;
-    if (arr.tag != 3 || !arr.u.p) v_die("push on non-array");
+    if (arr.tag != 3 || !arr.u.p) v_die(VMSG_PUSH_NON_ARRAY);
     a = (Arr *)arr.u.p;
     if (a->len == a->cap) {
         long long nc = a->cap ? a->cap * 2 : 8;
         Value *nd = (Value *)realloc(a->data, (size_t)nc * sizeof(Value));
-        if (!nd) v_die("out of memory");
+        if (!nd) v_die(VMSG_OOM);
         a->data = nd;
         a->cap = nc;
     }
@@ -346,7 +348,7 @@ static int v_key_eq(Value a, Value b) {
 
 static Value v_map_new(void) {
     Map *m = (Map *)malloc(sizeof(Map));
-    if (!m) v_die("out of memory");
+    if (!m) v_die(VMSG_OOM);
     m->len = 0;
     m->cap = 0;
     m->entries = NULL;
@@ -372,7 +374,7 @@ static void v_map_rehash(Map *m, long long ncap) {
     long long ocap = m->cap;
     long long i;
     m->entries = (MapEntry *)calloc((size_t)ncap, sizeof(MapEntry));
-    if (!m->entries) v_die("out of memory");
+    if (!m->entries) v_die(VMSG_OOM);
     m->cap = ncap;
     for (i = 0; i < ocap; i++) {
         if (old[i].used) {
@@ -390,7 +392,7 @@ static Value v_map_set(Value map, Value key, Value val) {
     Map *m;
     unsigned long long h;
     long long i;
-    if (map.tag != 4 || !map.u.p) v_die("assign on non-map");
+    if (map.tag != 4 || !map.u.p) v_die(VMSG_ASSIGN_NON_MAP);
     m = (Map *)map.u.p;
     h = v_key_hash(key);
     i = v_map_find(m, key, h);
@@ -417,7 +419,7 @@ static Value v_map_set(Value map, Value key, Value val) {
 static Value v_map_get(Value map, Value key) {
     Map *m;
     long long i;
-    if (map.tag != 4 || !map.u.p) v_die("index on non-map");
+    if (map.tag != 4 || !map.u.p) v_die(VMSG_INDEX_NON_MAP);
     m = (Map *)map.u.p;
     i = v_map_find(m, key, v_key_hash(key));
     if (i < 0) return v_zero(m->default_tag);
@@ -462,18 +464,18 @@ static Value v_slice(Value base, Value start, Value end) {
     if (base.tag == 1) {
         const char *str = (const char *)base.u.p;
         n = (long long)strlen(str);
-        if (s < 0 || e < s || e > n) v_die("slice bounds out of range");
+        if (s < 0 || e < s || e > n) v_die(VMSG_SLICE_BOUNDS);
         return v_str(v_strdup_len(str + s, e - s));
     }
     if (base.tag == 3 && base.u.p) {
         Arr *a = (Arr *)base.u.p;
         Value out = v_arr_new();
         n = a->len;
-        if (s < 0 || e < s || e > n) v_die("slice bounds out of range");
+        if (s < 0 || e < s || e > n) v_die(VMSG_SLICE_BOUNDS);
         for (long long i = s; i < e; i++) v_arr_pushv(out, a->data[i]);
         return out;
     }
-    v_die("slice on non-array");
+    v_die(VMSG_SLICE_NON_ARRAY);
     return v_int(0);
 }
 
@@ -483,24 +485,24 @@ static Value v_index(Value base, Value idx) {
     if (base.tag == 1) {
         const char *s = (const char *)base.u.p;
         long long n = (long long)strlen(s);
-        if (i < 0 || i >= n) v_die("array index out of bounds");
+        if (i < 0 || i >= n) v_die(VMSG_INDEX_BOUNDS);
         return v_str(v_strdup_len(s + i, 1));
     }
     if (base.tag == 3 && base.u.p) {
         Arr *a = (Arr *)base.u.p;
-        if (i < 0 || i >= a->len) v_die("array index out of bounds");
+        if (i < 0 || i >= a->len) v_die(VMSG_INDEX_BOUNDS);
         return a->data[i];
     }
-    v_die("index on non-array");
+    v_die(VMSG_INDEX_NON_ARRAY);
     return v_int(0);
 }
 
 static Value v_set_index(Value base, Value idx, Value item) {
     long long i = v_to_i(idx);
     if (base.tag == 4) return v_map_set(base, idx, item);
-    if (base.tag != 3 || !base.u.p) v_die("index on non-array");
+    if (base.tag != 3 || !base.u.p) v_die(VMSG_INDEX_NON_ARRAY);
     Arr *a = (Arr *)base.u.p;
-    if (i < 0 || i >= a->len) v_die("array index out of bounds");
+    if (i < 0 || i >= a->len) v_die(VMSG_INDEX_BOUNDS);
     a->data[i] = item;
     return item;
 }
@@ -583,7 +585,7 @@ static Value v_arg(Value n) {
 
 static Value v_chr(Value n) {
     char *p = (char *)malloc(2);
-    if (!p) v_die("out of memory");
+    if (!p) v_die(VMSG_OOM);
     p[0] = (char)v_to_i(n);
     p[1] = 0;
     return v_str(p);
@@ -604,7 +606,7 @@ static Value v_read_file(Value path) {
     n = ftell(f);
     fseek(f, 0, SEEK_SET);
     buf = (char *)malloc((size_t)n + 1);
-    if (!buf) { fclose(f); v_die("out of memory"); }
+    if (!buf) { fclose(f); v_die(VMSG_OOM); }
     if (n > 0) fread(buf, 1, (size_t)n, f);
     buf[n] = 0;
     fclose(f);

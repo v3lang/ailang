@@ -77,8 +77,10 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - `rt_write` 走平台 `SYS_WRITE`；`rt_read_file` 用平台 `SYS_OPEN/SYS_READ` 把整个文件
   读进 1 MiB 缓冲，读满后 NUL 终止（超过 1 MiB 会截断）。
 - 所有面向用户的诊断文本集中在 `messages.inc`，由 `rt.s` include；模块只引用
-  `msg_*` 符号。AOT 前端 `vc.py` 启动时解析同一个文件的 `.asciz`，通过
-  `V001_MESSAGES` 可切换到翻译目录。翻译时替换 `.asciz` 内容而不改符号名，详见 `i18n.md`。
+  `msg_*` 符号。AOT 前端 `vc.py`、C-only 的 `sem.py` / `vtcc.py` 启动时解析
+  同一个文件的 `.asciz`，通过 `V001_MESSAGES` 可切换到翻译目录。C 运行时的
+  `v_die()` 文案单独集中在 `crt/messages.h` 的 `VMSG_*` 宏。翻译时替换字符串
+  内容而不改符号/宏名，详见 `i18n.md`。
 - `rt_itoa` / `rt_str_concat` 用 bump 分配器申请结果字符串，`rep movsb` 拷贝。
 - `rt_print_int` / `rt_print_val` 负责按值标签分派输出。
 - 错误统一走 `rt_error`（NUL 结尾消息 + 退出码 2）、`rt_error2`（消息 + `": "` + 片段）、
@@ -121,9 +123,9 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   结构体 `S_<id>` 全部由生成代码自带，不依赖 `vc.py` 的汇编运行时。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
-- **无头文件布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以
-  `#include "funcs.c"` 引入，与程序代码组成同一个翻译单元；`vtcc.py -o`
-  会把 `funcs.c` 复制到产物目录。
+- **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以
+  `#include "funcs.c"` 引入，与程序代码组成同一个翻译单元；`funcs.c` 的诊断
+  文案来自相邻的 `messages.h`，`vtcc.py -o` 会把两个文件一起复制到产物目录。
 - **兼容性缺口**：TinyCC 0.9.27 在 Windows x64 不能正确传递结构体 varargs，
   因此 `println/print/eprintln` 生成 `(Value[]){...}` 数组调用。
 - **IR 优化**：`vlib/compiler/viropt.py` 在 CGen 前运行，表达式降为三地址 IR，

@@ -1,8 +1,10 @@
 /* =====================================================================
- * V 0.0.1 -- user-facing diagnostic message catalog (English source)
+ * V 0.0.1 -- user-facing compiler diagnostic catalog (English source)
  *
- * This is the ONLY file that should contain compiler/runtime error text.
- * Keep the symbol names stable: compiler modules reference them by name.
+ * This file contains the compiler/runtime diagnostics used by rt.s, the
+ * interpreter, AOT, vgen and the C backend's compile-time checks.  The C
+ * backend's v_die() strings live in crt/messages.h instead.
+ * Keep the symbol names stable: modules reference them by name.
  * To localize, copy this file and translate the .asciz bodies, then link the
  * translated catalog instead. Formatting fragments (err_prefix, colon,
  * msg_at_tok, sp_text, nl) are here too so word order can be changed.
@@ -165,6 +167,116 @@ msg_vgen_field_type: .asciz "unknown field type "
 msg_vgen_argc:     .asciz "more than 3 arguments to "
 .globl msg_vgen_params
 msg_vgen_params:   .asciz "functions support at most 3 parameters"
+
+/* ---- C-only typed layer and C generator (compile-time) -------------- */
+/* `sem.py` and `vtcc.py` reference these keys; {name} is a Python format
+ * placeholder.  Shared by the Python compiler only, not by rt.s. */
+.globl sem_prefix
+sem_prefix:        .asciz "sem: "
+.globl msg_sem_numeric
+msg_sem_numeric:   .asciz "numeric operands required, got {left} and {right}"
+.globl msg_sem_redecl
+msg_sem_redecl:    .asciz "redeclaration of `{name}` in the same scope"
+.globl msg_sem_unknown_var
+msg_sem_unknown_var: .asciz "unknown variable `{name}`"
+.globl msg_sem_immutable_assign
+msg_sem_immutable_assign: .asciz "cannot assign to immutable `{name}`"
+.globl msg_sem_assign_type
+msg_sem_assign_type: .asciz "cannot assign {actual} to `{name}` of type {expected}"
+.globl msg_sem_immutable_mutate
+msg_sem_immutable_mutate: .asciz "cannot mutate immutable `{name}`"
+.globl msg_sem_not_numeric
+msg_sem_not_numeric: .asciz "`{name}` is not numeric"
+.globl msg_sem_if_cond
+msg_sem_if_cond:   .asciz "if condition must be bool, got {type}"
+.globl msg_sem_for_cond
+msg_sem_for_cond:  .asciz "for condition must be bool, got {type}"
+.globl msg_sem_forin_vars
+msg_sem_forin_vars: .asciz "for-in accepts one or two variables"
+.globl msg_sem_forin_type
+msg_sem_forin_type: .asciz "cannot iterate over {type}"
+.globl msg_sem_return_missing
+msg_sem_return_missing: .asciz "function must return {type}"
+.globl msg_sem_void_return
+msg_sem_void_return: .asciz "void function cannot return a value"
+.globl msg_sem_return_type
+msg_sem_return_type: .asciz "cannot return {actual} from {expected} function"
+.globl msg_sem_loop_control
+msg_sem_loop_control: .asciz "`{kind}` outside a loop"
+.globl msg_sem_no_field
+msg_sem_no_field:  .asciz "struct {parent} has no field `{field}`"
+.globl msg_sem_field_assign
+msg_sem_field_assign: .asciz "cannot assign {actual} to field {parent}.{field} of type {expected}"
+.globl msg_sem_array_index
+msg_sem_array_index: .asciz "array index must be an integer"
+.globl msg_sem_array_elem_assign
+msg_sem_array_elem_assign: .asciz "cannot assign {actual} to {base} element"
+.globl msg_sem_map_key
+msg_sem_map_key:   .asciz "map key must be {expected}, got {actual}"
+.globl msg_sem_map_value_assign
+msg_sem_map_value_assign: .asciz "cannot assign {actual} to map value {expected}"
+.globl msg_sem_string_index_assign
+msg_sem_string_index_assign: .asciz "cannot assign into a string index"
+.globl msg_sem_index_assign
+msg_sem_index_assign: .asciz "indexed assignment requires an array or map, got {type}"
+.globl msg_sem_bad_target
+msg_sem_bad_target: .asciz "unsupported assignment target `{kind}`"
+.globl msg_sem_unknown_struct
+msg_sem_unknown_struct: .asciz "unknown struct `{name}`"
+.globl msg_sem_field_type
+msg_sem_field_type: .asciz "field {struct}.{field} expects {expected}, got {actual}"
+.globl msg_sem_bool_operands
+msg_sem_bool_operands: .asciz "`{op}` requires bool operands, got {type}"
+.globl msg_sem_not_bool
+msg_sem_not_bool:  .asciz "`!` requires bool, got {type}"
+.globl msg_sem_unary_numeric
+msg_sem_unary_numeric: .asciz "unary `-` requires a number, got {type}"
+.globl msg_sem_len_type
+msg_sem_len_type:  .asciz ".len is not defined for {type}"
+.globl msg_sem_string_index
+msg_sem_string_index: .asciz "string index must be an integer"
+.globl msg_sem_bad_index
+msg_sem_bad_index: .asciz "cannot index {type}"
+.globl msg_sem_slice_bounds
+msg_sem_slice_bounds: .asciz "slice bounds must be integers"
+.globl msg_sem_bad_slice
+msg_sem_bad_slice: .asciz "cannot slice {type}"
+.globl msg_sem_in_elem
+msg_sem_in_elem:   .asciz "`in` element type mismatch"
+.globl msg_sem_in_key
+msg_sem_in_key:    .asciz "`in` map key type mismatch"
+.globl msg_sem_in_string
+msg_sem_in_string: .asciz "`in` on a string requires a string needle"
+.globl msg_sem_in_type
+msg_sem_in_type:   .asciz "`in` requires an array, map or string, got {type}"
+.globl msg_sem_push_type
+msg_sem_push_type: .asciz ".push requires an array, got {type}"
+.globl msg_sem_push_elem
+msg_sem_push_elem: .asciz ".push value type mismatch"
+.globl msg_sem_arity
+msg_sem_arity:     .asciz "`{name}` expects {arity} argument(s), got {actual}"
+.globl msg_sem_unknown_fn
+msg_sem_unknown_fn: .asciz "unknown function `{name}`"
+.globl msg_sem_arg_type
+msg_sem_arg_type:  .asciz "argument `{name}` expects {expected}, got {actual}"
+.globl msg_c_dup_var
+msg_c_dup_var:     .asciz "duplicate variable `{name}`"
+.globl msg_c_unknown_var
+msg_c_unknown_var: .asciz "undefined variable: {name}"
+.globl msg_c_unsupported_op
+msg_c_unsupported_op: .asciz "unsupported operator: {op}"
+.globl msg_c_unsupported_unop
+msg_c_unsupported_unop: .asciz "unsupported unary operator: {op}"
+.globl msg_c_unsupported_expr
+msg_c_unsupported_expr: .asciz "unsupported expression node: {kind}"
+.globl msg_c_unknown_struct
+msg_c_unknown_struct: .asciz "unknown struct: {name}"
+.globl msg_c_str_arg
+msg_c_str_arg:     .asciz "str/string expects one argument"
+.globl msg_c_unsupported_stmt
+msg_c_unsupported_stmt: .asciz "unsupported statement node: {kind}"
+.globl msg_c_bad_assign
+msg_c_bad_assign:  .asciz "unsupported assignment target"
 
 /* ---- command-line usage (program name differs on Windows) ------------ */
 .globl msg_usage_unix
