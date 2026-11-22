@@ -65,6 +65,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   时把结构体实参转成 `.str()`。覆盖函数与方法参数、`string` 返回值、`string` 变量/
   字段/数组元素/map 值赋值，以及结构体字面量的 `string` 字段；`sem` 的兼容检查同步
   放行 `string ← struct`。显式 `str()` 内部转换自身类型时强制自动 helper，避免递归。
+- **map 键、`.push()` 与内建字符串参数接受结构体**：`map[string]V` 的键查找、键赋值
+  和 `in`，`[]string` 的 `.push()`，以及 `read_file` / `write_file` / `append_file`
+  的字符串参数都按目标类型调用 `.str()`；`sem` 的 map key / push 检查改用同一
+  兼容规则。C-only 回归的运行目录改为临时目录，避免文件内建用例在仓库留下产物。
 - **容器内自动 `.str()`**：生成 `v_struct_str_dispatch(sid, Value)`，通过运行期
   `g_struct_str` 钩子供 `v_to_str` / `v_print_value` 查询。数组、map 和嵌套结构体
   字段中的结构体现在递归输出 `S{...}`，显式 `str()` 保持优先；`v_to_str` 的 map
@@ -92,10 +96,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 23/23
   （4 个成功用例 × 优化开关 + 15 个诊断用例）；优化开/关输出一致。
-- Linux 侧在 `89bbdab` 上重新 clone 验证：C-only 的 TCC 0.9.28rc / gcc 11.4
+- Linux 侧在 `89bbdab` 基础上验证新改动：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 23/23，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
-  自动 `.str()` 的隐式字符串上下文、容器内结构体格式化与静态 `string` 目标转换在
-  Linux 与 Windows 上输出一致。
+  自动 `.str()` 的隐式字符串上下文、容器内结构体格式化、静态 `string` 目标转换、
+  map 键/`.push()`/内建字符串参数转换在 Linux 与 Windows 上输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。

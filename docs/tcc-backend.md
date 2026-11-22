@@ -184,9 +184,10 @@ for i, x in s {
   `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；它是唯一隐式
   触发的自动方法：`println/print/eprintln` 的结构体参数、`str(p)` / `string(p)`、带
   字符串操作数的 `+`、声明为 `string` 的函数/方法实参、`string` 返回值，以及写入
-  `string` 变量/字段/数组元素/map 值和结构体字面量 `string` 字段的赋值，都按静态类型
-  生成 `p.str()`（仅使用值接收者、零参数、返回
-  `string` 的显式 `str()`，否则自动 helper）。`CGen.type_of` 负责字符串表达式
+  `string` 变量/字段/数组元素/map 键/map 值和结构体字面量 `string` 字段的赋值，都按
+  静态类型生成 `p.str()`；`map[string]V` 的键查找与 `in`、`[]string` 的 `.push()`、
+  `read_file`/`write_file`/`append_file` 的字符串参数同样转换（仅使用值接收者、零参数、
+  返回 `string` 的显式 `str()`，否则自动 helper）。`CGen.type_of` 负责字符串表达式
   推断，`field_repr` / `string_arg` / `print_arg` / `value_for` 负责结构体转换；
   `sem.Analyzer.compatible` 在目标为 `string` 时接受结构体实参。运行期通过
   `g_struct_str` 钩子与 `v_struct_str_dispatch` 按 `sid` 分派，数组、map（输出

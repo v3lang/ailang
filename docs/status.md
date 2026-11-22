@@ -159,8 +159,10 @@ fn main() {
   `str()`；其他签名的显式 `str()` 仍可用于 `p.str(...)`，但隐式转换会回退自动 helper。
 - `.str()` 是三个自动方法里**唯一会被隐式触发**的：`println/print/eprintln` 的结构体
   参数、`str(p)` / `string(p)`、至少有一个字符串操作数的 `+`、声明为 `string` 的函数或
-  方法实参、返回 `string` 的 `return`，以及写入 `string` 变量/字段/数组元素/map 值和
-  结构体字面量 `string` 字段的赋值，都按静态类型调用 `p.str()`。`println(p)` 因此不再
+  方法实参、返回 `string` 的 `return`，以及写入 `string` 变量/字段/数组元素/map 键/
+  map 值、结构体字面量 `string` 字段的赋值，都按静态类型调用 `p.str()`。`map[string]V`
+  的键查找与 `in`、`[]string` 的 `.push()`、`read_file`/`write_file`/`append_file`
+  的字符串参数也按目标类型转换。`println(p)` 因此不再
   输出 `<struct>`；数组、map 及嵌套容器中的结构体经运行期 `sid → formatter` 分派表
   格式化，同样输出 `S{...}`，显式 `str()` 保持优先。在显式 `str()` 内转换自身类型时
   强制使用自动 helper，避免递归。

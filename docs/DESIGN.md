@@ -127,9 +127,11 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   `.del()` 只把字段重置为零值，不释放对象，因为当前 `Value` 没有所有权信息且可能
   别名共享。自动 `str` 是唯一隐式触发的自动方法：`println/print/eprintln`、`str/string`
   内建、字符串 `+`，以及声明为 `string` 的函数/方法实参、`string` 返回值、`string`
-  变量/字段/数组元素/map 值赋值和结构体字面量的 `string` 字段，在静态类型为结构体时
-  生成 `.str()` 调用；`CGen` 通过 `type_of` 判定上下文，`string_arg` / `print_arg` /
-  `field_repr` / `value_for` 选择显式或自动 helper。`sem.Analyzer.compatible` 允许
+  变量/字段/数组元素/map 键/map 值赋值和结构体字面量的 `string` 字段，在静态类型为
+  结构体时生成 `.str()` 调用；`map[string]V` 的键查找与 `in`、`[]string` 的 `.push()`、
+  `read_file`/`write_file`/`append_file` 的字符串参数同样按目标类型转换。`CGen` 通过
+  `type_of` 判定上下文，`string_arg` / `print_arg` / `field_repr` / `value_for`
+  选择显式或自动 helper。`sem.Analyzer.compatible` 允许
   `expected == "string"` 时接受已知结构体类型。运行期由
   `v_struct_str_dispatch(sid, Value)` 按 `sid` 分派到同一个选择逻辑，`v_to_str` 与
   `v_print_value` 通过 `g_struct_str` 钩子调用它，因此数组、map 和嵌套字段中的结构体

@@ -84,10 +84,12 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 - 自动结构体方法：每个 `struct` 无需声明即可使用 `.str()`、`.new()`、`.del()`；显式同名
   方法优先。`.str()` 在需要字符串的位置自动生效：`println/print/eprintln` 的结构体参数、
   `str(p)` / `string(p)`、带字符串操作数的 `+`、声明为 `string` 的函数/方法实参、返回
-  `string` 的 `return`，以及写入 `string` 变量、字段、数组元素或 map 值的赋值（含结构体
-  字面量的 `string` 字段）；输出 `S{field: value, ...}`，嵌套
-  结构体优先调用其显式 `str()`。数组、map 和结构体字段里的容器通过运行期
-  `sid → formatter` 分派表递归格式化，例如 `[P:Ann, S{...}]`、`{k: P:Ann}`。隐式转换只使用
+  `string` 的 `return`，以及写入 `string` 变量、字段、数组元素、map 键或 map 值的赋值
+  （含结构体字面量的 `string` 字段）；`map[string]V` 的键查找与 `in`、`[]string` 的
+  `.push()`、`read_file`/`write_file`/`append_file` 的字符串参数也按目标类型转换。输出
+  `S{field: value, ...}`，嵌套结构体优先调用其显式 `str()`。数组、map 和结构体字段里的
+  容器通过运行期 `sid → formatter` 分派表递归格式化，例如 `[P:Ann, S{...}]`、
+  `{k: P:Ann}`。隐式转换只使用
   值接收者、零参数且返回 `string` 的显式 `str()`，其他签名回退自动 helper；在显式
   `str()` 内把自身结构体转成字符串时也强制走自动 helper，避免递归。
   `.new()` 有显式版本时调用显式方法，否则生成字段全为零值的新实例；`.del()` 要求
