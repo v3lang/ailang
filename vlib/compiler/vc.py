@@ -273,6 +273,10 @@ class Parser:
         if self.at("kw", "mut"):
             self.pos += 1
             name = str(self.take("id").val)
+            if self.at("id") and str(self.cur().val) in TYPE_TAGS:
+                tag = TYPE_TAGS[str(self.cur().val)]
+                self.pos += 1
+                return ("vardecl", name, ("zero", tag), True)
             self.take_p(":=" if self.at("p", ":=") else "=")
             return ("vardecl", name, self.parse_expr(), True)
         return self.parse_simple()
@@ -286,6 +290,11 @@ class Parser:
                 return ("set", target, self.parse_expr())
             self.pos = start
             nxt = self.toks[self.pos + 1] if self.pos + 1 < len(self.toks) else None
+            if nxt and nxt.kind == "id" and str(nxt.val) in TYPE_TAGS:
+                name = str(self.take("id").val)
+                tag = TYPE_TAGS[str(self.cur().val)]
+                self.pos += 1
+                return ("vardecl", name, ("zero", tag), False)
             if nxt and nxt.kind == "p" and nxt.val in (":=", "="):
                 name = str(self.take("id").val)
                 decl = self.cur().val == ":="
@@ -597,6 +606,12 @@ class Codegen:
             self.emit(f"mov edx, {1 if node[1] else 0}")
             self.tagged(d, 2)
             self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
+        elif kind == "zero":
+            tag = int(node[1])
+            self.emit(f"mov edi, {tag}")
+            self.emit("call rt_value_zero")
+            self.tagged(d, tag)
+            self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
         elif kind == "var":
             vid, _ = self.lookup(str(node[1]))
             self.load_var(vid)
@@ -791,6 +806,24 @@ class Codegen:
         self.emit(f"mov rcx, {size}")
         self.emit("rep stosb")
 
+    def zero_struct_strings(self, name: str, d: int, base: int = 0) -> None:
+        _, _, placed = self.layouts[name]
+        for _, (offset, ftype) in placed.items():
+            if ftype == "string":
+                self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+                self.emit(f"add rdi, {base + offset}")
+                self.emit("cmp qword ptr [rdi], 0")
+                skip = self.label("zs")
+                self.emit(f"jne {skip}")
+                self.emit("mov edi, 1")
+                self.emit("call rt_value_zero")
+                self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+                self.emit(f"add rdi, {base + offset}")
+                self.emit("mov qword ptr [rdi], rdx")
+                self.emit(f"{skip}:")
+            elif ftype in self.layouts:
+                self.zero_struct_strings(ftype, d, base + offset)
+
     def struct_lit(self, node: list, d: int) -> None:
         name = str(node[1])
         if name not in self.layouts:
@@ -809,6 +842,7 @@ class Codegen:
             self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
             self.emit(f"add rdi, {offset}")
             self.emit_field_store(ftype, d + 1)
+        self.zero_struct_strings(name, d)
         self.tagged(d, 100 + self.struct_id(name))
         self.emit(f"mov rdx, qword ptr {self.tmp_data(d)}")
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")

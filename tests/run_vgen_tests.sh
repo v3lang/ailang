@@ -54,7 +54,7 @@ for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint;
 		"bin/vgen_out/$name.s" "bin/vgen_out/$name.o" "bin/vgen_out/$name"
 done
 
-for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v examples/string_fn.v; do
+for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v tests/features/zero_values.v tests/features/struct_zero.v examples/string_fn.v; do
 	name=$(basename "$src" .v)
 	run_case "feat_$name" "$src" \
 		"bin/vgen_out/feat_$name.s" "bin/vgen_out/feat_$name.o" "bin/vgen_out/feat_$name"

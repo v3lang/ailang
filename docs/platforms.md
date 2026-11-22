@@ -7,10 +7,10 @@ v001 的核心是 x86-64、零 libc、直接系统调用的运行时。解释器
 
 | 目标 | 格式 | 构建入口 | 运行验证 |
 |------|------|----------|----------|
-| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：163 项回归 |
+| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：166 项回归 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
-| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 8/8；PS 5.1 与 PS 7 均通过 |
+| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 9/9；PS 5.1 与 PS 7 均通过 |
 
 **结论先说清楚**：Linux 是唯一经过端到端验证的目标；BSD 的 ELF 与系统调用编号
 已经静态核对，但“能链接”不等于“能运行”；macOS 是实验性移植，不能按稳定平台
@@ -93,7 +93,7 @@ js   .Lerror
 
 ```sh
 make clean && make
-make test                 # 163 项
+make test                 # 166 项
 ```
 
 ### BSD

@@ -495,6 +495,8 @@ parse_stmt:
     shl rax, 3
     lea rcx, [rip + tok_buf]
     add rax, rcx
+    cmp qword ptr [rax], TK_ID+0
+    je .Lst_vardecl_imm_zero
     cmp qword ptr [rax], TK_PUNCT+0
     jne .Lst_expr
     mov rax, qword ptr [rax + 8]
@@ -551,6 +553,9 @@ parse_stmt:
     jmp .Lst_decl_body
 .Lst_vardecl:
     xor r12d, r12d
+    jmp .Lst_decl_body
+.Lst_vardecl_imm_zero:
+    xor r12d, r12d
 .Lst_decl_body:
     call .p_cur
     cmp qword ptr [rax], TK_ID+0
@@ -559,6 +564,8 @@ parse_stmt:
     mov r14, qword ptr [rax + 16]
     call .p_next
     call .p_cur
+    cmp qword ptr [rax], TK_ID+0
+    je .Ldecl_type_zero
     cmp qword ptr [rax], TK_PUNCT+0
     jne .Lperr
     cmp qword ptr [rax + 8], 61
@@ -571,6 +578,21 @@ parse_stmt:
 .Ldecl_expr:
     call parse_expr
     mov rbx, rax
+    jmp .Ldecl_wrap
+.Ldecl_type_zero:
+    mov rdi, qword ptr [rax + 8]
+    mov rsi, qword ptr [rax + 16]
+    call rt_type_tag
+    test rax, rax
+    js .Lperr
+    mov qword ptr [rsp], rax
+    call .p_next
+    mov edi, N_ZERO+0
+    call new_node
+    mov rcx, qword ptr [rsp]
+    mov qword ptr [rax + 8], rcx
+    mov rbx, rax
+.Ldecl_wrap:
     mov rdi, N_VARDECL+0
     call new_node
     mov qword ptr [rax + 8], r13

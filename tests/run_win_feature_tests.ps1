@@ -50,9 +50,11 @@ $fail += Check 'multi_index' @()
 $fail += Check 'args' @('alpha', 'beta')
 $fail += Check 'struct_types' @()
 $fail += Check 'float_types' @()
+$fail += Check 'zero_values' @()
+$fail += Check 'struct_zero' @()
 Write-Host ""
 if ($fail -eq 0) {
-    Write-Host "8 passed, 0 failed (arrays / structs / scalar types / floats / file IO / for / multi-index / argv)"
+    Write-Host "10 passed, 0 failed (arrays / structs / scalar types / zero values / struct zero fields / floats / file IO / for / multi-index / argv)"
 } else {
     Write-Host "$fail failed"
 }

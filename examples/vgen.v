@@ -1009,6 +1009,34 @@ fn parse_array_lit(src string, p int, g) string {
 	return 'arr'
 }
 
+fn emit_zero_struct_strings(g, sid int, base int) {
+	mut a := st_fstart(g, sid)
+	mut n := st_fcount(g, sid)
+	mut i := 0
+	for i < n {
+		mut fi := a + i
+		mut ft := fld_type(g, fi)
+		mut off := fld_off(g, fi) + base
+		if ft == 'string' {
+			mut sk := newlab(g)
+			emit(g, 'mov rdi, qword ptr [rsp]')
+			emit(g, 'add rdi, ' + str(off))
+			emit(g, 'cmp qword ptr [rdi], 0')
+			emit(g, 'jne ' + sk)
+			emit(g, 'mov edi, 1')
+			emit(g, 'call rt_value_zero')
+			emit(g, 'mov rdi, qword ptr [rsp]')
+			emit(g, 'add rdi, ' + str(off))
+			emit(g, 'mov qword ptr [rdi], rdx')
+			emit(g, sk + ':')
+		} else {
+			mut csid := st_find(g, ft)
+			if csid >= 0 { emit_zero_struct_strings(g, csid, off) }
+		}
+		i++
+	}
+}
+
 fn parse_struct_lit(src string, p int, g) string {
 	mut name := g[10]
 	mut sid := num(g[11])
@@ -1044,6 +1072,7 @@ fn parse_struct_lit(src string, p int, g) string {
 		if t_is_punct(src, q, 44) { q = t_next(src, q) }
 	}
 	if t_is_punct(src, q, 125) { q = t_next(src, q) }
+	emit_zero_struct_strings(g, sid, 0)
 	emit(g, 'pop rdx')
 	mut tid := type_id(g, name)
 	emit(g, 'mov eax, ' + str(tid))
@@ -1240,6 +1269,20 @@ fn parse_decl(src string, p int, g) int {
 	emit(g, 'mov qword ptr [rbp - ' + str(var_off(i)) + '], rax')
 	emit(g, 'mov qword ptr [rbp - ' + str(var_off(i) - 8) + '], rdx')
 	return q
+}
+
+fn parse_zero_decl(src string, p int, g) int {
+	mut name := tok_text(tk(src, p))
+	mut q := t_next(src, p)
+	mut ty := tok_text(tk(src, q))
+	mut tag := scalar_tag(ty)
+	if tag < 0 { die(g, 'msg_type') }
+	mut i := declare(g, name, ty)
+	emit(g, 'mov edi, ' + str(tag))
+	emit(g, 'call rt_value_zero')
+	emit(g, 'mov qword ptr [rbp - ' + str(var_off(i)) + '], rax')
+	emit(g, 'mov qword ptr [rbp - ' + str(var_off(i) - 8) + '], rdx')
+	return t_next(src, q)
 }
 
 fn parse_assign_var(src string, p int, g) int {
@@ -1503,7 +1546,12 @@ fn parse_stmt(src string, p int, g) int {
 	}
 	if t_is_kw(src, p, 6) {
 		g[12] = '1'
-		return parse_decl(src, t_next(src, p), g)
+		mut np := t_next(src, p)
+		mut q := t_next(src, np)
+		if t_is_id(src, q) && scalar_tag(tok_text(tk(src, q))) >= 0 {
+			return parse_zero_decl(src, np, g)
+		}
+		return parse_decl(src, np, g)
 	}
 	if t_is_punct(src, p, 123) { return parse_block(src, p, g) }
 	if t_is_id(src, p) {
@@ -1511,6 +1559,10 @@ fn parse_stmt(src string, p int, g) int {
 		mut name := tok_text(t)
 		mut q := tok_next(t)
 		g[10] = name
+		if t_is_id(src, q) && scalar_tag(tok_text(tk(src, q))) >= 0 {
+			g[12] = '0'
+			return parse_zero_decl(src, p, g)
+		}
 		if t_is_punct(src, q, 300) {
 			g[12] = '0'
 			return parse_decl(src, p, g)

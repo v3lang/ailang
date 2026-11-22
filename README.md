@@ -31,10 +31,10 @@ vlib/compiler/vcc.sh examples/hello.v bin/hello   # 产物约 15 KB
 
 | 平台 | 解释器 | AOT | 状态 |
 |------|--------|-----|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello` 静态 ELF | 完整构建并跑 163 项回归 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello` 静态 ELF | 完整构建并跑 169 项回归 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | `bin/hello-bsd` 静态 ELF | Linux 上交叉汇编/链接通过，尚未在 BSD 真机运行 |
 | macOS x86_64 | 实验性 Mach-O | 实验性 Mach-O | 文本转换与脚本已就位，本仓库未在 macOS 上实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | 不支持 | 解释器 20/20、功能 8/8 通过 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | 不支持 | 解释器 20/20、功能 10/10 通过 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -55,7 +55,7 @@ Windows 上跑完整回归：
 
 ```powershell
 pwsh -File tests\run_win_tests.ps1     # 20/20
-pwsh -File tests\run_win_feature_tests.ps1  # 8/8
+pwsh -File tests\run_win_feature_tests.ps1  # 9/9
 ```
 
 ## 运行
@@ -106,7 +106,7 @@ AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、�
 | 类别 | 形式 |
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过） |
-| 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x++` / `x--`（仅可变变量） |
+| 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
 | 循环 | `for cond { }`（while 形式）、`for init; cond; post { }` |
 | 跳转 | `break`、`continue`、`return expr` |
@@ -167,7 +167,7 @@ vlib/compiler/vc.py     AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.sh    AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（Linux）、v001-bsd、v001.exe、vgen、AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 22 AOT + 34 token + 31 AST + 8 功能 + 9 负例 + 21 vgen + 6 平台 + 12 消息）
+tests/          回归测试（20 解释器 + 23 AOT + 34 token + 31 AST + 9 功能 + 9 负例 + 22 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -185,7 +185,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 22/22、功能回归 8/8。
+  都已覆盖；AOT 23/23、功能回归 9/9。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -197,7 +197,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ## 测试
 
 ```sh
-make test        # 解释器 20 + AOT 22 + token 34 + AST 31 + 功能 8 + 负例 9 + vgen 21 + 平台 6 + 消息 12 = 163
+make test        # 解释器 20 + AOT 24 + token 34 + AST 31 + 功能 10 + 负例 9 + vgen 23 + 平台 6 + 消息 12 = 169
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -223,7 +223,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 
 ## 限制
 
-- 没有全局变量、没有闭包、没有浮点数、没有映射、没有模块。
+- 没有全局变量、没有闭包、没有映射、没有模块；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
 - 数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；没有类型化字面量、`<<`、切片、
   `for x in arr`。
 - 结构体字段按 C 布局排列（无隐藏头），只支持命名初始化；没有位置初始化、方法、
@@ -244,3 +244,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 
 语法说明见 [docs/v-basic.md](docs/v-basic.md)，实现细节见 [docs/DESIGN.md](docs/DESIGN.md)，
 平台矩阵与验证边界见 [docs/platforms.md](docs/platforms.md)。
+
+## 许可
+
+本项目采用 [MIT License](LICENSE)。Copyright (c) 2026 VioceWang。

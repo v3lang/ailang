@@ -31,7 +31,7 @@ for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint;
 done
 
 # milestone 5: arrays, structs and file IO through the AOT backend
-for src in tests/features/array.v tests/features/struct_aot.v tests/features/struct_types.v tests/features/float_types.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v; do
+for src in tests/features/array.v tests/features/struct_aot.v tests/features/struct_types.v tests/features/float_types.v tests/features/zero_values.v tests/features/struct_zero.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v; do
 	name=$(basename "$src" .v)
 	out="bin/aot/feat_$name"
 	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then

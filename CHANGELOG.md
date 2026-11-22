@@ -6,6 +6,49 @@
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [0.1.7] - 2026-11-22
+
+### Fixed
+
+- **结构体省略字段的 `string` 零值**：结构体字面量整块清零后，原先省略的
+  `string` 字段仍是 NULL，读取、`.len`、字符串比较或打印会段错误。现在
+  解释器在 `rep stosb` 后调用共享运行时 `rt_zero_struct`，按 schema 递归遍历
+  字段，为每个 `string`（含嵌套结构体里的）分配 1 字节空串；AOT 与 `vgen`
+  在编译期展开字段偏移，逐个调用 `rt_value_zero` 写入空串。
+- 省略的整数、浮点、`bool` 字段原本已由整块清零得到 `0`/`0.0`/`false`，
+  本次一并纳入测试锁定。
+
+### Added
+
+- 新增 `tests/features/struct_zero.v`：覆盖省略的 `i8`/`bool`/`f64`/`i32`、
+  顶层与嵌套 `string`、空串 `.len`/比较，以及显式字段覆盖零值。
+- 解释器、AOT、`vgen`、Windows 功能测试均注册该用例。
+
+### Verified
+
+- Linux：`make clean && make test` 169/169；`vgen -> vgen2 -> vgen3`
+  不动点保持。解释器 20、AOT 24、token 34、AST 31、功能 10、负例 9、
+  vgen 23、平台 6、消息 12。
+
+## [0.1.6] - 2026-11-22
+
+### Added
+
+- **变量零值声明**：支持 `mut x i8` / `x i8` 形式的无初值声明。按类型生成
+  `0`、`false`、`''`、`0.0`；共享运行时新增 `rt_value_zero`，解释器、AOT、
+  `vgen` 三端语义一致。字符串零值分配空串，避免空指针进入 `.len`/比较。
+- 新增 `tests/features/zero_values.v`，覆盖 15 个标量类型、不可变零值变量、
+  空串比较与后续赋值；解释器/AOT/vgen 三端均通过。
+- 项目采用 **MIT License**，新增根目录 `LICENSE`；README 增加许可章节。
+- 修正 README 与 `docs/v-basic.md` 中“没有浮点数/细分整型”的过时限制说明。
+
+### Verified
+
+- Linux：`make clean && make test` 166/166；`vgen -> vgen2 -> vgen3`
+  不动点保持。新增零值功能后：解释器 20、AOT 23、功能 9、vgen 22。
+- Windows：重建 `bin/v001.exe`，解释器 20/20、功能 9/9，PS 5.1 与 PS 7
+  均通过。
+
 ## [0.1.5] - 2026-11-21
 
 ### Added

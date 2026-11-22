@@ -196,6 +196,8 @@ eval_expr:
     je .Lx_bool
     cmp rax, N_FLOAT+0
     je .Lx_float
+    cmp rax, N_ZERO+0
+    je .Lx_zero
     cmp rax, N_VAR+0
     je .Lx_var
     cmp rax, N_BIN+0
@@ -238,6 +240,11 @@ eval_expr:
     call rt_f64_make
     mov rdx, rax
     mov eax, VT_F64+0
+    jmp .Lx_done
+
+.Lx_zero:
+    mov rdi, qword ptr [r12 + 8]
+    call rt_value_zero
     jmp .Lx_done
 
 .Lx_var:
@@ -459,6 +466,13 @@ eval_expr:
     rep movsb
     jmp .Lx_st_loop
 .Lx_st_done:
+    mov rax, qword ptr [rsp]
+    imul rax, STRUCTSZ+0
+    lea rcx, [rip + struct_buf]
+    add rax, rcx
+    mov rdi, qword ptr [rsp + 8]
+    mov rsi, rax
+    call rt_zero_struct
     mov rax, qword ptr [rsp]
     add rax, VT_OBJ_BASE+0
     mov rdx, qword ptr [rsp + 8]

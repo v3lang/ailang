@@ -64,6 +64,7 @@
 .equ N_SET,     27
 .equ N_PUSH,    28
 .equ N_FLOAT,   29
+.equ N_ZERO,    30
 
 /* ---- arrays / structs ---- */
 .equ VT_ARR,      3

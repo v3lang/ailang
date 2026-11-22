@@ -613,6 +613,85 @@ rt_f64_str:
     pop rbx
     ret
 
+/* rdi=tag -> rax=tag rdx=data; zero value for a scalar type */
+.globl rt_value_zero
+rt_value_zero:
+    cmp rdi, VT_STR+0
+    je .Ln_zero_str
+    cmp rdi, VT_INT+0
+    je .Ln_zero_scalar
+    cmp rdi, VT_BOOL+0
+    je .Ln_zero_scalar
+    cmp rdi, VT_I8+0
+    jb .Ln_zero_bad
+    cmp rdi, VT_F64+0
+    ja .Ln_zero_bad
+.Ln_zero_scalar:
+    mov rax, rdi
+    xor edx, edx
+    ret
+.Ln_zero_str:
+    mov rdi, 1
+    call rt_alloc
+    mov byte ptr [rax], 0
+    mov rdx, rax
+    mov eax, VT_STR+0
+    ret
+.Ln_zero_bad:
+    lea rdi, [rip + msg_type]
+    call rt_error
+
+/* rdi=dest rsi=schema_ptr: init string fields of an already-zeroed struct.
+ * Nested struct fields are handled recursively. */
+.globl rt_zero_struct
+rt_zero_struct:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, qword ptr [r12 + 32]
+    lea r14, [r12 + 40]
+.Ln_zs_loop:
+    test r13, r13
+    jz .Ln_zs_done
+    mov rcx, qword ptr [r14 + 24]
+    cmp rcx, VT_STR+0
+    je .Ln_zs_str
+    cmp rcx, VT_OBJ_BASE+0
+    jb .Ln_zs_next
+    mov rdi, rbx
+    add rdi, qword ptr [r14 + 16]
+    mov rax, rcx
+    sub rax, VT_OBJ_BASE+0
+    imul rax, STRUCTSZ+0
+    lea rsi, [rip + struct_buf]
+    add rsi, rax
+    call rt_zero_struct
+    jmp .Ln_zs_next
+.Ln_zs_str:
+    mov rdx, rbx
+    add rdx, qword ptr [r14 + 16]
+    cmp qword ptr [rdx], 0
+    jne .Ln_zs_next
+    mov rdi, 1
+    call rt_alloc
+    mov byte ptr [rax], 0
+    mov rdx, rbx
+    add rdx, qword ptr [r14 + 16]
+    mov qword ptr [rdx], rax
+.Ln_zs_next:
+    add r14, FIELDSZ+0
+    dec r13
+    jmp .Ln_zs_loop
+.Ln_zs_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 /* rdi=tag rsi=data -> rax=string */
 .globl rt_value_str
 rt_value_str:

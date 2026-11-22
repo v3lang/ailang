@@ -4,7 +4,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 exe=./bin/v001
 fail=0
-for name in array struct struct_types float_types fileio for_c multi_index; do
+for name in array struct struct_types float_types zero_values struct_zero fileio for_c multi_index; do
 	$exe "tests/features/$name.v" > /tmp/v001_feat_$name.txt 2>&1
 	rc=$?
 	if [ "$rc" -ne 0 ] || ! cmp -s "/tmp/v001_feat_$name.txt" "tests/features/$name.out"; then
@@ -25,6 +25,6 @@ else
 	echo "PASS  args"
 fi
 if [ "$fail" -eq 0 ]; then
-	echo "8 passed, 0 failed (arrays / structs / scalar types / floats / file IO / for / multi-index / argv)"
+	echo "10 passed, 0 failed (arrays / structs / scalar types / zero values / struct zero fields / floats / file IO / for / multi-index / argv)"
 fi
 exit "$fail"
