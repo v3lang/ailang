@@ -43,12 +43,20 @@ struct Loop {
 	n int
 }
 
+struct Name {
+	text string
+}
+
 fn (p Person) str() string {
 	return 'P:' + p.name
 }
 
 fn (l Loop) str() string {
 	return l
+}
+
+fn (n Name) str() string {
+	return n.text
 }
 
 fn prefix(s string) string {
@@ -150,6 +158,8 @@ fn main() {
 	mut g2 := Group{title: '', people: ps, lookup: people}
 	g2.title = q
 	println(g2.title)
+	g2.lookup[q] = p
+	println(g2.lookup[q])
 
 	mut names := ['x', 'y']
 	names[0] = p
@@ -161,4 +171,23 @@ fn main() {
 	g3 := Group{title: p, people: [], lookup: people}
 	println(g3.title)
 	println(Loop{n: 9})
+
+	mut keyed := {'x': 'v'}
+	keyed[p] = 'ann'
+	println(keyed[p])
+	println(p in keyed)
+	keyed[q] = 'plain'
+	println(keyed[q])
+	println(q in keyed)
+
+	mut more := ['z']
+	more.push(p)
+	more.push(q)
+	println(more)
+
+	write_file(Name{text: 'auto_methods.path'}, 'path')
+	println(read_file(Name{text: 'auto_methods.path'}))
+	write_file('auto_methods.tmp', p)
+	append_file('auto_methods.tmp', q)
+	println(read_file('auto_methods.tmp'))
 }

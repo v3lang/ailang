@@ -157,7 +157,9 @@ def main() -> int:
                     print(f"FAIL(compile, opt={optimize}) {src.name}: {p.stderr.strip()}")
                     failures += 1
                     continue
-                p = run([str(exe)])
+                # Run inside the temp directory so cases that exercise the
+                # file builtins do not leave artifacts in the repository.
+                p = run([str(exe)], cwd=tmp)
                 got = p.stdout.replace("\r\n", "\n").rstrip("\n")
                 if got != want or p.returncode != 0:
                     print(f"FAIL(run, opt={optimize}) {src.name} rc={p.returncode}")

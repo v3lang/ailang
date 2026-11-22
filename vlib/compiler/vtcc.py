@@ -233,6 +233,10 @@ class CGen:
         if kind == "slice":
             return f"v_slice({self.expr(node[1])}, {self.expr(node[2])}, {self.expr(node[3])})"
         if kind == "in":
+            container = self.type_of(node[2])
+            if sem._map_parts(container) != ("", ""):
+                key = self.value_for(sem._map_parts(container)[0], node[1])
+                return f"v_in({key}, {self.expr(node[2])})"
             return f"v_in({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "structlit":
             return self.struct_lit(node)
@@ -284,11 +288,17 @@ class CGen:
         if kind == "len":
             return f"v_len({self.expr(node[1])})"
         if kind == "index":
+            base_type = self.type_of(node[1])
+            if sem._map_parts(base_type) != ("", ""):
+                key = self.value_for(sem._map_parts(base_type)[0], node[2])
+                return f"v_index({self.expr(node[1])}, {key})"
             return f"v_index({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "field":
             return self.field_get(node)
         if kind == "push":
-            return f"v_arr_pushv({self.expr(node[1])}, {self.expr(node[2])})"
+            base_type = self.type_of(node[1])
+            elem = base_type[2:] if base_type.startswith("[]") else ""
+            return f"v_arr_pushv({self.expr(node[1])}, {self.value_for(elem, node[2])})"
         if kind == "methodcall":
             return self.method_call(node)
         if kind == "call":
@@ -390,6 +400,14 @@ class CGen:
     def call(self, node: list) -> str:
         name = str(node[1])
         args = [self.expr(a) for a in node[2]]
+        # Builtins whose parameters are static `string` targets format structs
+        # through the same explicit-or-auto `.str()` selection.
+        string_arity = {"read_file": 1, "write_file": 2, "append_file": 2}.get(name, 0)
+        if string_arity:
+            args = [
+                self.value_for("string", a) if i < string_arity else self.expr(a)
+                for i, a in enumerate(node[2])
+            ]
         if name in ("println", "print", "eprintln"):
             fn = {"println": "v_println_n", "print": "v_print_n", "eprintln": "v_eprintln_n"}[name]
             args = [self.print_arg(a) for a in node[2]]
@@ -548,12 +566,16 @@ class CGen:
             return
         if tkind == "index":
             base = self.expr(target[1])
-            idx = self.expr(target[2])
             base_type = self.type_of(target[1])
+            idx = None
             if base_type.startswith("[]"):
                 target_type = base_type[2:]
             else:
-                _, target_type = sem._map_parts(base_type)
+                ktype, target_type = sem._map_parts(base_type)
+                if ktype:
+                    idx = self.value_for(ktype, target[2])
+            if idx is None:
+                idx = self.expr(target[2])
             val = self.value_for(target_type, value)
             self.emit(f"v_set_index({base}, {idx}, {val});")
             return

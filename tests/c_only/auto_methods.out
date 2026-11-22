@@ -38,7 +38,15 @@ P:M
 P:Ann
 Plain{name: , age: 0, tags: []}
 Plain{name: , age: 0, tags: []}
+P:Ann
 [P:Ann, y]
 {a: Plain{name: , age: 0, tags: []}}
 P:Ann
 Loop{n: 9}
+ann
+true
+plain
+true
+[z, P:Ann, Plain{name: , age: 0, tags: []}]
+path
+P:AnnPlain{name: , age: 0, tags: []}

@@ -390,7 +390,7 @@ class Analyzer:
                 return
             ktype, vtype = _map_parts(base_type)
             if ktype:
-                if not _compatible(ktype, key_type):
+                if not self.compatible(ktype, key_type):
                     raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key_type))
                 if not self.compatible(vtype, value_type):
                     raise ValueError(_msg("msg_sem_map_value_assign", actual=value_type, expected=vtype))
@@ -493,7 +493,7 @@ class Analyzer:
                 return _array_elem(base)
             if _map_parts(base) != ("", ""):
                 ktype, vtype = _map_parts(base)
-                if not _compatible(ktype, key):
+                if not self.compatible(ktype, key):
                     raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key))
                 return vtype
             if base == "string":
@@ -521,7 +521,7 @@ class Analyzer:
                 if not _compatible(_array_elem(container), needle):
                     raise ValueError(_msg("msg_sem_in_elem"))
             elif _map_parts(container) != ("", ""):
-                if not _compatible(_map_parts(container)[0], needle):
+                if not self.compatible(_map_parts(container)[0], needle):
                     raise ValueError(_msg("msg_sem_in_key"))
             elif container == "string":
                 if _known(needle) and needle != "string":
@@ -545,7 +545,7 @@ class Analyzer:
                 if _known(base):
                     raise ValueError(_msg("msg_sem_push_type", type=base))
                 return ""
-            if not _compatible(_array_elem(base), value):
+            if not self.compatible(_array_elem(base), value):
                 raise ValueError(_msg("msg_sem_push_elem"))
             return ""
         if kind == "methodcall":
