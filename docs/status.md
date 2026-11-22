@@ -98,7 +98,7 @@ for i, c in 'abc' { }  // i 是字节下标
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 9 | `containers`、`typed` 各跑优化开关；5 个诊断用例 |
+| `make test-c-only` | 9 | `containers`、`typed` 各跑优化开关；5 个诊断用例；Linux/Windows 的 TCC/gcc 均 9/9 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`，
 `typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`；`err_*.v/.err`
