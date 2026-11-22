@@ -13,7 +13,7 @@ TCC 0.9.27 23/23；macOS 尚未验证。`vcc --release` 优先 clang/gcc `-O2`�
 
 | 目标 | 格式 | 构建入口 | 运行验证 |
 |------|------|----------|----------|
-| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：170 项回归 |
+| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：172 项回归 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
 | Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；PS 5.1 与 PS 7 均通过 |

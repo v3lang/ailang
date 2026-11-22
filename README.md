@@ -62,7 +62,7 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。编译细节和验证
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 170 项回归；C 后端 23/23 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
 | Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC） |
@@ -259,7 +259,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ## 测试
 
 ```sh
-make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 170
+make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
