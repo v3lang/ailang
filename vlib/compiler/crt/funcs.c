@@ -14,6 +14,19 @@ typedef struct Arr {
     Value *data;
 } Arr;
 
+typedef struct MapEntry {
+    Value key;
+    Value val;
+    int used;
+} MapEntry;
+
+typedef struct Map {
+    long long len;
+    long long cap;
+    MapEntry *entries;
+    long long default_tag;
+} Map;
+
 static long long g_argc;
 static char **g_argv;
 static const char *g_source_path;
@@ -149,6 +162,7 @@ static Value v_to_str(Value v) {
         }
     }
     if (v.tag >= 100) return v_str("<struct>");
+    if (v.tag == 4) return v_str("<map>");
     return v_str("void");
 }
 
@@ -296,8 +310,176 @@ static Value v_arr_make(long long n, ...) {
     return arr;
 }
 
+/* ------------------------------------------------------------- map
+ * Map is a separate `Value` tag (4).  Keys are hashed by value, not pointer,
+ * so strings compare with strcmp.  Capacity is always a power of two and
+ * collision resolution is linear probing.  Iteration order is unspecified.
+ */
+
+static unsigned long long v_key_hash(Value k) {
+    if (k.tag == 1) {
+        const char *s = (const char *)k.u.p;
+        unsigned long long h = 1469598103934665603ULL;
+        while (s && *s) {
+            h ^= (unsigned long long)(unsigned char)*s++;
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+    if (k.tag == 18 || k.tag == 19) {
+        union { double d; unsigned long long u; } x;
+        x.d = k.u.f;
+        return x.u;
+    }
+    return (unsigned long long)v_to_i(k);
+}
+
+static int v_key_eq(Value a, Value b) {
+    if (a.tag == 1 || b.tag == 1) {
+        if (a.tag != 1 || b.tag != 1) return 0;
+        return strcmp((const char *)a.u.p, (const char *)b.u.p) == 0;
+    }
+    if (a.tag == 18 || a.tag == 19 || b.tag == 18 || b.tag == 19)
+        return v_to_d(a) == v_to_d(b);
+    return v_to_i(a) == v_to_i(b);
+}
+
+static Value v_map_new(void) {
+    Map *m = (Map *)malloc(sizeof(Map));
+    if (!m) v_die("out of memory");
+    m->len = 0;
+    m->cap = 0;
+    m->entries = NULL;
+    m->default_tag = 0;
+    return v_obj(4, m);
+}
+
+static long long v_map_find(Map *m, Value key, unsigned long long h) {
+    long long mask, i;
+    if (!m || m->cap == 0) return -1;
+    mask = m->cap - 1;
+    i = (long long)(h & (unsigned long long)mask);
+    for (;;) {
+        MapEntry *e = &m->entries[i];
+        if (!e->used) return -1;
+        if (v_key_eq(e->key, key)) return i;
+        i = (i + 1) & mask;
+    }
+}
+
+static void v_map_rehash(Map *m, long long ncap) {
+    MapEntry *old = m->entries;
+    long long ocap = m->cap;
+    long long i;
+    m->entries = (MapEntry *)calloc((size_t)ncap, sizeof(MapEntry));
+    if (!m->entries) v_die("out of memory");
+    m->cap = ncap;
+    for (i = 0; i < ocap; i++) {
+        if (old[i].used) {
+            unsigned long long h = v_key_hash(old[i].key);
+            long long mask = ncap - 1;
+            long long j = (long long)(h & (unsigned long long)mask);
+            while (m->entries[j].used) j = (j + 1) & mask;
+            m->entries[j] = old[i];
+        }
+    }
+    free(old);
+}
+
+static Value v_map_set(Value map, Value key, Value val) {
+    Map *m;
+    unsigned long long h;
+    long long i;
+    if (map.tag != 4 || !map.u.p) v_die("assign on non-map");
+    m = (Map *)map.u.p;
+    h = v_key_hash(key);
+    i = v_map_find(m, key, h);
+    if (i >= 0) {
+        m->entries[i].val = val;
+        return val;
+    }
+    if (m->cap == 0) v_map_rehash(m, 8);
+    else if ((m->len + 1) * 4 >= m->cap * 3) v_map_rehash(m, m->cap * 2);
+    h = v_key_hash(key);
+    {
+        long long mask = m->cap - 1;
+        i = (long long)(h & (unsigned long long)mask);
+        while (m->entries[i].used) i = (i + 1) & mask;
+    }
+    m->entries[i].key = key;
+    m->entries[i].val = val;
+    m->entries[i].used = 1;
+    if (m->len == 0) m->default_tag = val.tag;
+    m->len++;
+    return val;
+}
+
+static Value v_map_get(Value map, Value key) {
+    Map *m;
+    long long i;
+    if (map.tag != 4 || !map.u.p) v_die("index on non-map");
+    m = (Map *)map.u.p;
+    i = v_map_find(m, key, v_key_hash(key));
+    if (i < 0) return v_zero(m->default_tag);
+    return m->entries[i].val;
+}
+
+static Value v_map_make(long long n, ...) {
+    Value map = v_map_new();
+    va_list ap;
+    long long i;
+    va_start(ap, n);
+    for (i = 0; i < n; i++) {
+        Value key = va_arg(ap, Value);
+        Value val = va_arg(ap, Value);
+        v_map_set(map, key, val);
+    }
+    va_end(ap);
+    return map;
+}
+
+static Value v_in(Value needle, Value container) {
+    if (container.tag == 4 && container.u.p) {
+        Map *m = (Map *)container.u.p;
+        return v_bool(v_map_find(m, needle, v_key_hash(needle)) >= 0);
+    }
+    if (container.tag == 3 && container.u.p) {
+        Arr *a = (Arr *)container.u.p;
+        for (long long i = 0; i < a->len; i++)
+            if (v_truth(v_eq(a->data[i], needle))) return v_bool(1);
+        return v_bool(0);
+    }
+    if (container.tag == 1 && needle.tag == 1) {
+        return v_bool(strstr((const char *)container.u.p, (const char *)needle.u.p) != NULL);
+    }
+    return v_bool(0);
+}
+
+static Value v_slice(Value base, Value start, Value end) {
+    long long s = v_to_i(start);
+    long long e = v_to_i(end);
+    long long n = 0;
+    if (base.tag == 1) {
+        const char *str = (const char *)base.u.p;
+        n = (long long)strlen(str);
+        if (s < 0 || e < s || e > n) v_die("slice bounds out of range");
+        return v_str(v_strdup_len(str + s, e - s));
+    }
+    if (base.tag == 3 && base.u.p) {
+        Arr *a = (Arr *)base.u.p;
+        Value out = v_arr_new();
+        n = a->len;
+        if (s < 0 || e < s || e > n) v_die("slice bounds out of range");
+        for (long long i = s; i < e; i++) v_arr_pushv(out, a->data[i]);
+        return out;
+    }
+    v_die("slice on non-array");
+    return v_int(0);
+}
+
 static Value v_index(Value base, Value idx) {
     long long i = v_to_i(idx);
+    if (base.tag == 4) return v_map_get(base, idx);
     if (base.tag == 1) {
         const char *s = (const char *)base.u.p;
         long long n = (long long)strlen(s);
@@ -315,6 +497,7 @@ static Value v_index(Value base, Value idx) {
 
 static Value v_set_index(Value base, Value idx, Value item) {
     long long i = v_to_i(idx);
+    if (base.tag == 4) return v_map_set(base, idx, item);
     if (base.tag != 3 || !base.u.p) v_die("index on non-array");
     Arr *a = (Arr *)base.u.p;
     if (i < 0 || i >= a->len) v_die("array index out of bounds");
@@ -325,6 +508,7 @@ static Value v_set_index(Value base, Value idx, Value item) {
 static Value v_len(Value v) {
     if (v.tag == 1) return v_int((long long)strlen((const char *)v.u.p));
     if (v.tag == 3 && v.u.p) return v_int(((Arr *)v.u.p)->len);
+    if (v.tag == 4 && v.u.p) return v_int(((Map *)v.u.p)->len);
     return v_int(0);
 }
 
@@ -345,6 +529,20 @@ static void v_print_value(Value v, FILE *f) {
             v_print_value(a->data[i], f);
         }
         fputc(']', f);
+    } else if (v.tag == 4 && v.u.p) {
+        Map *m = (Map *)v.u.p;
+        long long i;
+        int first = 1;
+        fputc('{', f);
+        for (i = 0; i < m->cap; i++) {
+            if (!m->entries[i].used) continue;
+            if (!first) fputs(", ", f);
+            first = 0;
+            v_print_value(m->entries[i].key, f);
+            fputs(": ", f);
+            v_print_value(m->entries[i].val, f);
+        }
+        fputc('}', f);
     } else if (v.tag >= 100) {
         fputs("<struct>", f);
     } else {

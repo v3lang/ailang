@@ -1,0 +1,549 @@
+"""Minimal typed symbol table and semantic checks for the C backend.
+
+This module is the shared-language layer for the C/TCC reference backend.  It
+does not perform full type inference or generic resolution; it builds scoped
+symbol tables from the parser's type annotations, checks redeclarations, calls,
+fields, conditions and the C-only container operations, and reports the first
+error with a stable `sem:` prefix.
+
+Design constraints:
+
+* unknown types use the empty string and are never treated as errors;
+* only values with known, conflicting types are rejected;
+* the checker returns nothing on success; `vtcc.py` treats `ValueError` as a
+  normal compile diagnostic.
+
+The AST is not rewritten.  Keeping it unchanged means `viropt.py` and the C
+generator keep working on the same node shapes while the checker adds the
+missing typed layer in front of them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+from vc import TYPE_TAGS
+
+Node = tuple
+Stmt = tuple
+
+NUMERIC = {
+    "int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
+    "byte", "rune", "f32", "f64",
+}
+FLOATS = {"f32", "f64"}
+INTEGERS = NUMERIC - FLOATS
+TAG_TYPES = {
+    0: "int", 1: "string", 2: "bool",
+    10: "i8", 11: "i16", 12: "i32", 13: "i64",
+    14: "u8", 15: "u16", 16: "u32", 17: "u64",
+    18: "f32", 19: "f64",
+}
+
+
+def _known(t: str) -> bool:
+    return bool(t) and t != "any"
+
+
+def _compatible(expected: str, actual: str) -> bool:
+    if not _known(expected) or not _known(actual):
+        return True
+    if expected in NUMERIC and actual in NUMERIC:
+        return True
+    if expected.startswith("[]") and actual == "[]any":
+        return True
+    if expected.startswith("map[") and actual == "map[any]any":
+        return True
+    return expected == actual
+
+
+def _numeric_result(a: str, b: str) -> str:
+    if not _known(a) or not _known(b):
+        return ""
+    if a not in NUMERIC or b not in NUMERIC:
+        raise ValueError(f"sem: numeric operands required, got {a} and {b}")
+    if a in FLOATS or b in FLOATS:
+        return "f64" if a == "f64" or b == "f64" else "f32"
+    return "int"
+
+
+def _array_elem(t: str) -> str:
+    if t.startswith("[]"):
+        return t[2:]
+    return ""
+
+
+def _map_parts(t: str) -> Tuple[str, str]:
+    """Split `map[K]V` into (K, V); return ('','') for non-map/unknown."""
+    if not t.startswith("map["):
+        return "", ""
+    depth = 1
+    for i in range(4, len(t)):
+        ch = t[i]
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                return t[4:i], t[i + 1:]
+    return "", ""
+
+
+@dataclass
+class FnSig:
+    name: str
+    params: List[Tuple[str, str]]
+    ret: str
+
+
+@dataclass
+class Symbol:
+    name: str
+    type: str
+    mutable: bool
+
+
+class Analyzer:
+    def __init__(
+        self,
+        funcs: Dict[str, Tuple[List[str], list]],
+        structs: Dict[str, List[Tuple[str, str]]],
+        param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
+        ret_types: Optional[Dict[str, str]] = None,
+    ) -> None:
+        self.funcs = funcs
+        self.structs = structs
+        self.sigs: Dict[str, FnSig] = {}
+        for name, (params, _body) in funcs.items():
+            typed = (param_types or {}).get(name)
+            if typed is None:
+                typed = [(p, "") for p in params]
+            self.sigs[name] = FnSig(name, list(typed), (ret_types or {}).get(name, ""))
+        self.scopes: List[Dict[str, Symbol]] = []
+        self.ret_type = ""
+        self.loop_depth = 0
+
+    # scope helpers -------------------------------------------------
+    def push(self) -> None:
+        self.scopes.append({})
+
+    def pop(self) -> None:
+        self.scopes.pop()
+
+    def lookup(self, name: str) -> Optional[Symbol]:
+        for scope in reversed(self.scopes):
+            sym = scope.get(name)
+            if sym is not None:
+                return sym
+        return None
+
+    def declare(self, name: str, stype: str, mutable: bool) -> None:
+        if not self.scopes:
+            self.push()
+        if name in self.scopes[-1]:
+            raise ValueError(f"sem: redeclaration of `{name}` in the same scope")
+        self.scopes[-1][name] = Symbol(name, stype, mutable)
+
+    def require(self, name: str) -> Symbol:
+        sym = self.lookup(name)
+        if sym is None:
+            raise ValueError(f"sem: unknown variable `{name}`")
+        return sym
+
+    # entry ---------------------------------------------------------
+    def check(self) -> None:
+        for name, (_params, body) in self.funcs.items():
+            sig = self.sigs[name]
+            self.ret_type = sig.ret
+            self.loop_depth = 0
+            self.scopes = []
+            self.push()
+            for pname, ptype in sig.params:
+                self.declare(pname, ptype, False)
+            self.stmts(body)
+            self.pop()
+
+    def stmts(self, body: list) -> None:
+        for st in body:
+            self.stmt(st)
+
+    def block(self, body: list, new_scope: bool = True) -> None:
+        if new_scope:
+            self.push()
+        self.stmts(body)
+        if new_scope:
+            self.pop()
+
+    # statements ----------------------------------------------------
+    def stmt(self, st: Stmt) -> None:
+        kind = st[0]
+        if kind == "vardecl":
+            name, expr, mutable = str(st[1]), st[2], bool(st[3])
+            stype = self.expr_type(expr)
+            self.declare(name, stype, mutable)
+            return
+        if kind == "assign":
+            # `x = value` without `:=` declares an immutable name in vlang.
+            name, expr = str(st[1]), st[2]
+            stype = self.expr_type(expr)
+            sym = self.lookup(name)
+            if sym is not None:
+                if not sym.mutable:
+                    raise ValueError(f"sem: cannot assign to immutable `{name}`")
+                if not _compatible(sym.type, stype):
+                    raise ValueError(f"sem: cannot assign {stype} to `{name}` of type {sym.type}")
+            else:
+                self.declare(name, stype, False)
+            return
+        if kind == "set":
+            target, expr = st[1], st[2]
+            value_type = self.expr_type(expr)
+            root = self.root_name(target)
+            before = self.lookup(root) if root is not None else None
+            self.check_target(target, value_type)
+            if before is not None and not before.mutable:
+                raise ValueError(f"sem: cannot assign to immutable `{root}`")
+            return
+        if kind == "inc":
+            sym = self.require(str(st[1]))
+            if not sym.mutable:
+                raise ValueError(f"sem: cannot mutate immutable `{sym.name}`")
+            if _known(sym.type) and sym.type not in NUMERIC:
+                raise ValueError(f"sem: `{sym.name}` is not numeric")
+            return
+        if kind == "expr":
+            self.expr_type(st[1])
+            return
+        if kind == "block":
+            self.block(st[1])
+            return
+        if kind == "if":
+            ctype = self.expr_type(st[1])
+            if _known(ctype) and ctype != "bool":
+                raise ValueError(f"sem: if condition must be bool, got {ctype}")
+            self.block(st[2])
+            other = st[3]
+            if other is not None:
+                if other[0] == "block":
+                    self.block(other[1])
+                else:
+                    self.stmt(other)
+            return
+        if kind == "for":
+            self.push()
+            if st[1] is not None:
+                self.stmt(st[1])
+            ctype = self.expr_type(st[2])
+            if _known(ctype) and ctype != "bool":
+                raise ValueError(f"sem: for condition must be bool, got {ctype}")
+            self.loop_depth += 1
+            self.block(st[4])
+            self.loop_depth -= 1
+            if st[3] is not None:
+                self.stmt(st[3])
+            self.pop()
+            return
+        if kind == "forin":
+            names: List[str] = list(st[1])
+            iterable = st[2]
+            itype = self.expr_type(iterable)
+            self.push()
+            if itype.startswith("[]"):
+                elem = _array_elem(itype)
+                if len(names) == 1:
+                    self.declare(names[0], elem, False)
+                elif len(names) == 2:
+                    self.declare(names[0], "int", False)
+                    self.declare(names[1], elem, False)
+                else:
+                    raise ValueError("sem: for-in accepts one or two variables")
+            elif _map_parts(itype) != ("", ""):
+                ktype, vtype = _map_parts(itype)
+                if len(names) == 1:
+                    self.declare(names[0], ktype, False)
+                elif len(names) == 2:
+                    self.declare(names[0], ktype, False)
+                    self.declare(names[1], vtype, False)
+                else:
+                    raise ValueError("sem: for-in accepts one or two variables")
+            elif itype == "string":
+                if len(names) == 1:
+                    self.declare(names[0], "string", False)
+                elif len(names) == 2:
+                    self.declare(names[0], "int", False)
+                    self.declare(names[1], "string", False)
+            elif _known(itype):
+                raise ValueError(f"sem: cannot iterate over {itype}")
+            else:
+                for n in names:
+                    self.declare(n, "", False)
+            self.loop_depth += 1
+            self.block(st[3], new_scope=False)
+            self.loop_depth -= 1
+            self.pop()
+            return
+        if kind == "return":
+            expr = st[1]
+            if expr is None:
+                if _known(self.ret_type) and self.ret_type != "void":
+                    raise ValueError(f"sem: function must return {self.ret_type}")
+                return
+            rtype = self.expr_type(expr)
+            if self.ret_type == "void":
+                raise ValueError("sem: void function cannot return a value")
+            if not _compatible(self.ret_type, rtype):
+                raise ValueError(f"sem: cannot return {rtype} from {self.ret_type} function")
+            return
+        if kind in ("break", "cont"):
+            if self.loop_depth == 0:
+                raise ValueError(f"sem: `{kind}` outside a loop")
+            return
+        # Unknown statements are left to the C generator.
+
+    def root_name(self, node: Node) -> Optional[str]:
+        if not isinstance(node, tuple) or not node:
+            return None
+        if node[0] == "var":
+            return str(node[1])
+        if node[0] in ("field", "index"):
+            return self.root_name(node[1])
+        return None
+
+    def check_target(self, target: Node, value_type: str) -> None:
+        kind = target[0]
+        if kind == "var":
+            sym = self.lookup(str(target[1]))
+            if sym is None:
+                # `x = value` without a prior declaration introduces an
+                # immutable name, matching the existing C generator.
+                self.declare(str(target[1]), value_type, False)
+                return
+            if not _compatible(sym.type, value_type):
+                raise ValueError(f"sem: cannot assign {value_type} to `{sym.name}` of type {sym.type}")
+            return
+        if kind == "field":
+            parent_type = self.expr_type(target[1])
+            field = str(target[2])
+            if _known(parent_type):
+                found = dict(self.structs.get(parent_type, [])).get(field)
+                if found is None:
+                    raise ValueError(f"sem: struct {parent_type} has no field `{field}`")
+                if not _compatible(found, value_type):
+                    raise ValueError(f"sem: cannot assign {value_type} to field {parent_type}.{field} of type {found}")
+            return
+        if kind == "index":
+            base_type = self.expr_type(target[1])
+            key_type = self.expr_type(target[2])
+            if base_type.startswith("[]"):
+                elem = _array_elem(base_type)
+                if _known(key_type) and key_type not in INTEGERS:
+                    raise ValueError("sem: array index must be an integer")
+                if not _compatible(elem, value_type):
+                    raise ValueError(f"sem: cannot assign {value_type} to {base_type} element")
+                return
+            ktype, vtype = _map_parts(base_type)
+            if ktype:
+                if not _compatible(ktype, key_type):
+                    raise ValueError(f"sem: map key must be {ktype}, got {key_type}")
+                if not _compatible(vtype, value_type):
+                    raise ValueError(f"sem: cannot assign {value_type} to map value {vtype}")
+                return
+            if base_type == "string":
+                raise ValueError("sem: cannot assign into a string index")
+            if _known(base_type):
+                raise ValueError(f"sem: indexed assignment requires an array or map, got {base_type}")
+            return
+        raise ValueError(f"sem: unsupported assignment target `{kind}`")
+
+    # expressions ---------------------------------------------------
+    def expr_type(self, node: Node) -> str:
+        if not isinstance(node, tuple) or not node:
+            return ""
+        kind = node[0]
+        if kind == "int":
+            return "int"
+        if kind == "bool":
+            return "bool"
+        if kind == "str":
+            return "string"
+        if kind == "float":
+            return "f64"
+        if kind == "zero":
+            return TAG_TYPES.get(int(node[1]), "")
+        if kind == "var":
+            sym = self.require(str(node[1]))
+            return sym.type
+        if kind == "array":
+            items = [self.expr_type(x) for x in node[1]]
+            if not items:
+                return "[]any"
+            first = items[0]
+            for t in items[1:]:
+                if not _compatible(first, t):
+                    return "[]any"
+            return "[]" + (first or "any")
+        if kind == "map":
+            pairs = node[1]
+            if not pairs:
+                return "map[any]any"
+            ktypes = [self.expr_type(k) for k, _v in pairs]
+            vtypes = [self.expr_type(v) for _k, v in pairs]
+            kt, vt = ktypes[0], vtypes[0]
+            for t in ktypes[1:]:
+                if not _compatible(kt, t):
+                    kt = "any"
+            for t in vtypes[1:]:
+                if not _compatible(vt, t):
+                    vt = "any"
+            return f"map[{kt or 'any'}]{vt or 'any'}"
+        if kind == "structlit":
+            sid = str(node[1])
+            if sid not in self.structs:
+                raise ValueError(f"sem: unknown struct `{sid}`")
+            fields = dict(self.structs[sid])
+            for fname, value in node[2]:
+                if fname not in fields:
+                    raise ValueError(f"sem: struct {sid} has no field `{fname}`")
+                vtype = self.expr_type(value)
+                if not _compatible(fields[fname], vtype):
+                    raise ValueError(f"sem: field {sid}.{fname} expects {fields[fname]}, got {vtype}")
+            return sid
+        if kind == "bin":
+            op = str(node[1])
+            left = self.expr_type(node[2])
+            right = self.expr_type(node[3])
+            if op in ("&&", "||"):
+                for t in (left, right):
+                    if _known(t) and t != "bool":
+                        raise ValueError(f"sem: `{op}` requires bool operands, got {t}")
+                return "bool"
+            if op in ("==", "!=", "<", "<=", ">", ">="):
+                return "bool"
+            if op == "+" and (left == "string" or right == "string"):
+                return "string"
+            return _numeric_result(left, right)
+        if kind == "un":
+            op = str(node[1])
+            operand = self.expr_type(node[2])
+            if op == "!":
+                if _known(operand) and operand != "bool":
+                    raise ValueError(f"sem: `!` requires bool, got {operand}")
+                return "bool"
+            if _known(operand) and operand not in NUMERIC:
+                raise ValueError(f"sem: unary `-` requires a number, got {operand}")
+            return operand or "int"
+        if kind == "len":
+            t = self.expr_type(node[1])
+            if _known(t) and not (t == "string" or t.startswith("[]") or _map_parts(t) != ("", "")):
+                raise ValueError(f"sem: .len is not defined for {t}")
+            return "int"
+        if kind == "index":
+            base = self.expr_type(node[1])
+            key = self.expr_type(node[2])
+            if base.startswith("[]"):
+                if _known(key) and key not in INTEGERS:
+                    raise ValueError("sem: array index must be an integer")
+                return _array_elem(base)
+            if _map_parts(base) != ("", ""):
+                ktype, vtype = _map_parts(base)
+                if not _compatible(ktype, key):
+                    raise ValueError(f"sem: map key must be {ktype}, got {key}")
+                return vtype
+            if base == "string":
+                if _known(key) and key not in INTEGERS:
+                    raise ValueError("sem: string index must be an integer")
+                return "string"
+            if _known(base):
+                raise ValueError(f"sem: cannot index {base}")
+            return ""
+        if kind == "slice":
+            base = self.expr_type(node[1])
+            for bound in (node[2], node[3]):
+                bt = self.expr_type(bound)
+                if _known(bt) and bt not in INTEGERS:
+                    raise ValueError("sem: slice bounds must be integers")
+            if base.startswith("[]") or base == "string":
+                return base
+            if _known(base):
+                raise ValueError(f"sem: cannot slice {base}")
+            return ""
+        if kind == "in":
+            needle = self.expr_type(node[1])
+            container = self.expr_type(node[2])
+            if container.startswith("[]"):
+                if not _compatible(_array_elem(container), needle):
+                    raise ValueError("sem: `in` element type mismatch")
+            elif _map_parts(container) != ("", ""):
+                if not _compatible(_map_parts(container)[0], needle):
+                    raise ValueError("sem: `in` map key type mismatch")
+            elif container == "string":
+                if _known(needle) and needle != "string":
+                    raise ValueError("sem: `in` on a string requires a string needle")
+            elif _known(container):
+                raise ValueError(f"sem: `in` requires an array, map or string, got {container}")
+            return "bool"
+        if kind == "field":
+            parent = self.expr_type(node[1])
+            field = str(node[2])
+            if not _known(parent):
+                return ""
+            fields = dict(self.structs.get(parent, []))
+            if field not in fields:
+                raise ValueError(f"sem: struct {parent} has no field `{field}`")
+            return fields[field]
+        if kind == "push":
+            base = self.expr_type(node[1])
+            value = self.expr_type(node[2])
+            if not base.startswith("[]"):
+                if _known(base):
+                    raise ValueError(f"sem: .push requires an array, got {base}")
+                return ""
+            if not _compatible(_array_elem(base), value):
+                raise ValueError("sem: .push value type mismatch")
+            return ""
+        if kind == "call":
+            return self.call_type(str(node[1]), node[2])
+        # Unknown expression nodes are left to the C generator.
+        return ""
+
+    def call_type(self, name: str, args: list) -> str:
+        builtins: Dict[str, Tuple[int, str]] = {
+            "println": (-1, "void"), "print": (-1, "void"), "eprintln": (-1, "void"),
+            "str": (1, "string"), "string": (1, "string"),
+            "int": (1, "int"), "bool": (1, "bool"),
+            "i8": (1, "i8"), "i16": (1, "i16"), "i32": (1, "i32"), "i64": (1, "i64"),
+            "u8": (1, "u8"), "u16": (1, "u16"), "u32": (1, "u32"), "u64": (1, "u64"),
+            "f32": (1, "f32"), "f64": (1, "f64"),
+            "exit": (1, "void"), "argc": (0, "int"), "arg": (1, "string"),
+            "chr": (1, "string"), "read_file": (1, "string"),
+            "write_file": (2, "void"), "append_file": (2, "void"), "sdump": (1, "void"),
+        }
+        if name in builtins:
+            arity, ret = builtins[name]
+            if arity >= 0 and len(args) != arity:
+                raise ValueError(f"sem: `{name}` expects {arity} argument(s), got {len(args)}")
+            for arg in args:
+                self.expr_type(arg)
+            return ret
+        sig = self.sigs.get(name)
+        if sig is None:
+            raise ValueError(f"sem: unknown function `{name}`")
+        if len(args) != len(sig.params):
+            raise ValueError(
+                f"sem: `{name}` expects {len(sig.params)} argument(s), got {len(args)}"
+            )
+        for (pname, ptype), arg in zip(sig.params, args):
+            atype = self.expr_type(arg)
+            if not _compatible(ptype, atype):
+                raise ValueError(f"sem: argument `{pname}` expects {ptype}, got {atype}")
+        return sig.ret
+
+
+def check_program(
+    funcs: Dict[str, Tuple[List[str], list]],
+    structs: Dict[str, List[Tuple[str, str]]],
+    param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
+    ret_types: Optional[Dict[str, str]] = None,
+) -> None:
+    Analyzer(funcs, structs, param_types, ret_types).check()

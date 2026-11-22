@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集与 IR 优化层；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23，IR 专项 7/7**。  
+状态：**默认后端；已接入最小可用子集、IR 优化层与 C-only 类型/容器阶段；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 9/9**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -29,14 +29,16 @@
 | `vlib/compiler/vcc.py` | 默认编译驱动：TCC/C 默认、`--release` 优化、`--asm` 回退 |
 | `vcc.sh` / `vcc.ps1` / `vcc.cmd`（根目录） | 默认入口包装，转调 `vlib/compiler/vcc.py` |
 | `vlib/compiler/vtcc.py` | 复用 `vc.Parser`，把 AST 降成单文件 C99 |
+| `vlib/compiler/sem.py` | C-only 类型层：作用域符号表、函数/字段/条件/参数与容器检查 |
 | `vlib/compiler/viropt.py` | IR 优化：表达式三地址 IR、常量折叠、常量传播、死分支与不可达删除 |
-| `vlib/compiler/crt/funcs.c` | 通用 C 运行时；生成 C 以 `#include "funcs.c"` 引入，不使用头文件 |
+| `vlib/compiler/crt/funcs.c` | 通用 C 运行时；含 `Value/Arr/Map`、切片、`in`、map 操作 |
 | `vlib/compiler/vcc-asm.sh` | Legacy freestanding AOT 入口 |
 | `vlib/compiler/vcc_tcc.sh` | Linux/Unix 后端级包装：生成 C + 调 `tcc` |
 | `vlib/compiler/vcc_tcc.ps1` | Windows 后端级包装：生成 C + 调 `tcc.exe` |
 | `tests/run_tcc_tests.sh` | Linux 回归：C 产物与解释器逐项对比 |
 | `tests/run_tcc_tests.ps1` | Windows 回归：同上 |
 | `tests/run_ir_tests.py` | IR 专项：统计断言、输出比对、`--no-opt` 一致性 |
+| `tests/run_c_only_tests.py` | C-only 专项：成功用例在优化开/关下比对 `.out`，诊断用例比对 `.err` |
 
 生成代码的运行时模型：
 
@@ -44,8 +46,11 @@
   与解释器/AOT 的 `(tag,data)` 值模型一致。
 - 标量按 `int/i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/bool` 的标签做窄化转换。
 - 字符串是 `char*`，数组是 `Arr { len, cap, data }`。
+- map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
+  容量为 2 的幂，字符串键按 `strcmp` 比较。遍历顺序不保证。
+- 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
-  `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化。
+  `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
 - `main` 包装负责把 `argv[0]`、源文件路径、用户参数拼成与解释器一致的 `argc/arg()` 视图。
 
 ### 源文件布局：include `.c`，不建头文件
@@ -113,11 +118,12 @@ python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
 是保守的第一版，不是完整的 CFG/SSA 优化器：
 
 1. **表达式三地址 IR**：`bin`、`un`、`len`、`index`、`field`、`push`、`call`、
-   `array`、`structlit` 各自产生临时值；只对 `int` / `bool` / `str` 字面量折叠。
+   `array`、`map`、`slice`、`in`、`structlit` 各自产生临时值；只对 `int` /
+   `bool` / `str` 字面量折叠。
 2. **常量折叠**：整数 `+ - * / %`、比较、一元 `- !`；字符串 `+ == !=`、关系比较、
    `len`。除零、64 位有符号溢出、非布尔 `&&`/`||` 一律不折叠，留给运行期。
 3. **语句级常量传播**：`vardecl` / `assign` / `set` 记录字面量；`inc`、字段/下标写、
-   循环体、嵌套 block 交叉赋值会使事实失效。`if` 条件为常量时只保留实际分支。
+   循环体、`for-in` 循环体、嵌套 block 交叉赋值会使事实失效。`if` 条件为常量时只保留实际分支。
 4. **不可达删除**：同一 block 内 `return` / `break` / `continue` 之后的语句被删除。
 
 循环是重点防护对象：`i := 0; for i < 5 { i++ }` 中的 `i` 在循环里会变，因此循环
@@ -136,6 +142,36 @@ python3 vlib/compiler/vtcc.py tests/ir/propagate.v -o /tmp/propagate.c --no-opt
 `vcc.py --verbose` 会自动追加 `--stats`，因此默认驱动的构建日志里也能看到 IR
 统计。当前专项回归为 7 项：常量折叠、字符串折叠、常量分支、常量传播、循环不折叠、
 不可达删除、`--no-opt` 输出一致。
+
+## C-only 类型层与容器
+
+`sem.py` 在 `Parser` 之后、`viropt` 之前运行，构建作用域符号表并检查：重复声明、
+函数/字段/条件/参数数量、数组与 map 索引赋值、返回类型和循环控制。它只拒绝
+“类型已知且冲突”的情况；未知类型不报错，因此不会阻断后续渐进式类型推导。
+
+```v
+mut m := {'a': 1, 'b': 2}
+m['c'] = 3
+println(m['a'])
+println('b' in m)
+
+a := [10, 20, 30, 40]
+s := a[1..3]
+for i, x in s {
+	println(i)
+	println(x)
+}
+```
+
+语义约定：
+
+- `map` 键先支持 `string` / 整数 / `bool`；缺失键返回该 map 首次写入值类型的零值，
+  空 map 默认 `int` 零值。遍历顺序不保证，遍历期间不要修改 map。
+- 切片是副本；字符串切片按 UTF-8 字节下标，越界是运行期错误。
+- `for-in`：单变量在数组/字符串给元素，在 map 给键；双变量在数组/字符串给
+  `(index, value)`，在 map 给 `(key, value)`。
+- 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
+  [status.md](status.md)。
 
 ## 优化策略：TCC 默认，release 换优化器
 
@@ -189,6 +225,9 @@ TCC=gcc tests/run_tcc_tests.sh
 
 TCC=/tmp/tcc-install/bin/tcc python3 tests/run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: /tmp/tcc-install/bin/tcc)
+
+TCC=/tmp/tcc-install/bin/tcc python3 tests/run_c_only_tests.py
+# 9 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
 ```
 
 ```powershell
@@ -206,6 +245,9 @@ $env:TCC = "$bin\gcc.exe"
 
 python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
+
+python tests\run_c_only_tests.py
+# 9 passed, 0 failed (compiler: third\tcc\tcc.exe)
 ```
 
 覆盖：
@@ -225,18 +267,19 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 ## 已知限制
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
-2. **类型检查弱**：参数/返回类型仍被解析器跳过；函数调用参数数量不做静态校验；错误主要依赖运行期 `v_die()`。
-3. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
-4. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
-5. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，没有解释器的细分消息。
-6. **未接模块/多文件**：仍是单文件编译；`import`、模块、包管理属于 P1/P4。
-7. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
+2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
+3. **容器仅 C-only**：`map`、切片、`for-in` 没有回填旧端；map 不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，字符串按字节下标。
+4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
+5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
+6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，没有解释器的细分消息。
+7. **未接模块/多文件**：仍是单文件编译；`import`、模块、包管理属于 P1/P4。
+8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows
    能通过 23/23 的关键修复。
-8. **C99 边界**：Linux 0.9.28rc 与 Windows 0.9.27 已通过当前 23 项；更多 C99
+9. **C99 边界**：Linux 0.9.28rc 与 Windows 0.9.27 已通过当前回归；更多 C99
    语法仍需随用例扩展继续验证。
-9. **IR 是保守第一版**：只有表达式三地址 IR + 语句级常量环境，没有 CFG/SSA、
-   完整 DCE、内联、循环不变量外提；不推断非字面量类型，也不改写 `x + 0`。
+10. **IR 是保守第一版**：只有表达式三地址 IR + 语句级常量环境，没有 CFG/SSA、
+    完整 DCE、内联、循环不变量外提；不推断非字面量类型，也不改写 `x + 0`。
 
 ## 下一步
 
@@ -247,7 +290,7 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
 3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
    循环不变量外提；TCC 仍做最后的代码生成。
-4. **补齐 C 后端测试注册**：把 22 个成功用例 + `args` 纳入统一测试入口；负例至少覆盖不可变赋值、除零、越界。
+4. **C-only 能力继续收口**：先补 `delete`、`keys()`/`values()`、map 排序视图与更细的 map 键类型；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
 7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。

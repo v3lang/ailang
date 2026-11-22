@@ -265,6 +265,18 @@ class ExprIR:
         if kind == "array":
             items = tuple(self.lower(a) for a in node[1])
             return self.emit("array", (items,))
+        if kind == "map":
+            pairs = tuple((self.lower(k), self.lower(v)) for k, v in node[1])
+            return self.emit("map", (pairs,))
+        if kind == "slice":
+            base = self.lower(node[1])
+            start = self.lower(node[2])
+            end = self.lower(node[3])
+            return self.emit("slice", (base, start, end))
+        if kind == "in":
+            needle = self.lower(node[1])
+            container = self.lower(node[2])
+            return self.emit("in", (needle, container))
         if kind == "structlit":
             inits = tuple((str(k), self.lower(v)) for k, v in node[2])
             return self.emit("structlit", (str(node[1]), inits))
@@ -292,6 +304,12 @@ class ExprIR:
             return ("call", args[0], [r(a) for a in args[1]])
         if op == "array":
             return ("array", [r(a) for a in args[0]])
+        if op == "map":
+            return ("map", [(r(k), r(v)) for k, v in args[0]])
+        if op == "slice":
+            return ("slice", r(args[0]), r(args[1]), r(args[2]))
+        if op == "in":
+            return ("in", r(args[0]), r(args[1]))
         if op == "structlit":
             return ("structlit", args[0], [(k, r(v)) for k, v in args[1]])
         raise AssertionError("unknown IR op: " + op)
@@ -432,6 +450,14 @@ class StmtOpt:
             # inside it survives the loop.
             self.env = {}
             return ("for", first, cond, post, body)
+        if kind == "forin":
+            iterable = self.expr(st[2])
+            # The loop variable is not a constant and the body may run zero or
+            # many times, so no outer constant facts are valid inside it.
+            self.env = {}
+            body = self.block(st[3])
+            self.env = {}
+            return ("forin", list(st[1]), iterable, body)
         if kind == "return":
             return ("return", self.expr(st[1]) if st[1] is not None else None)
         if kind in ("break", "cont"):

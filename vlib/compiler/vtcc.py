@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from vc import TYPE_TAGS, Parser, lex, msg
+import sem
 import viropt
 
 # Value tags are shared with the interpreter/AOT backend.
@@ -31,6 +32,7 @@ T_INT = 0
 T_STR = 1
 T_BOOL = 2
 T_ARR = 3
+T_MAP = 4
 T_F32 = 18
 T_F64 = 19
 T_OBJ = 100
@@ -107,6 +109,8 @@ class CGen:
     def field_tag(self, ftype: str) -> int:
         if ftype.startswith("[]"):
             return T_ARR
+        if ftype.startswith("map["):
+            return T_MAP
         if ftype in TYPE_TAGS:
             return TYPE_TAGS[ftype]
         if ftype not in self.struct_ids:
@@ -153,6 +157,16 @@ class CGen:
         if kind == "array":
             items = [self.expr(x) for x in node[1]]
             return f"v_arr_make({len(items)}{', ' if items else ''}{', '.join(items)})"
+        if kind == "map":
+            items = []
+            for key, value in node[1]:
+                items.append(self.expr(key))
+                items.append(self.expr(value))
+            return f"v_map_make({len(node[1])}{', ' if items else ''}{', '.join(items)})"
+        if kind == "slice":
+            return f"v_slice({self.expr(node[1])}, {self.expr(node[2])}, {self.expr(node[3])})"
+        if kind == "in":
+            return f"v_in({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "structlit":
             return self.struct_lit(node)
         if kind == "bin":
@@ -363,6 +377,9 @@ class CGen:
         if kind == "for":
             self.for_stmt(st)
             return
+        if kind == "forin":
+            self.for_in_stmt(st)
+            return
         if kind == "return":
             if st[1] is None:
                 self.emit("return v_void();")
@@ -422,6 +439,7 @@ class CGen:
         init, cond, post, body = st[1], st[2], st[3], st[4]
         self.emit("{")
         self.indent += 1
+        self.push_scope()
         if init is not None:
             self.stmt(init)
         cont_label = self.label("for_cont")
@@ -436,6 +454,97 @@ class CGen:
         self.indent -= 1
         self.emit("}")
         self.loop_stack.pop()
+        self.pop_scope()
+        self.indent -= 1
+        self.emit("}")
+
+    def for_in_stmt(self, st: list) -> None:
+        names: List[str] = list(st[1])
+        iterable = st[2]
+        body = st[3]
+        self.emit("{")
+        self.indent += 1
+        self.push_scope()
+        self.uid += 1
+        it = f"v_it_{self.uid}"
+        raw = f"v_i_{self.uid}"
+        arr = f"v_a_{self.uid}"
+        mp = f"v_m_{self.uid}"
+        self.emit(f"Value {it} = {self.expr(iterable)};")
+        self.emit(f"if ({it}.tag == {T_ARR} && {it}.u.p) {{")
+        self.indent += 1
+        self.emit(f"Arr *{arr} = (Arr *){it}.u.p;")
+        self.push_scope()
+        for name in names:
+            self.declare(name, False)
+        cont = self.label("forin_arr_cont")
+        self.loop_stack.append(("break", cont))
+        self.emit(f"for (long long {raw} = 0; {raw} < {arr}->len; {raw}++) {{")
+        self.indent += 1
+        if len(names) == 1:
+            self.emit(f"Value {self.c_name(names[0])} = {arr}->data[{raw}];")
+        else:
+            self.emit(f"Value {self.c_name(names[0])} = v_int({raw});")
+            self.emit(f"Value {self.c_name(names[1])} = {arr}->data[{raw}];")
+        for item in body:
+            self.stmt(item)
+        self.emit(f"{cont}: ;")
+        self.indent -= 1
+        self.emit("}")
+        self.loop_stack.pop()
+        self.pop_scope()
+        self.indent -= 1
+        self.emit(f"}} else if ({it}.tag == {T_MAP} && {it}.u.p) {{")
+        self.indent += 1
+        self.emit(f"Map *{mp} = (Map *){it}.u.p;")
+        self.push_scope()
+        for name in names:
+            self.declare(name, False)
+        cont = self.label("forin_map_cont")
+        self.loop_stack.append(("break", cont))
+        self.emit(f"for (long long {raw} = 0; {raw} < {mp}->cap; {raw}++) {{")
+        self.indent += 1
+        self.emit(f"if (!{mp}->entries[{raw}].used) continue;")
+        self.emit(f"Value {self.c_name(names[0])} = {mp}->entries[{raw}].key;")
+        if len(names) > 1:
+            self.emit(f"Value {self.c_name(names[1])} = {mp}->entries[{raw}].val;")
+        for item in body:
+            self.stmt(item)
+        self.emit(f"{cont}: ;")
+        self.indent -= 1
+        self.emit("}")
+        self.loop_stack.pop()
+        self.pop_scope()
+        self.indent -= 1
+        self.emit(f"}} else if ({it}.tag == {T_STR} && {it}.u.p) {{")
+        self.indent += 1
+        self.emit(f"const char *v_s_{self.uid} = (const char *){it}.u.p;")
+        self.push_scope()
+        for name in names:
+            self.declare(name, False)
+        cont = self.label("forin_str_cont")
+        self.loop_stack.append(("break", cont))
+        self.emit(f"for (long long {raw} = 0; v_s_{self.uid}[{raw}]; {raw}++) {{")
+        self.indent += 1
+        if len(names) == 1:
+            self.emit(f"Value {self.c_name(names[0])} = v_str(v_strdup_len(v_s_{self.uid} + {raw}, 1));")
+        else:
+            self.emit(f"Value {self.c_name(names[0])} = v_int({raw});")
+            self.emit(f"Value {self.c_name(names[1])} = v_str(v_strdup_len(v_s_{self.uid} + {raw}, 1));")
+        for item in body:
+            self.stmt(item)
+        self.emit(f"{cont}: ;")
+        self.indent -= 1
+        self.emit("}")
+        self.loop_stack.pop()
+        self.pop_scope()
+        self.indent -= 1
+        self.emit("} else {")
+        self.indent += 1
+        self.emit('v_die("for-in on unsupported value");')
+        self.indent -= 1
+        self.emit("}")
+        self.pop_scope()
         self.indent -= 1
         self.emit("}")
 
@@ -500,6 +609,7 @@ class CGen:
         self.emit("case 1: return v_str(\"\");")
         self.emit("case 2: return v_bool(0);")
         self.emit("case 3: return v_arr_new();")
+        self.emit("case 4: return v_map_new();")
         for tag in range(10, 18):
             self.emit(f"case {tag}: return v_int(0);")
         self.emit("case 18: return v_float_tag(0.0, 18);")
@@ -562,6 +672,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
     funcs = parser.parse_program()
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
+    sem.check_program(funcs, parser.structs, parser.func_params, parser.func_returns)
     if optimize:
         funcs = viropt.optimize_functions(funcs, stats)
     return CGen(funcs, parser.structs, source_path).program()

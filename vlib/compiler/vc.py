@@ -64,10 +64,10 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 
 # ---------------------------------------------------------------- lexer
 
-MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--")
+MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
-    "break", "continue", "struct",
+    "break", "continue", "struct", "in",
 }
 
 
@@ -160,6 +160,8 @@ class Parser:
         self.toks = toks
         self.pos = 0
         self.structs: Dict[str, List[Tuple[str, str]]] = {}
+        self.func_params: Dict[str, List[Tuple[str, str]]] = {}
+        self.func_returns: Dict[str, str] = {}
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -190,18 +192,53 @@ class Parser:
             name = str(self.take("id").val)
             self.take_p("(")
             params: List[str] = []
+            param_types: List[Tuple[str, str]] = []
             while not self.at("p", ")"):
-                params.append(str(self.take("id").val))
-                if self.at("id"):          # optional type
-                    self.pos += 1
+                pname = str(self.take("id").val)
+                ptype = ""
+                if self.at("id") or self.at("p", "["):
+                    ptype = self.parse_type()
+                params.append(pname)
+                param_types.append((pname, ptype))
                 if self.at("p", ","):
                     self.pos += 1
             self.take_p(")")
-            if self.at("id"):             # optional return type
-                self.pos += 1
+            rettype = ""
+            if self.at("id") or self.at("p", "["):
+                rettype = self.parse_type()
             body = self.parse_block()
+            self.func_params[name] = param_types
+            self.func_returns[name] = rettype
             funcs[name] = (params, body)
         return funcs
+
+    def parse_type(self) -> str:
+        """Parse a type annotation used by functions, fields and zero values."""
+        if self.at("p", "["):
+            self.pos += 1
+            self.take_p("]")
+            return "[]" + self.parse_type()
+        if self.at("id"):
+            name = str(self.take("id").val)
+            if name == "map" and self.at("p", "["):
+                self.pos += 1
+                key = self.parse_type()
+                self.take_p("]")
+                val = self.parse_type()
+                return f"map[{key}]{val}"
+            return name
+        raise ValueError(msg("msg_aot_expected", expected="type", got=repr(self.cur().val)))
+
+    def zero_expr(self, ptype: str) -> list:
+        if ptype.startswith("[]"):
+            return ("array", [])
+        if ptype.startswith("map["):
+            return ("map", [])
+        if ptype in TYPE_TAGS:
+            return ("zero", TYPE_TAGS[ptype])
+        if ptype in self.structs:
+            return ("structlit", ptype, [])
+        raise ValueError(msg("msg_aot_fieldtype", type=ptype))
 
     def parse_struct_decl(self) -> None:
         self.take("kw", "struct")
@@ -210,12 +247,7 @@ class Parser:
         fields: List[Tuple[str, str]] = []
         while not self.at("p", "}"):
             fname = str(self.take("id").val)
-            if self.at("p", "["):
-                self.pos += 1
-                self.take_p("]")
-                ftype = "[]" + str(self.take("id").val)
-            else:
-                ftype = str(self.take("id").val)
+            ftype = self.parse_type()
             fields.append((fname, ftype))
             if self.at("p", ","):
                 self.pos += 1
@@ -246,6 +278,22 @@ class Parser:
             return ("if", cond, then, other)
         if self.at("kw", "for"):
             self.pos += 1
+            # C-only: for x in xs / for i, x in xs
+            if self.at("id"):
+                save = self.pos
+                names = [str(self.take("id").val)]
+                if self.at("p", ","):
+                    self.pos += 1
+                    if self.at("id"):
+                        names.append(str(self.take("id").val))
+                    else:
+                        names = []
+                if names and self.at("kw", "in"):
+                    self.pos += 1
+                    iterable = self.parse_expr()
+                    body = self.parse_block()
+                    return ("forin", names, iterable, body)
+                self.pos = save
             if self.at("p", "{"):
                 return ("for", None, ("bool", True), None, self.parse_block())
             first = self.parse_simple()
@@ -278,15 +326,30 @@ class Parser:
         if self.at("kw", "mut"):
             self.pos += 1
             name = str(self.take("id").val)
-            if self.at("id") and str(self.cur().val) in TYPE_TAGS:
-                tag = TYPE_TAGS[str(self.cur().val)]
-                self.pos += 1
-                return ("vardecl", name, ("zero", tag), True)
+            if self.is_type_start():
+                ptype = self.parse_type()
+                return ("vardecl", name, self.zero_expr(ptype), True)
             self.take_p(":=" if self.at("p", ":=") else "=")
             return ("vardecl", name, self.parse_expr(), True)
         return self.parse_simple()
 
+    def is_type_start(self, offset: int = 0) -> bool:
+        pos = self.pos + offset
+        if pos >= len(self.toks):
+            return False
+        tok = self.toks[pos]
+        if tok.kind == "id":
+            name = str(tok.val)
+            return name in TYPE_TAGS or name in self.structs or name == "map"
+        if tok.kind == "p" and tok.val == "[":
+            return pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]"
+        return False
+
     def parse_simple(self) -> list:
+        if self.at("id") and self.is_type_start(1):
+            name = str(self.take("id").val)
+            ptype = self.parse_type()
+            return ("vardecl", name, self.zero_expr(ptype), False)
         if self.at("id"):
             start = self.pos
             target = self.parse_postfix()
@@ -340,9 +403,16 @@ class Parser:
 
     def parse_cmp(self) -> list:
         node = self.parse_sum()
-        while self.at("p", "<") or self.at("p", "<=") or self.at("p", ">") or self.at("p", ">="):
-            op = str(self.take("p").val)
-            node = ("bin", op, node, self.parse_sum())
+        while (
+            self.at("p", "<") or self.at("p", "<=") or self.at("p", ">")
+            or self.at("p", ">=") or self.at("kw", "in")
+        ):
+            if self.at("kw", "in"):
+                self.pos += 1
+                node = ("in", node, self.parse_sum())
+            else:
+                op = str(self.take("p").val)
+                node = ("bin", op, node, self.parse_sum())
         return node
 
     def parse_sum(self) -> list:
@@ -384,9 +454,22 @@ class Parser:
                     node = ("field", node, name)
             elif self.at("p", "["):
                 self.pos += 1
-                idx = self.parse_expr()
-                self.take_p("]")
-                node = ("index", node, idx)
+                if self.at("p", ".."):
+                    self.pos += 1
+                    start = ("int", 0)
+                    end = ("len", node) if self.at("p", "]") else self.parse_expr()
+                    self.take_p("]")
+                    node = ("slice", node, start, end)
+                else:
+                    first = self.parse_expr()
+                    if self.at("p", ".."):
+                        self.pos += 1
+                        end = ("len", node) if self.at("p", "]") else self.parse_expr()
+                        self.take_p("]")
+                        node = ("slice", node, first, end)
+                    else:
+                        self.take_p("]")
+                        node = ("index", node, first)
             elif self.at("p", "{"):
                 if node[0] != "var" or str(node[1]) not in self.structs:
                     return node
@@ -420,6 +503,17 @@ class Parser:
         if tok.kind == "kw" and tok.val in ("true", "false"):
             self.pos += 1
             return ("bool", tok.val == "true")
+        if tok.kind == "p" and tok.val == "{":
+            self.pos += 1
+            pairs: List[Tuple[list, list]] = []
+            while not self.at("p", "}"):
+                key = self.parse_expr()
+                self.take_p(":")
+                pairs.append((key, self.parse_expr()))
+                if self.at("p", ","):
+                    self.pos += 1
+            self.take_p("}")
+            return ("map", pairs)
         if tok.kind == "p" and tok.val == "[":
             self.pos += 1
             items: List[list] = []

@@ -18,9 +18,9 @@ freestanding legacy 模式使用。
 
 V 语言强调“同一件事只有一种做法”（there's only one way of doing things）。vlang 把这一原则称为 **One Policy Principle（唯一做法原则）**，并把它落成三条硬约束：
 
-- **一种语义**：同一段 V 代码在解释器、默认 C/TCC 后端、Legacy 汇编 AOT、`vgen` 四端必须得到相同结果，不允许某一端有特例。
+- **一种语义**：共享子集在解释器、默认 C/TCC 后端、Legacy 汇编 AOT、`vgen` 四端必须得到相同结果。实验特性必须显式标为 **`c-only`**，其他端明确报不支持；成熟后再晋级共享子集，不能静默分叉。
 - **一种写法**：文档只记录已实现且推荐的一种写法，不并列“等价但不同”的备选写法。
-- **一套基线**：任何语义变更必须四端同时实现，并通过同一组回归；新增能力先确定唯一行为，再写代码和测试。
+- **一套基线**：共享语义变更必须四端同时实现并通过同一组回归；`c-only` 特性必须有独立测试与能力矩阵，晋级时再补齐全套回归。
 
 ## 构建
 
@@ -64,14 +64,44 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 `-O0` 约 1257 ms，w64devkit GCC 15.2 `-O2` 约 95 ms（约 14×），产物 46 KB。
 编译细节和验证矩阵见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
+## C-only 语言阶段（v0.1.9-dev）
+
+当前先把语言核心放在 C/TCC 后端做参考实现，解释器、Legacy 汇编 AOT 和 `vgen`
+暂时冻结。已落地的最小类型层与容器能力：
+
+- `vlib/compiler/sem.py`：作用域符号表、函数签名、结构体字段、重复声明、调用参数
+  数量、`if`/`for` 条件 bool、数组/map 索引与赋值类型检查。
+- 类型化声明：`mut m map[string]int`、`mut xs []int`、结构体字段 `map[K]V` / `[]T`。
+- `map`：字面量、`m[k]` 读写、`.len`、`k in m`；键支持 string / 整数 / bool。
+- 切片：`a[start..end]`、`a[..end]`、`a[start..]`；字符串与数组均按副本返回。
+- `for-in`：`for x in arr`、`for i, x in arr`、`for k in m`、`for k, v in m`、
+  `for c in 'abc'`。
+
+```v
+m := {'a': 1, 'b': 2}
+m['c'] = 3
+println(m['a'])
+println('b' in m)
+
+a := [10, 20, 30, 40]
+s := a[1..3]
+for i, x in s {
+	println(i)
+	println(x)
+}
+```
+
+语义约定写在 [docs/status.md](docs/status.md)：切片是副本；map 遍历顺序不保证，
+遍历期间不要修改 map；缺失 map 键返回该 map 首次写入值类型的零值。
+
 ## 平台支持
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 9/9 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 9/9 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -250,7 +280,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
   `read_file(path)`、`chr(n)`、动态数组（字面量/.len/下标/push/下标赋值）、
   结构体（C 布局、命名初始化、字段读写、嵌套）、文件写入
   `write_file`/`append_file`、Windows argv；AOT 后端也补上了数组/结构体/文件 IO。
-  切片、位运算仍未做。
+  `map`、切片、`for-in` 目前是 C-only 阶段，旧端未实现。
 - 里程碑 2（V 写词法器）：`examples/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
   `tests/compare_tokens.sh` 对 `examples/*.v` 与 `tests/cases/*.v` 逐字节比对
   `--tokens` 输出（当前 34 个文件全部一致）。
@@ -258,7 +288,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 9/9。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -273,6 +303,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
+make test-c-only # C-only 9 项（2 个成功用例 × 优化开关 + 5 个诊断用例；需要 tcc）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -289,6 +320,9 @@ pwsh -File tests\run_tcc_tests.ps1
 
 python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
+
+python tests\run_c_only_tests.py
+# 9 passed；2 个成功用例 × 优化开关 + 5 个诊断用例
 ```
 
 19 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /
