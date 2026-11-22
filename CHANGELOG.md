@@ -85,6 +85,9 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 23/23
   （4 个成功用例 × 优化开关 + 15 个诊断用例）；优化开/关输出一致。
+- Linux 侧在 `f9fc248` 上重新 clone 验证：C-only 的 TCC 0.9.28rc / gcc 11.4
+  均为 23/23，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
+  自动 `.str()` 的隐式字符串上下文用例在 Linux 与 Windows 上输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。
