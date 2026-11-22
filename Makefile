@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc.sh
 
-.PHONY: all clean test run tokens aot vgen win bsd macos
+.PHONY: all clean test test-tcc run tokens aot vgen win bsd macos
 
 all: $(BIN)
 
@@ -35,6 +35,9 @@ test: $(BIN)
 	./tests/run_vgen_tests.sh
 	./tests/run_platform_tests.sh
 	./tests/run_message_tests.sh
+
+test-tcc: $(BIN)
+	./tests/run_tcc_tests.sh
 
 win: $(BIN)
 	./build_win.sh

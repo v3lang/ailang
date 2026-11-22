@@ -111,6 +111,31 @@ AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、�
 生成的代码用 `(tag,data)` 值模型、每个函数 2048 字节栈帧（64 局部槽 + 64 临时槽），
 函数参数走 `rdi/rsi`、`rdx/rcx`、`r8/r9` 寄存器对，返回值在 `rax/rdx`。
 
+## TCC / C 后端（实验）
+
+除了零 libc 的汇编 AOT，仓库新增一条 **hosted C 后端**：复用 `vc.py` 的同一套
+词法/语法前端，由 `vlib/compiler/vtcc.py` 生成单文件 C99，再交给 TinyCC / gcc
+编译。它的目标不是替代汇编 AOT，而是为后续链接 libc、SQLite、TLS 等 C 库铺路。
+
+```sh
+# 需要 tcc 在 PATH，或设置 TCC=/path/to/tcc
+TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
+./bin/hello-tcc
+
+# 只生成 C
+python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
+```
+
+```powershell
+$env:TCC = 'C:\path\to\tcc.exe'
+.\vlib\compiler\vcc_tcc.ps1 examples\hello.v bin\hello-tcc.exe
+```
+
+已在 Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27 与 gcc 11.4 上各验证 23 项
+（22 个成功用例 + `argc/arg()`），全部与解释器一致。Windows 版 `tcc.exe` 放在
+`third\tcc` 下，二进制不入库；限制、验证清单和 P2 对齐详见
+[docs/tcc-backend.md](docs/tcc-backend.md)。
+
 ## 支持的语法（V 语言最小可用子集）
 
 | 类别 | 形式 |

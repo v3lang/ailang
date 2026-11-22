@@ -6,6 +6,26 @@
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased]
+
+### Added
+
+- **实验性 TCC/C 后端**：新增 `vlib/compiler/vtcc.py`，复用 `vc.py` 的
+  `lex()` / `Parser`，把同一 AST 降成单文件 C99；新增 `vcc_tcc.sh` /
+  `vcc_tcc.ps1` 包装与 `tests/run_tcc_tests.sh` / `.ps1` 回归。
+- 生成 C 使用与解释器/AOT 一致的 `(tag,data)` 值模型，支持标量窄化、字符串、
+  动态数组、结构体构造/字段读写、文件 I/O、`argc/arg()` 与编译期不可变检查。
+- 新增 [docs/tcc-backend.md](docs/tcc-backend.md)，记录能力边界与 P2 对齐。
+
+### Verified
+
+- Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各对比解释器一次，
+  均为 23/23 通过（22 个成功用例 + `argc/arg()`）。
+- **Windows x64 修复**：TinyCC 0.9.27 不支持结构体经 `...` 传递，`println/
+  print/eprintln` 改为 `Value[]` 数组；Windows 端由此跑通。
+- Windows `tcc.exe` 放在本地 `third\tcc`，二进制不入库；该后端继续标注为
+  实验性。
+
 ## [0.1.8] - 2026-11-22
 
 ### Added
