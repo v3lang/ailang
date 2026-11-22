@@ -181,10 +181,15 @@ for i, x in s {
   `fn (mut p S) name(...)` 直接修改调用方，调用点必须是 `mut` 根变量下的变量、
   字段或下标。方法可链式调用，也可在数组/切片元素、map 值上调用。
 - 自动方法：每个 struct 都可调用 `.str()` / `.new()` / `.del()`，显式同名方法优先。
-  `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；`.new()` 有显式
-  版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成零值对象；`.del()`
-  只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归清理嵌套对象。
-  数组/map 的字符串化统一走 `v_to_str`。
+  `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；它是唯一隐式
+  触发的自动方法：`println/print/eprintln` 的结构体参数、`str(p)` / `string(p)`、带
+  字符串操作数的 `+` 都按静态类型生成 `p.str()`（仅使用值接收者、零参数、返回
+  `string` 的显式 `str()`，否则自动 helper）。`CGen.type_of` 负责字符串表达式
+  推断，`field_repr` / `string_arg` / `print_arg` 负责结构体转换。数组/map 内部结构体
+  仍走 `v_to_str`，显示 `<struct>`，尚无运行期 `sid → formatter` 表。
+  `.new()` 有显式版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成
+  零值对象；`.del()` 只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归
+  清理嵌套对象。`.new()` / `.del()` 不会被隐式触发。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。

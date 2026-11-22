@@ -57,6 +57,11 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   作为显式方法的接收者；`.del()` 要求 `mut` 接收者，把字段重置为零值，不释放底层
   C 分配。新增 `AUTO_STRUCT_METHODS`、`v_auto_str_<id>` / `v_auto_del_<id>` 生成器和
   3 个自动方法诊断。
+- **自动 `.str()` 接入字符串上下文**：`println/print/eprintln` 的结构体参数、`str(p)` /
+  `string(p)` 和带字符串操作数的 `+` 现在按静态类型调用 `p.str()`，显式 `str()` 优先。
+  `CGen.type_of` 补上字面量/`+` 的字符串类型推断；`string_arg` / `print_arg` /
+  `field_repr` 统一选择显式或自动 helper。`println(p)` 不再输出 `<struct>`；
+  数组/map 内部结构体仍显示 `<struct>`，等待运行期 `sid → formatter` 表。
 - **运行期修复**：`v_to_str` 的数组字符串化不再在每个元素后追加 `]`，多元素数组
   经 `v_add` 拼接时输出 `[1, 2]` 而不是 `[1], 2]`。
 - **C-only 测试**：新增 `tests/c_only/` 与 `tests/run_c_only_tests.py`，成功用例在

@@ -128,6 +128,14 @@ class CGen:
 
     def type_of(self, node: list) -> str:
         kind = node[0]
+        if kind == "str":
+            return "string"
+        if kind == "int":
+            return "int"
+        if kind == "bool":
+            return "bool"
+        if kind == "float":
+            return "f64"
         if kind == "var":
             return self.var_types.get(str(node[1]), "")
         if kind == "structlit":
@@ -172,8 +180,15 @@ class CGen:
             name = str(node[1])
             if name in self.func_returns:
                 return self.func_returns[name]
-            return {"str": "str", "string": "str", "int": "int", "bool": "bool",
+            return {"str": "string", "string": "string", "int": "int", "bool": "bool",
                     "float": "float", "len": "int"}.get(name, "")
+        if kind == "bin":
+            op = str(node[1])
+            left = self.type_of(node[2])
+            right = self.type_of(node[3])
+            if op == "+" and (left == "string" or right == "string"):
+                return "string"
+            return ""
         if kind == "index":
             base = self.type_of(node[1])
             if base.startswith("[]"):
@@ -224,6 +239,12 @@ class CGen:
             left = self.expr(node[2])
             right = self.expr(node[3])
             if op == "+":
+                ltype = self.type_of(node[2])
+                rtype = self.type_of(node[3])
+                if ltype == "string" and rtype in self.struct_defs:
+                    right = self.field_repr(rtype, right)
+                elif rtype == "string" and ltype in self.struct_defs:
+                    left = self.field_repr(ltype, left)
                 return f"v_add({left}, {right})"
             if op == "-":
                 return f"v_sub({left}, {right})"
@@ -369,6 +390,7 @@ class CGen:
         args = [self.expr(a) for a in node[2]]
         if name in ("println", "print", "eprintln"):
             fn = {"println": "v_println_n", "print": "v_print_n", "eprintln": "v_eprintln_n"}[name]
+            args = [self.print_arg(a) for a in node[2]]
             # Pass a Value array instead of varargs. This avoids the Windows
             # x64 struct-varargs ABI gap in TinyCC 0.9.27.
             if args:
@@ -377,9 +399,9 @@ class CGen:
                 call = f"{fn}(0, (Value *)0)"
             return f"({call}, v_void())"
         if name in ("str", "string"):
-            if len(args) != 1:
+            if len(node[2]) != 1:
                 self.err(msg("msg_c_str_arg"))
-            return f"v_to_str({args[0]})"
+            return self.string_arg(node[2][0])
         if name == "int":
             return f"v_int(v_to_i({args[0]}))"
         if name == "bool":
@@ -741,6 +763,19 @@ class CGen:
                 return f"fn_m_{fsid}_str({expr})"
             return f"v_auto_str_{fsid}({expr})"
         return f"v_to_str({expr})"
+
+    def string_arg(self, node: list) -> str:
+        ftype = self.type_of(node)
+        expr = self.expr(node)
+        if ftype in self.struct_defs:
+            return self.field_repr(ftype, expr)
+        return f"v_to_str({expr})"
+
+    def print_arg(self, node: list) -> str:
+        ftype = self.type_of(node)
+        if ftype in self.struct_defs:
+            return self.field_repr(ftype, self.expr(node))
+        return self.expr(node)
 
     def generated_methods_code(self) -> None:
         # Every struct gets an internal `.str()` helper. An explicit `str` method

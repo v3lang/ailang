@@ -1,6 +1,14 @@
 P:Ann
+P:Ann
+x=P:Ann
+P:Ann!
+Wrap{p: P:Ann}
+Wrap{p: P:Ann}
+Wrap{p: P:Ann}
 Wrap{p: P:Ann}
 Plain{name: , age: 0, tags: []}
+x=P:AnnPlain{name: , age: 0, tags: []}
+Empty{}
 Empty{}
 P:
 Temp{n: 5, s: hi, xs: [1, 2]}

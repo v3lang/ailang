@@ -44,14 +44,22 @@ fn (mut m Marker) del() {
 fn main() {
 	p := Person{name: 'Ann', age: 3}
 	println(p.str())
+	println(p)
+	println('x=' + p)
+	println(p + '!')
 
 	w := Wrap{p: p}
 	println(w.str())
+	println(w)
+	println(str(w))
+	println(string(w))
 
 	q := Plain.new()
 	println(q.str())
+	println('x=' + p + q)
 
 	println(Empty.new().str())
+	println(Empty.new())
 	println(p.new().str())
 
 	mut t := Temp{n: 5, s: 'hi', xs: [1, 2]}
