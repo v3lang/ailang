@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版与 C-only 容器阶段（v0.1.9-dev，2026-11-22，172 项 + C 23 项 + IR 7 项 + C-only 9 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器与结构体方法阶段（v0.1.9-dev，2026-11-22，172 项 + C 23 项 + IR 7 项 + C-only 18 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿，2026-11-22
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -19,12 +19,12 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in` | 无模块/导入、无方法、无枚举、无 `match`、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or` |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、结构体方法（值/`mut` 接收者） | 无模块/导入、无枚举、无 `match`、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or`；方法无指针接收者/重载/可见性 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无可见性 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注 | C 后端仍单文件；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 9 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 18 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -49,7 +49,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 |---|---|---|---|---|
 | 模块/导入/`v.mod` | 单文件程序 | `import`、多文件模块、`pub`、模块查找根、循环导入报错 | 任何真实项目 | P0 |
 | 静态类型检查 | 运行期 tag 分派 | 类型推导、参数/返回检查、可见性、未使用变量/导入告警 | 可靠重构、错误前移 | P0 |
-| 结构体方法/枚举/`match` | 无 | 方法集、接收者、枚举、穷尽 `match` | 领域模型、ORM、路由 | P0 |
+| 结构体方法/枚举/`match` | 方法（C-only，值/`mut` 接收者） | 完整方法集、可见性、枚举、穷尽 `match` | 领域模型、ORM、路由 | P0 |
 | 集合 | 动态数组、结构体数组字段 | `map`、切片、固定数组、`for x in`、排序/过滤、嵌套集合 | 请求参数、JSON、ORM | P0 |
 | 错误模型 | `exit`/诊断文本 | `?T`、`!T`、`or {}`、`?`/`!` 传播、强制错误处理 | 文件/网络/DB 错误 | P0 |
 | 内存管理 | bump 分配，不释放 | 精确 GC 或 ownership/autofree；请求级 arena；长跑不漏 | Web 服务长期运行 | P0 |
@@ -64,7 +64,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 9 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 18 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -159,7 +159,8 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 - 模块系统：`module`、`import`、`pub`、`v.mod`、模块查找根、别名、循环导入检测。
 - 类型化 AST：变量/函数/结构体符号表，参数与返回类型真正参与检查。
-- 结构体方法：接收者、`mut` 接收者、方法调用、字段可见性。
+- 扩展结构体方法：指针接收者 `&S`、方法可见性、方法表达式与接口方法；值/`mut`
+  接收者已作为 C-only 第一版落地。
 - 枚举与 `match`：穷尽检查、枚举值/字符串转换。
 - 集合：`map`、切片 `a[start..end]`、固定数组、`for x in`、嵌套数组/映射。
 - 错误模型：`?T`、`!T`、`or {}`、`?`/`!` 传播、`or { panic(...) }`。
@@ -398,7 +399,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 | 指标 | 起点 | v0.4 目标 | v1.0 目标 |
 |---|---:|---:|---:|
-| 总回归用例 | 172 + 23 C/TCC + 7 IR + 9 C-only | ≥ 1,000 | ≥ 3,000 |
+| 总回归用例 | 172 + 23 C/TCC + 7 IR + 18 C-only | ≥ 1,000 | ≥ 3,000 |
 | C/TCC 默认后端通过率 | 23/23 | 100% 常用面 | 100% 常用面 |
 | release 产物体积（fib） | 46,080 B（fib32，Windows GCC 15.2） | 基准化 | 持续下降 |
 | fib release 运行时间 | 95 ms（解释器 1,331 ms，约 14×） | 基准化 | 优于解释器 10× |

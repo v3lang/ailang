@@ -78,6 +78,19 @@ class Tok:
     pos: int
     digits: int = 0
 
+
+@dataclass
+class MethodDecl:
+    struct: str
+    name: str
+    recv: str
+    mutable: bool
+    params: List[str]
+    param_types: List[Tuple[str, str]]
+    ret: str
+    body: list
+
+
 TYPE_TAGS = {
     "int": 0, "string": 1, "bool": 2,
     "i8": 10, "i16": 11, "i32": 12, "i64": 13,
@@ -162,6 +175,7 @@ class Parser:
         self.structs: Dict[str, List[Tuple[str, str]]] = {}
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
         self.func_returns: Dict[str, str] = {}
+        self.methods: Dict[Tuple[str, str], MethodDecl] = {}
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -189,20 +203,11 @@ class Parser:
                 self.parse_struct_decl()
                 continue
             self.take("kw", "fn")
+            if self.at("p", "("):
+                self.parse_method_decl()
+                continue
             name = str(self.take("id").val)
-            self.take_p("(")
-            params: List[str] = []
-            param_types: List[Tuple[str, str]] = []
-            while not self.at("p", ")"):
-                pname = str(self.take("id").val)
-                ptype = ""
-                if self.at("id") or self.at("p", "["):
-                    ptype = self.parse_type()
-                params.append(pname)
-                param_types.append((pname, ptype))
-                if self.at("p", ","):
-                    self.pos += 1
-            self.take_p(")")
+            params, param_types = self.parse_params()
             rettype = ""
             if self.at("id") or self.at("p", "["):
                 rettype = self.parse_type()
@@ -211,6 +216,45 @@ class Parser:
             self.func_returns[name] = rettype
             funcs[name] = (params, body)
         return funcs
+
+    def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
+        self.take_p("(")
+        params: List[str] = []
+        param_types: List[Tuple[str, str]] = []
+        while not self.at("p", ")"):
+            pname = str(self.take("id").val)
+            ptype = ""
+            if self.at("id") or self.at("p", "["):
+                ptype = self.parse_type()
+            params.append(pname)
+            param_types.append((pname, ptype))
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p(")")
+        return params, param_types
+
+    def parse_method_decl(self) -> None:
+        """Parse `fn (p S) name(...) Ret { ... }` (C-only)."""
+        self.take_p("(")
+        mutable = False
+        if self.at("kw", "mut"):
+            self.pos += 1
+            mutable = True
+        recv = str(self.take("id").val)
+        stype = self.parse_type()
+        self.take_p(")")
+        name = str(self.take("id").val)
+        params, param_types = self.parse_params()
+        rettype = ""
+        if self.at("id") or self.at("p", "["):
+            rettype = self.parse_type()
+        body = self.parse_block()
+        key = (stype, name)
+        if key in self.methods:
+            raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
+        self.methods[key] = MethodDecl(
+            stype, name, recv, mutable, params, param_types, rettype, body
+        )
 
     def parse_type(self) -> str:
         """Parse a type annotation used by functions, fields and zero values."""
@@ -442,12 +486,20 @@ class Parser:
                 self.pos += 1
                 name = str(self.take("id").val)
                 if self.at("p", "("):
-                    if name != "push":
-                        raise ValueError(msg("msg_aot_push"))
-                    self.pos += 1
-                    arg = self.parse_expr()
-                    self.take_p(")")
-                    node = ("push", node, arg)
+                    if name == "push":
+                        self.pos += 1
+                        arg = self.parse_expr()
+                        self.take_p(")")
+                        node = ("push", node, arg)
+                    else:
+                        self.pos += 1
+                        args: List[list] = []
+                        while not self.at("p", ")"):
+                            args.append(self.parse_expr())
+                            if self.at("p", ","):
+                                self.pos += 1
+                        self.take_p(")")
+                        node = ("methodcall", node, name, args)
                 elif name == "len":
                     node = ("len", node)
                 else:
@@ -1459,6 +1511,8 @@ def main() -> int:
             src = fh.read()
         parser = Parser(lex(src))
         funcs = parser.parse_program()
+        if parser.methods:
+            raise ValueError(msg("msg_aot_method_c_only"))
         asm = Codegen(funcs, parser.structs, sys.argv[1]).program()
         sys.stdout.write(asm)
     except (ValueError, OSError) as exc:

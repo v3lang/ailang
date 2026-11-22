@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层与 C-only 类型/容器阶段；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 9/9**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 18/18**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -51,6 +51,8 @@
 - 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
+- 方法按 `fn_m_<id>_<name>` 生成，接收者是第一个 `Value` 参数；值接收者额外生成
+  `v_copy_<id>(Value)` 做浅拷贝，`mut` 接收者直接传原结构体。
 - `main` 包装负责把 `argv[0]`、源文件路径、用户参数拼成与解释器一致的 `argc/arg()` 视图。
 
 ### 源文件布局：include `.c`，不建头文件
@@ -118,12 +120,13 @@ python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
 是保守的第一版，不是完整的 CFG/SSA 优化器：
 
 1. **表达式三地址 IR**：`bin`、`un`、`len`、`index`、`field`、`push`、`call`、
-   `array`、`map`、`slice`、`in`、`structlit` 各自产生临时值；只对 `int` /
-   `bool` / `str` 字面量折叠。
+   `methodcall`、`array`、`map`、`slice`、`in`、`structlit` 各自产生临时值；只对
+   `int` / `bool` / `str` 字面量折叠。
 2. **常量折叠**：整数 `+ - * / %`、比较、一元 `- !`；字符串 `+ == !=`、关系比较、
    `len`。除零、64 位有符号溢出、非布尔 `&&`/`||` 一律不折叠，留给运行期。
 3. **语句级常量传播**：`vardecl` / `assign` / `set` 记录字面量；`inc`、字段/下标写、
    循环体、`for-in` 循环体、嵌套 block 交叉赋值会使事实失效。`if` 条件为常量时只保留实际分支。
+   函数体与方法体走同一套 `StmtOpt`，`methodcall` 在 IR 中显式保留并递归优化接收者/参数。
 4. **不可达删除**：同一 block 内 `return` / `break` / `continue` 之后的语句被删除。
 
 循环是重点防护对象：`i := 0; for i < 5 { i++ }` 中的 `i` 在循环里会变，因此循环
@@ -170,8 +173,12 @@ for i, x in s {
 - 切片是副本；字符串切片按 UTF-8 字节下标，越界是运行期错误。
 - `for-in`：单变量在数组/字符串给元素，在 map 给键；双变量在数组/字符串给
   `(index, value)`，在 map 给 `(key, value)`。
+- 结构体方法：`fn (p S) name(...)` 为值接收者，方法内不可变，调用时复制结构体；
+  `fn (mut p S) name(...)` 直接修改调用方，调用点必须是 `mut` 根变量下的变量、
+  字段或下标。方法可链式调用，也可在数组/切片元素、map 值上调用。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
-  [status.md](status.md)。
+  [status.md](status.md)。Legacy AOT 对方法声明显式报
+  `struct methods are C-only; use the C backend`。
 
 ## 优化策略：TCC 默认，release 换优化器
 
@@ -227,7 +234,10 @@ TCC=/tmp/tcc-install/bin/tcc python3 tests/run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: /tmp/tcc-install/bin/tcc)
 
 TCC=/tmp/tcc-install/bin/tcc python3 tests/run_c_only_tests.py
-# 9 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
+# 18 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
+
+python3 tests/run_c_only_tests.py --cc gcc
+# 18 passed, 0 failed (compiler: gcc)
 ```
 
 ```powershell
@@ -247,7 +257,10 @@ python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py
-# 9 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 18 passed, 0 failed (compiler: third\tcc\tcc.exe)
+
+python tests\run_c_only_tests.py --cc gcc
+# 18 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -268,7 +281,10 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
 2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
-3. **容器仅 C-only**：`map`、切片、`for-in` 没有回填旧端；map 不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，字符串按字节下标。
+3. **容器与方法是 C-only**：`map`、切片、`for-in`、结构体方法没有回填旧端；map
+   不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，
+   字符串按字节下标。方法首版不支持 `&S` 指针接收者、重载、方法表达式、接口方法
+   和可见性，`push`/`len` 方法名与内建成员语法冲突。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的

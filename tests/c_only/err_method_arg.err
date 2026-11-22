@@ -1,0 +1,1 @@
+sem: method `Point.plus` argument `n` expects int, got str

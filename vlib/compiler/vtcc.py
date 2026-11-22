@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS, Parser, lex, msg
+from vc import TYPE_TAGS, MethodDecl, Parser, lex, msg
 import sem
 import viropt
 
@@ -48,10 +48,16 @@ MESSAGES_H = FUNCS_C.with_name("messages.h")
 class CGen:
     def __init__(self, funcs: Dict[str, Tuple[List[str], list]],
                  structs: Dict[str, List[Tuple[str, str]]],
-                 source_path: str = "") -> None:
+                 source_path: str = "",
+                 methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+                 param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
+                 ret_types: Optional[Dict[str, str]] = None) -> None:
         self.funcs = funcs
         self.struct_defs = structs
         self.source_path = source_path
+        self.methods = methods or {}
+        self.func_param_types = param_types or {}
+        self.func_returns = ret_types or {}
         self.struct_ids = {name: i for i, name in enumerate(structs)}
         self.out: List[str] = []
         self.indent = 0
@@ -124,6 +130,19 @@ class CGen:
             return self.var_types.get(str(node[1]), "")
         if kind == "structlit":
             return str(node[1])
+        if kind == "array":
+            if not node[1]:
+                return "[]any"
+            elem = self.type_of(node[1][0])
+            return "[]" + (elem or "any")
+        if kind == "map":
+            if not node[1]:
+                return "map[any]any"
+            key = self.type_of(node[1][0][0])
+            value = self.type_of(node[1][0][1])
+            return f"map[{key or 'any'}]{value or 'any'}"
+        if kind == "slice":
+            return self.type_of(node[1])
         if kind == "field":
             parent = self.type_of(node[1])
             if parent in self.struct_defs:
@@ -131,6 +150,22 @@ class CGen:
                     if fname == node[2]:
                         return ftype
             return ""
+        if kind == "methodcall":
+            parent = self.type_of(node[1])
+            method = self.methods.get((parent, str(node[2])))
+            return method.ret if method is not None else ""
+        if kind == "call":
+            name = str(node[1])
+            if name in self.func_returns:
+                return self.func_returns[name]
+            return {"str": "str", "string": "str", "int": "int", "bool": "bool",
+                    "float": "float", "len": "int"}.get(name, "")
+        if kind == "index":
+            base = self.type_of(node[1])
+            if base.startswith("[]"):
+                return base[2:]
+            _key, value = sem._map_parts(base)
+            return value
         return ""
 
     # ---------------------------------------------------------------- exprs
@@ -217,6 +252,8 @@ class CGen:
             return self.field_get(node)
         if kind == "push":
             return f"v_arr_pushv({self.expr(node[1])}, {self.expr(node[2])})"
+        if kind == "methodcall":
+            return self.method_call(node)
         if kind == "call":
             return self.call(node)
         self.err(msg("msg_c_unsupported_expr", kind=kind))
@@ -274,6 +311,24 @@ class CGen:
                 args.append(f"v_zero({self.field_tag(ftype)})")
         sid = self.struct_ids[name]
         return f"v_make_{sid}({', '.join(args)})"
+
+    def method_call(self, node: list) -> str:
+        receiver = node[1]
+        name = str(node[2])
+        rtype = self.type_of(receiver)
+        method = self.methods.get((rtype, name))
+        if method is None:
+            self.err(msg("msg_sem_unknown_method", struct=rtype, name=name))
+        recv = self.expr(receiver)
+        args = [self.expr(a) for a in node[3]]
+        if not method.mutable:
+            sid = self.struct_ids[rtype]
+            recv = f"v_copy_{sid}({recv})"
+        return f"{self.c_method(method)}({', '.join([recv] + args)})"
+
+    def c_method(self, method: MethodDecl) -> str:
+        sid = self.struct_ids[method.struct]
+        return f"fn_m_{sid}_{method.name}"
 
     def call(self, node: list) -> str:
         name = str(node[1])
@@ -555,9 +610,29 @@ class CGen:
         decl = ", ".join(f"Value {self.c_name(p)}" for p in params) or "void"
         self.emit(f"Value {self.c_func(name)}({decl}) {{")
         self.indent += 1
+        types = {pname: ptype for pname, ptype in self.func_param_types.get(name, [])}
         for p in params:
-            self.declare(p, False)
+            self.declare(p, False, types.get(p, ""))
         for st in body:
+            self.stmt(st)
+        self.emit("return v_void();")
+        self.indent -= 1
+        self.emit("}")
+        self.pop_scope()
+
+    def method_function(self, method: MethodDecl) -> None:
+        self.push_scope()
+        recv = str(method.recv)
+        self.declare(recv, bool(method.mutable), str(method.struct))
+        params = list(method.params)
+        for pname, _ptype in method.param_types:
+            if pname != recv:
+                self.declare(pname, False, _ptype)
+        decl = ", ".join([f"Value {self.c_name(recv)}"] +
+                         [f"Value {self.c_name(p)}" for p in params])
+        self.emit(f"Value {self.c_method(method)}({decl}) {{")
+        self.indent += 1
+        for st in method.body:
             self.stmt(st)
         self.emit("return v_void();")
         self.indent -= 1
@@ -566,6 +641,7 @@ class CGen:
 
     def structs_code(self) -> None:
         # C struct definitions
+        value_structs = {m.struct for m in self.methods.values() if not m.mutable}
         for name, fields in self.struct_defs.items():
             sid = self.struct_ids[name]
             self.emit(f"typedef struct S_{sid} {{")
@@ -600,6 +676,16 @@ class CGen:
             self.emit(f"return v_obj({T_OBJ + sid}, p);")
             self.indent -= 1
             self.emit("}")
+            if name in value_structs:
+                self.emit(f"Value v_copy_{sid}(Value v) {{")
+                self.indent += 1
+                self.emit(f"S_{sid} *src = (S_{sid} *)v.u.p;")
+                self.emit(f"S_{sid} *dst = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
+                self.emit("if (!dst) v_die(VMSG_OOM);")
+                self.emit("if (src) *dst = *src;")
+                self.emit(f"return v_obj({T_OBJ + sid}, dst);")
+                self.indent -= 1
+                self.emit("}")
 
     def zero_code(self) -> None:
         self.emit("static Value v_zero(long long tag) {")
@@ -644,9 +730,16 @@ class CGen:
         for name, (params, _) in self.funcs.items():
             sig = ", ".join("Value" for _ in params) if params else "void"
             self.emit(f"Value {self.c_func(name)}({sig});")
+        # Method prototypes (receiver is the first Value argument)
+        for method in self.methods.values():
+            sig = ", ".join(["Value"] * (1 + len(method.params)))
+            self.emit(f"Value {self.c_method(method)}({sig});")
         # Functions
         for name, (params, body) in self.funcs.items():
             self.function(name, params, body)
+        # Methods
+        for method in self.methods.values():
+            self.method_function(method)
         # main wrapper
         self.emit("int main(int argc, char **argv) {")
         self.indent += 1
@@ -673,10 +766,15 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
     funcs = parser.parse_program()
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
-    sem.check_program(funcs, parser.structs, parser.func_params, parser.func_returns)
+    sem.check_program(funcs, parser.structs, parser.func_params,
+                      parser.func_returns, parser.methods)
     if optimize:
         funcs = viropt.optimize_functions(funcs, stats)
-    return CGen(funcs, parser.structs, source_path).program()
+        methods = viropt.optimize_methods(parser.methods, stats)
+    else:
+        methods = parser.methods
+    return CGen(funcs, parser.structs, source_path, methods,
+                parser.func_params, parser.func_returns).program()
 
 
 def main() -> int:

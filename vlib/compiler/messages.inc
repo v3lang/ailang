@@ -277,6 +277,22 @@ msg_c_str_arg:     .asciz "str/string expects one argument"
 msg_c_unsupported_stmt: .asciz "unsupported statement node: {kind}"
 .globl msg_c_bad_assign
 msg_c_bad_assign:  .asciz "unsupported assignment target"
+.globl msg_c_dup_method
+msg_c_dup_method:  .asciz "duplicate method `{struct}.{name}`"
+.globl msg_sem_unknown_method
+msg_sem_unknown_method: .asciz "struct {struct} has no method `{name}`"
+.globl msg_sem_mut_receiver
+msg_sem_mut_receiver: .asciz "mut method `{struct}.{name}` requires a mutable receiver"
+.globl msg_sem_bad_receiver
+msg_sem_bad_receiver: .asciz "cannot call method `{name}` on {type}"
+.globl msg_sem_method_arg
+msg_sem_method_arg: .asciz "method `{struct}.{name}` argument `{param}` expects {expected}, got {actual}"
+.globl msg_sem_method_arity
+msg_sem_method_arity: .asciz "method `{struct}.{name}` expects {arity} argument(s), got {actual}"
+.globl msg_sem_not_lvalue
+msg_sem_not_lvalue: .asciz "assignment target is not a variable, field or index"
+.globl msg_aot_method_c_only
+msg_aot_method_c_only: .asciz "struct methods are C-only; use the C backend"
 
 /* ---- command-line usage (program name differs on Windows) ------------ */
 .globl msg_usage_unix

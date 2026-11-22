@@ -45,8 +45,16 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   切片 `a[start..end]` / `a[..end]` / `a[start..]`（副本语义）；数组、map、字符串
   `for-in`。运行时新增 `Map` 与 `v_map_*` / `v_slice` / `v_in`，`Value` 增加
   `T_MAP=4` 标签。
+- **C-only 结构体方法**：`fn (p S) name(args) Ret` 值接收者与
+  `fn (mut p S) name(args)` 可变接收者；`p.name(args)` 调用、链式返回、方法互调，
+  接收者支持变量/结构体字段/数组或切片元素/map 值。值接收者生成 `v_copy_<id>`
+  浅拷贝，`mut` 接收者要求根变量可写，临时值上的字段赋值会报
+  `assignment target is not a variable, field or index`。Legacy AOT 对方法声明显式报
+  `struct methods are C-only; use the C backend`。
 - **C-only 测试**：新增 `tests/c_only/` 与 `tests/run_c_only_tests.py`，成功用例在
   优化开/关两种模式下比对 `.out`，诊断用例比对 `.err`；`make test-c-only` 接入。
+  `methods.v` 覆盖值/`mut` 接收者、链式调用、字段/数组元素/map 值接收者，另有
+  6 个方法诊断用例。
 - 新增 [docs/status.md](docs/status.md) 能力矩阵，明确 `c-only` 与共享子集的边界。
 - 新增 [docs/tcc-backend.md](docs/tcc-backend.md)；`roadmap.md` 更新为“C/TCC 默认 +
   release 优化 + IR 优化层”的 P2 路线。
@@ -62,8 +70,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 9/9
-  （2 个成功用例 × 优化开关 + 5 个诊断用例）；优化开/关输出一致。
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 18/18
+  （3 个成功用例 × 优化开关 + 12 个诊断用例）；优化开/关输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。

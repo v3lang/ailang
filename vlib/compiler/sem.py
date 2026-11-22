@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS, msg as _catalog
+from vc import TYPE_TAGS, MethodDecl, msg as _catalog
 
 Node = tuple
 Stmt = tuple
@@ -116,9 +116,11 @@ class Analyzer:
         structs: Dict[str, List[Tuple[str, str]]],
         param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
         ret_types: Optional[Dict[str, str]] = None,
+        methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
+        self.methods = methods or {}
         self.sigs: Dict[str, FnSig] = {}
         for name, (params, _body) in funcs.items():
             typed = (param_types or {}).get(name)
@@ -158,6 +160,9 @@ class Analyzer:
 
     # entry ---------------------------------------------------------
     def check(self) -> None:
+        for method in self.methods.values():
+            if method.struct not in self.structs:
+                raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
         for name, (_params, body) in self.funcs.items():
             sig = self.sigs[name]
             self.ret_type = sig.ret
@@ -167,6 +172,16 @@ class Analyzer:
             for pname, ptype in sig.params:
                 self.declare(pname, ptype, False)
             self.stmts(body)
+            self.pop()
+        for method in self.methods.values():
+            self.ret_type = method.ret
+            self.loop_depth = 0
+            self.scopes = []
+            self.push()
+            self.declare(method.recv, method.struct, method.mutable)
+            for pname, ptype in method.param_types:
+                self.declare(pname, ptype, False)
+            self.stmts(method.body)
             self.pop()
 
     def stmts(self, body: list) -> None:
@@ -205,6 +220,8 @@ class Analyzer:
             target, expr = st[1], st[2]
             value_type = self.expr_type(expr)
             root = self.root_name(target)
+            if root is None:
+                raise ValueError(_msg("msg_sem_not_lvalue"))
             before = self.lookup(root) if root is not None else None
             self.check_target(target, value_type)
             if before is not None and not before.mutable:
@@ -507,6 +524,32 @@ class Analyzer:
             if not _compatible(_array_elem(base), value):
                 raise ValueError(_msg("msg_sem_push_elem"))
             return ""
+        if kind == "methodcall":
+            receiver, name, args = node[1], str(node[2]), node[3]
+            rtype = self.expr_type(receiver)
+            if not _known(rtype):
+                for arg in args:
+                    self.expr_type(arg)
+                return ""
+            if rtype not in self.structs:
+                raise ValueError(_msg("msg_sem_bad_receiver", name=name, type=rtype))
+            method = self.methods.get((rtype, name))
+            if method is None:
+                raise ValueError(_msg("msg_sem_unknown_method", struct=rtype, name=name))
+            if method.mutable:
+                root = self.root_name(receiver)
+                sym = self.lookup(root) if root is not None else None
+                if root is None or sym is None or not sym.mutable:
+                    raise ValueError(_msg("msg_sem_mut_receiver", struct=rtype, name=name))
+            if len(args) != len(method.params):
+                raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                      name=name, arity=len(method.params), actual=len(args)))
+            for (pname, ptype), arg in zip(method.param_types, args):
+                atype = self.expr_type(arg)
+                if not _compatible(ptype, atype):
+                    raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
+                                          name=name, param=pname, expected=ptype, actual=atype))
+            return method.ret
         if kind == "call":
             return self.call_type(str(node[1]), node[2])
         # Unknown expression nodes are left to the C generator.
@@ -550,5 +593,6 @@ def check_program(
     structs: Dict[str, List[Tuple[str, str]]],
     param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
     ret_types: Optional[Dict[str, str]] = None,
+    methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
 ) -> None:
-    Analyzer(funcs, structs, param_types, ret_types).check()
+    Analyzer(funcs, structs, param_types, ret_types, methods).check()

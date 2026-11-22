@@ -20,8 +20,10 @@ IR and the folding rules are already in place.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
+
+from vc import MethodDecl
 
 Node = tuple
 Stmt = tuple
@@ -262,6 +264,10 @@ class ExprIR:
         if kind == "call":
             args = tuple(self.lower(a) for a in node[2])
             return self.emit("call", (str(node[1]), args))
+        if kind == "methodcall":
+            receiver = self.lower(node[1])
+            args = tuple(self.lower(a) for a in node[3])
+            return self.emit("methodcall", (receiver, str(node[2]), args))
         if kind == "array":
             items = tuple(self.lower(a) for a in node[1])
             return self.emit("array", (items,))
@@ -302,6 +308,8 @@ class ExprIR:
             return ("push", r(args[0]), r(args[1]))
         if op == "call":
             return ("call", args[0], [r(a) for a in args[1]])
+        if op == "methodcall":
+            return ("methodcall", r(args[0]), args[1], [r(a) for a in args[2]])
         if op == "array":
             return ("array", [r(a) for a in args[0]])
         if op == "map":
@@ -474,6 +482,16 @@ def optimize_functions(funcs: Dict[str, Tuple[List[str], list]], stats: Optional
     for name, (params, body) in funcs.items():
         opt = StmtOpt(stats)
         out[name] = (list(params), opt.run(body))
+    return out
+
+
+def optimize_methods(methods: Dict[Tuple[str, str], MethodDecl], stats: Optional[Stats] = None) -> Dict[Tuple[str, str], MethodDecl]:
+    """Optimize method bodies with the same statement/expression pass as functions."""
+    stats = stats or Stats()
+    out: Dict[Tuple[str, str], MethodDecl] = {}
+    for key, method in methods.items():
+        opt = StmtOpt(stats)
+        out[key] = replace(method, body=opt.run(method.body))
     return out
 
 
