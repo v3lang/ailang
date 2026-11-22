@@ -19,3 +19,13 @@ true
 5
 1
 -1
+[P:Ann, P:Bob, Plain{name: , age: 0, tags: []}]
+[P:Ann, P:Bob, Plain{name: , age: 0, tags: []}]
+list=[P:Ann, P:Bob, Plain{name: , age: 0, tags: []}]
+{a: P:Ann}
+{a: P:Ann}
+{q: Plain{name: , age: 0, tags: []}}
+{q: Plain{name: , age: 0, tags: []}}
+[Empty{}]
+Group{title: T, people: [P:Ann, P:Bob, Plain{name: , age: 0, tags: []}], lookup: {a: P:Ann}}
+Group{title: T, people: [P:Ann, P:Bob, Plain{name: , age: 0, tags: []}], lookup: {a: P:Ann}}

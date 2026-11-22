@@ -29,6 +29,12 @@ struct Marker {
 	value int
 }
 
+struct Group {
+	title  string
+	people []Person
+	lookup map[string]Person
+}
+
 fn (p Person) str() string {
 	return 'P:' + p.name
 }
@@ -77,4 +83,22 @@ fn main() {
 	mut mk := Marker{value: 7}
 	mk.del()
 	println(mk.value)
+
+	ps := [p, Person{name: 'Bob', age: 4}, q]
+	println(ps)
+	println(str(ps))
+	println('list=' + ps)
+
+	people := {'a': p}
+	println(people)
+	println(str(people))
+
+	others := {'q': q}
+	println(others)
+	println(str(others))
+	println([Empty.new()])
+
+	g := Group{title: 'T', people: ps, lookup: people}
+	println(g)
+	println(str(g))
 }

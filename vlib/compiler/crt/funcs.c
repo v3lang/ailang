@@ -133,6 +133,12 @@ static char *v_float_text(double x) {
 }
 
 
+/* The C backend installs one dispatcher for all generated struct formatters.
+ * Keeping the table behind a hook lets the shared runtime stay independent of
+ * the number of user structs while `v_to_str` can still recurse into arrays,
+ * maps and nested fields. */
+static Value (*g_struct_str)(long long sid, Value v);
+
 static Value v_to_str(Value v) {
     if (v.tag == 1) return v;
     if (v.tag == 2) return v_str(v.u.i ? "true" : "false");
@@ -168,8 +174,46 @@ static Value v_to_str(Value v) {
             }
         }
     }
-    if (v.tag >= 100) return v_str("<struct>");
-    if (v.tag == 4) return v_str("<map>");
+    if (v.tag == 4) {
+        Map *m = (Map *)v.u.p;
+        if (!m || m->len == 0) return v_str("{}");
+        {
+            long long i;
+            int first = 1;
+            char *out = v_strdup("{");
+            for (i = 0; i < m->cap; i++) {
+                MapEntry *e = &m->entries[i];
+                Value ks, vs;
+                const char *ksi, *vsi;
+                char *n;
+                if (!e->used) continue;
+                ks = v_to_str(e->key);
+                vs = v_to_str(e->val);
+                ksi = (const char *)ks.u.p;
+                vsi = (const char *)vs.u.p;
+                n = (char *)malloc(strlen(out) + strlen(ksi) + strlen(vsi) + 5);
+                if (!n) v_die(VMSG_OOM);
+                strcpy(n, out);
+                if (!first) strcat(n, ", ");
+                first = 0;
+                strcat(n, ksi);
+                strcat(n, ": ");
+                strcat(n, vsi);
+                out = n;
+            }
+            {
+                char *closed = (char *)malloc(strlen(out) + 2);
+                if (!closed) v_die(VMSG_OOM);
+                strcpy(closed, out);
+                strcat(closed, "}");
+                return v_str(closed);
+            }
+        }
+    }
+    if (v.tag >= 100) {
+        if (g_struct_str) return g_struct_str(v.tag - 100, v);
+        return v_str("<struct>");
+    }
     return v_str("void");
 }
 
@@ -551,7 +595,12 @@ static void v_print_value(Value v, FILE *f) {
         }
         fputc('}', f);
     } else if (v.tag >= 100) {
-        fputs("<struct>", f);
+        if (g_struct_str) {
+            Value s = g_struct_str(v.tag - 100, v);
+            fputs((const char *)s.u.p, f);
+        } else {
+            fputs("<struct>", f);
+        }
     } else {
         fprintf(f, "%lld", v.u.i);
     }

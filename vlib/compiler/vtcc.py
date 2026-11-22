@@ -753,6 +753,25 @@ class CGen:
                 self.indent -= 1
                 self.emit("}")
         self.generated_methods_code()
+        self.struct_str_dispatch_code()
+
+    def struct_str_dispatch_code(self) -> None:
+        # Runtime bridge for values that only know their tag: arrays, maps and
+        # nested container fields reach structs through `v_to_str`, which looks
+        # up this dispatcher by sid. Explicit `str()` keeps precedence for a
+        # read-only, zero-argument method returning `string`.
+        self.emit("static Value v_struct_str_dispatch(long long sid, Value v) {")
+        self.indent += 1
+        self.emit("switch (sid) {")
+        self.indent += 1
+        for name in self.struct_defs:
+            sid = self.struct_ids[name]
+            self.emit(f"case {sid}: return {self.field_repr(name, 'v')};")
+        self.emit('default: return v_str("<struct>");')
+        self.indent -= 1
+        self.emit("}")
+        self.indent -= 1
+        self.emit("}")
 
     def field_repr(self, ftype: str, expr: str) -> str:
         if ftype in self.struct_defs:
@@ -882,6 +901,7 @@ class CGen:
         self.emit(f"g_argv[1] = (char *){self.c_string(self.source_path)};")
         self.emit("for (i = 1; i < argc; i++) g_argv[i + 1] = argv[i];")
         self.emit("g_argv[g_argc] = 0;")
+        self.emit("g_struct_str = v_struct_str_dispatch;")
         self.emit("Value r = fn_main();")
         self.emit("return (int)v_to_i(r);")
         self.indent -= 1
