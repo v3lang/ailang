@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         gen_cmd = [sys.executable, str(VTCC), str(src), "-o", str(c_out)]
         if args.verbose:
+            gen_cmd.append("--stats")
             print("+", " ".join(gen_cmd))
         if run(gen_cmd) != 0:
             return 2

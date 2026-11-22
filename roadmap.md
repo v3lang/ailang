@@ -21,10 +21,10 @@
 |---|---|---|
 | 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO | 无模块/导入、无方法、无枚举、无 `match`、无 `map`、无切片、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or` |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值 | 参数/返回类型基本被跳过；无静态检查器；无类型推导；无可见性 |
-| 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；四端同一子集语义 | C 后端仍单文件、无 IR 优化层；`vc.py` 与 `vgen` 各自解析源码；无增量编译 |
+| 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；四端同一子集语义 | C 后端仍单文件；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -182,7 +182,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - 类型检查器：赋值兼容、泛型约束、接口实现、sum type 分支收窄。
 - 共享 IR：AST -> HIR -> IR；删除 `vgen` 的重复解析器。
 - C 后端补齐：>3 参数、结构体按值、数组/映射、字符串、闭包。
-- **IR 优化层**：常量折叠、死代码消除、内联、循环不变量外提；C 编译器继续做寄存器分配。
+- **IR 优化层**：第一版已完成表达式三地址 IR、常量折叠、常量传播、死分支和不可达删除；CFG/SSA、内联、循环不变量外提仍待做。C 编译器继续做寄存器分配。
 - **release 链路**：`vcc --release` 固定 clang/gcc `-O2`；Windows 提供 w64devkit/LLVM 的可复现安装。
 - **性能基准进 CI**：编译耗时、产物体积、fib/字符串/数组基准，防止“默认 TCC”掩盖性能退化。
 - AOT 运行时：启动/退出、异常/错误路径、栈展开、调试信息。

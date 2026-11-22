@@ -40,6 +40,10 @@ clang/gcc 的 `-O2` 产出优化版本，Windows 下会自动使用 `third/pygcc
 w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时，不使用
 头文件；`vtcc.py -o` 会把 `funcs.c` 复制到产物目录。
 
+生成 C 之前还有一层默认开启的 **IR 优化**（`vlib/compiler/viropt.py`）：表达式降为
+三地址 IR 后做常量折叠，语句层做常量传播、常量条件分支删除和不可达代码删除。
+用 `--no-opt` 关闭，用 `--stats` 查看统计；`vcc --verbose` 会自动透传 `--stats`。
+
 ```sh
 # Linux / macOS / WSL
 ./vcc.sh examples/hello.v                      # 默认 TCC，输出 bin/hello
@@ -64,10 +68,10 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -149,6 +153,8 @@ TinyCC 0.9.27 的 x64 结构体 varargs 缺口。
 ```sh
 TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
 python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c   # 只生成 C
+python3 vlib/compiler/vtcc.py bin/opt-demo.v -o bin/opt-demo.c --stats    # IR 统计
+python3 vlib/compiler/vtcc.py bin/opt-demo.v -o bin/opt-demo.c --no-opt   # 关闭 IR
 ```
 
 ```powershell
@@ -157,8 +163,9 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 ```
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
-解释器 20/20、功能 11/11。限制（无 GC、无模块、类型检查弱、`sdump` 空操作）和
-P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
+解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）。限制
+（无 GC、无模块、类型检查弱、`sdump` 空操作）和 P2 对齐见
+[docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -225,6 +232,7 @@ build_macos.sh  macOS 构建（需真实 macOS 的 clang/ld）
 vlib/compiler/vc.py     Legacy AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.py    默认编译驱动（TCC/C，--release 优化，--asm 回退）
 vlib/compiler/vtcc.py   C99 后端（复用 vc.py 的 lex/Parser）
+vlib/compiler/viropt.py 表达式三地址 IR + 语句级常量传播/死分支/不可达删除
 vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入，无头文件）
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
@@ -232,7 +240,7 @@ vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
+tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -250,7 +258,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -264,6 +272,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ```sh
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
+make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -277,6 +286,9 @@ C/TCC 后端在 Windows 上单独跑：
 ```powershell
 pwsh -File tests\run_tcc_tests.ps1
 # 23 passed；默认使用 third\tcc\tcc.exe
+
+python tests\run_ir_tests.py
+# 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 ```
 
 19 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /

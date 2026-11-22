@@ -125,7 +125,10 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   会把 `funcs.c` 复制到产物目录。
 - **兼容性缺口**：TinyCC 0.9.27 在 Windows x64 不能正确传递结构体 varargs，
   因此 `println/print/eprintln` 生成 `(Value[]){...}` 数组调用。
-- **后续优化**：IR 常量折叠/死代码消除/内联/循环不变量外提在 P2 加入；C 编译器
+- **IR 优化**：`vlib/compiler/viropt.py` 在 CGen 前运行，表达式降为三地址 IR，
+  做常量折叠；语句层做常量传播、常量条件分支删除和不可达删除。默认开启，
+  `--no-opt` 关闭，`--stats` 打印统计。循环与嵌套 block 保守失效常量环境。
+- **后续优化**：CFG/SSA、内联、循环不变量外提在 P2 继续加入；C 编译器
   继续负责寄存器分配与指令选择。
 
 ## 7.1 Legacy 汇编 AOT 后端（vc.py）

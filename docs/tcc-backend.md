@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 23/23**。  
+状态：**默认后端；已接入最小可用子集与 IR 优化层；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23，IR 专项 7/7**。  
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -29,12 +29,14 @@
 | `vlib/compiler/vcc.py` | 默认编译驱动：TCC/C 默认、`--release` 优化、`--asm` 回退 |
 | `vcc.sh` / `vcc.ps1` / `vcc.cmd`（根目录） | 默认入口包装，转调 `vlib/compiler/vcc.py` |
 | `vlib/compiler/vtcc.py` | 复用 `vc.Parser`，把 AST 降成单文件 C99 |
+| `vlib/compiler/viropt.py` | IR 优化：表达式三地址 IR、常量折叠、常量传播、死分支与不可达删除 |
 | `vlib/compiler/crt/funcs.c` | 通用 C 运行时；生成 C 以 `#include "funcs.c"` 引入，不使用头文件 |
 | `vlib/compiler/vcc-asm.sh` | Legacy freestanding AOT 入口 |
 | `vlib/compiler/vcc_tcc.sh` | Linux/Unix 后端级包装：生成 C + 调 `tcc` |
 | `vlib/compiler/vcc_tcc.ps1` | Windows 后端级包装：生成 C + 调 `tcc.exe` |
 | `tests/run_tcc_tests.sh` | Linux 回归：C 产物与解释器逐项对比 |
 | `tests/run_tcc_tests.ps1` | Windows 回归：同上 |
+| `tests/run_ir_tests.py` | IR 专项：统计断言、输出比对、`--no-opt` 一致性 |
 
 生成代码的运行时模型：
 
@@ -104,6 +106,37 @@ python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
 python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
 ```
 
+## IR 优化层（默认开启）
+
+`vlib/compiler/viropt.py` 位于 `Parser` 与 `CGen` 之间：它不直接改写 C 文本，而是
+先把表达式降成带临时寄存器的三地址 IR，优化后重建 AST，再交给现有 CGen。当前
+是保守的第一版，不是完整的 CFG/SSA 优化器：
+
+1. **表达式三地址 IR**：`bin`、`un`、`len`、`index`、`field`、`push`、`call`、
+   `array`、`structlit` 各自产生临时值；只对 `int` / `bool` / `str` 字面量折叠。
+2. **常量折叠**：整数 `+ - * / %`、比较、一元 `- !`；字符串 `+ == !=`、关系比较、
+   `len`。除零、64 位有符号溢出、非布尔 `&&`/`||` 一律不折叠，留给运行期。
+3. **语句级常量传播**：`vardecl` / `assign` / `set` 记录字面量；`inc`、字段/下标写、
+   循环体、嵌套 block 交叉赋值会使事实失效。`if` 条件为常量时只保留实际分支。
+4. **不可达删除**：同一 block 内 `return` / `break` / `continue` 之后的语句被删除。
+
+循环是重点防护对象：`i := 0; for i < 5 { i++ }` 中的 `i` 在循环里会变，因此循环
+条件和循环体都不使用外层常量环境，循环结束后清空全部常量事实。嵌套 block 也只
+保留前后一致的常量，避免内层同名变量泄漏到外层。
+
+```sh
+# 默认开启；--stats 输出到 stderr
+python3 vlib/compiler/vtcc.py tests/ir/propagate.v -o /tmp/propagate.c --stats
+# vtcc: ir folded=2 propagated=2 branches=2 unreachable=0 dropped=0
+
+# 关闭优化，用于 A/B 对照
+python3 vlib/compiler/vtcc.py tests/ir/propagate.v -o /tmp/propagate.c --no-opt
+```
+
+`vcc.py --verbose` 会自动追加 `--stats`，因此默认驱动的构建日志里也能看到 IR
+统计。当前专项回归为 7 项：常量折叠、字符串折叠、常量分支、常量传播、循环不折叠、
+不可达删除、`--no-opt` 输出一致。
+
 ## 优化策略：TCC 默认，release 换优化器
 
 TCC 的价值是**编译快、依赖少、跨平台**，不是深度优化。实测 Windows TCC 0.9.27
@@ -120,8 +153,9 @@ TCC 的价值是**编译快、依赖少、跨平台**，不是深度优化。实
 
 1. **短期**：release 统一走 clang/gcc；Windows 已提供 `third/pygcc` 的 w64devkit
    GCC 自动检测，无需修改系统 PATH。
-2. **中期**：在生成 C 之前加一层 vlang IR，做常量折叠、死代码消除、内联、循环不变量外提；
-   C 编译器仍负责寄存器分配和指令选择。
+2. **中期（已起步）**：在生成 C 之前加一层 vlang IR。当前 `viropt.py` 已完成常量折叠、
+   常量传播、死分支与不可达删除；内联、循环不变量外提、CFG/SSA 仍待做。C 编译器
+   继续负责寄存器分配和指令选择。
 3. **长期**：针对 `Value` 装箱做逃逸分析/标量替换，减少 `(tag,data)` 带来的间接访问；
    这是比换 `-O2` 更有效的性能来源。
 
@@ -152,6 +186,9 @@ TCC=/tmp/tcc-install/bin/tcc tests/run_tcc_tests.sh
 
 TCC=gcc tests/run_tcc_tests.sh
 # 23 passed, 0 failed (compiler: gcc)
+
+TCC=/tmp/tcc-install/bin/tcc python3 tests/run_ir_tests.py
+# 7 passed, 0 failed (IR optimizer, compiler: /tmp/tcc-install/bin/tcc)
 ```
 
 ```powershell
@@ -166,6 +203,9 @@ $env:PATH = "$bin;$env:PATH"
 $env:TCC = "$bin\gcc.exe"
 .\tests\run_tcc_tests.ps1
 # 23 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+
+python tests\run_ir_tests.py
+# 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 ```
 
 覆盖：
@@ -177,7 +217,8 @@ $env:TCC = "$bin\gcc.exe"
 - 参数：`args`（`argc/arg()` 与解释器一致）。
 
 **已验证**：Linux TinyCC 0.9.28rc（commit `fc1fc50`）、Windows TinyCC 0.9.27、
-Linux gcc 11.4、Windows w64devkit GCC 15.2 均实际编译并运行 23/23。
+Linux gcc 11.4、Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在
+Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
@@ -194,6 +235,8 @@ Linux gcc 11.4、Windows w64devkit GCC 15.2 均实际编译并运行 23/23。
    能通过 23/23 的关键修复。
 8. **C99 边界**：Linux 0.9.28rc 与 Windows 0.9.27 已通过当前 23 项；更多 C99
    语法仍需随用例扩展继续验证。
+9. **IR 是保守第一版**：只有表达式三地址 IR + 语句级常量环境，没有 CFG/SSA、
+   完整 DCE、内联、循环不变量外提；不推断非字面量类型，也不改写 `x + 0`。
 
 ## 下一步
 
@@ -202,7 +245,8 @@ Linux gcc 11.4、Windows w64devkit GCC 15.2 均实际编译并运行 23/23。
 1. **release 优化链路进 CI**：Linux 用 clang/gcc `-O2`，Windows 用
    `third/pygcc` 的 w64devkit GCC；把 `vcc --release` 的产物体积与运行时间纳入基准。
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
-3. **加 vlang IR 优化层**：常量折叠、死代码消除、内联、循环不变量外提；TCC 仍做最后的代码生成。
+3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
+   循环不变量外提；TCC 仍做最后的代码生成。
 4. **补齐 C 后端测试注册**：把 22 个成功用例 + `args` 纳入统一测试入口；负例至少覆盖不可变赋值、除零、越界。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。

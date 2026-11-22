@@ -27,6 +27,13 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - **release 自动发现本地 GCC**：Windows 下 `vcc --release` 自动检查
   `third/pygcc` 与 `third/w64devkit` 内的 `gcc.exe`，并临时把其 `bin` 加入
   子进程 `PATH`；实测 `fib(32)` 从 TCC 的约 1.26 s 降到 GCC `-O2` 的约 95 ms。
+- **IR 优化层**：新增 `vlib/compiler/viropt.py`，在生成 C 前把表达式降为三地址 IR，
+  默认开启常量折叠（int/bool/str、字符串关系比较与 `len`）、语句级常量传播、
+  常量条件分支删除和不可达代码删除；`vtcc.py` 新增 `--no-opt` / `--stats`，
+  `vcc.py --verbose` 自动透传统计。
+- **IR 测试**：新增 `tests/ir/` 与 `tests/run_ir_tests.py`，覆盖常量折叠、字符串
+  折叠、常量分支、常量传播、循环常量环境清理、不可达删除和 `--no-opt` 输出一致；
+  `make test-ir` 单独运行。
 - 新增 [docs/tcc-backend.md](docs/tcc-backend.md)；`roadmap.md` 更新为“C/TCC 默认 +
   release 优化 + IR 优化层”的 P2 路线。
 
@@ -40,8 +47,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   Windows 解释器 20/20、功能 11/11 保持通过。
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
+- IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
-  C 后端是默认 beta 路径，但 P2 的 IR/类型检查/优化层尚未完成。
+  C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
+  循环不变量外提仍待完成。
 
 ## [0.1.8] - 2026-11-22
 

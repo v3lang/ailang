@@ -17,7 +17,7 @@ $data = 'third\pygcc\py_win_x86_64_gcc\data_pack'
 third\pygcc\py_win_x86_64_gcc\data_pack\w64devkit\bin\gcc.exe
 ```
 
-已验证版本：GCC 15.2.0（w64devkit 2.7.0），C 后端 23/23。
+已验证版本：GCC 15.2.0（w64devkit 2.7.0），C 后端 23/23，IR 专项 7/7。
 
 ## 使用
 

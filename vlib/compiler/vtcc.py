@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from vc import TYPE_TAGS, Parser, lex, msg
+import viropt
 
 # Value tags are shared with the interpreter/AOT backend.
 T_INT = 0
@@ -555,22 +556,28 @@ class CGen:
         return text
 
 
-def generate(src: str, source_path: str = "") -> str:
+def generate(src: str, source_path: str = "", optimize: bool = True,
+             stats: Optional[viropt.Stats] = None) -> str:
     parser = Parser(lex(src))
     funcs = parser.parse_program()
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
+    if optimize:
+        funcs = viropt.optimize_functions(funcs, stats)
     return CGen(funcs, parser.structs, source_path).program()
 
 
 def main() -> int:
+    usage = "usage: vtcc.py <file.v> [-o out.c] [--check] [--no-opt] [--stats]"
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print("usage: vtcc.py <file.v> [-o out.c] [--check]", file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     src_path = args[0]
     out_path: Optional[str] = None
     check = False
+    optimize = True
+    show_stats = False
     i = 1
     while i < len(args):
         if args[i] == "-o" and i + 1 < len(args):
@@ -579,13 +586,22 @@ def main() -> int:
         elif args[i] == "--check":
             check = True
             i += 1
+        elif args[i] == "--no-opt":
+            optimize = False
+            i += 1
+        elif args[i] == "--stats":
+            show_stats = True
+            i += 1
         else:
-            print("usage: vtcc.py <file.v> [-o out.c] [--check]", file=sys.stderr)
+            print(usage, file=sys.stderr)
             return 2
     try:
         with open(src_path, "r", encoding="utf-8") as f:
             src = f.read()
-        code = generate(src, src_path)
+        stats = viropt.Stats()
+        code = generate(src, src_path, optimize=optimize, stats=stats)
+        if show_stats:
+            print(f"vtcc: ir {stats}", file=sys.stderr)
         if check:
             return 0
         if out_path:
