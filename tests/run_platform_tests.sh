@@ -18,7 +18,7 @@ bad() { printf 'FAIL  %-18s %s\n' "$1" "$2"; fail=$((fail + 1)); }
 
 # 1. Build scripts are syntactically valid POSIX shell.
 if sh -n build_bsd.sh && sh -n build_macos.sh && \
-   sh -n vlib/compiler/vcc.sh && sh -n tests/run_platform_tests.sh; then
+   sh -n vlib/compiler/vcc-asm.sh && sh -n tests/run_platform_tests.sh; then
 	ok shell_syntax
 else
 	bad shell_syntax "sh -n failed"
@@ -45,7 +45,7 @@ else
 fi
 
 # 4. AOT target selection produces a BSD static ELF.
-if V001_TARGET=bsd vlib/compiler/vcc.sh tests/cases/hello.v bin/hello-bsd >"$tmp/aot.log" 2>&1 && \
+if V001_TARGET=bsd vlib/compiler/vcc-asm.sh tests/cases/hello.v bin/hello-bsd >"$tmp/aot.log" 2>&1 && \
    file bin/hello-bsd | grep -q 'ELF 64-bit.*x86-64.*statically linked'; then
 	ok bsd_aot_build
 else

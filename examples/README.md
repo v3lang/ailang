@@ -1,6 +1,14 @@
 # Examples
 
-这里放 vlang 的 V 语言示例源码（当前开发版 v0.1.8）。所有示例都不依赖 libc，运行产物是静态 ELF。
+这里放 vlang 的 V 语言示例源码（当前开发版 v0.1.9-dev）。默认 C/TCC 产物依赖
+libc；Legacy 汇编 AOT 才是不依赖 libc 的静态 ELF。
+
+## 默认 C/TCC 编译
+
+```sh
+./vcc.sh examples/hello.v
+./vcc.sh examples/fib.v -o bin/fib --release
+```
 
 ## 解释器
 
@@ -9,13 +17,13 @@
 ./bin/v001 examples/fib.v
 ```
 
-## Python AOT 前端
+## Legacy 汇编 AOT 前端
 
-`vlib/compiler/vcc.sh` 把 `.v` 直接编译成独立可执行文件：
+`vlib/compiler/vcc-asm.sh` 把 `.v` 直接编译成不依赖 libc 的独立可执行文件：
 
 ```sh
-./vlib/compiler/vcc.sh examples/hello.v bin/hello
-./bin/hello
+./vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-asm
+./bin/hello-asm
 ```
 
 ## V 写的代码生成器 `vgen.v`

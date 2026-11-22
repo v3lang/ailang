@@ -19,3 +19,7 @@ __pycache__/
 # local third-party toolchains (not redistributed)
 /third/tcc/*
 !/third/tcc/README.md
+/third/pygcc/*
+!/third/pygcc/README.md
+/third/w64devkit/*
+!/third/w64devkit/README.md

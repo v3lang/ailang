@@ -1,9 +1,9 @@
-# V 语言语法（vlang 当前开发版 v0.1.8）
+# V 语言语法（vlang 当前开发版 v0.1.9-dev）
 
 这份文档描述 `vlang` 真正支持的那部分 V 语法。超出的部分（切片、映射、结构体之外的自定义类型、
 方法、泛型、模块、`or {}`、`?`、闭包……）一律不支持，写了会报错。
 
-文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、AOT `vc.py`、`vgen` 对同一写法必须一致。
+文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、C/TCC、Legacy AOT、`vgen` 对同一写法必须一致。
 
 ## 1. 文件与注释
 
@@ -306,7 +306,7 @@ fn main() {
 - `syntax error at token N`
 - `cannot read file` / `cannot open file`
 
-AOT（`vlib/compiler/vcc.sh`）支持数组、结构体、`read_file` 与 `write_file/append_file`；
+AOT（`vlib/compiler/vcc-asm.sh`）支持数组、结构体、`read_file` 与 `write_file/append_file`；
 结构体布局在编译期按同样的 C 规则算好，生成物里没有 schema 表，也没有 `sdump()`。
 诊断信息写到 stderr。它把其中一部分提前到编译期：未定义变量/函数、
 参数个数、不可变赋值、`break` 在循环外都会直接报 `vc: error: ...`（退出码 2）。

@@ -11,7 +11,7 @@ fail=0
 for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint; do
 	src="tests/cases/$name.v"
 	out="bin/aot/$name"
-	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then
+	if ! vlib/compiler/vcc-asm.sh "$src" "$out" >/dev/null 2>&1; then
 		printf 'FAIL  %-8s compile error\n' "$name"
 		fail=$((fail + 1))
 		continue
@@ -34,7 +34,7 @@ done
 for src in tests/features/array.v tests/features/struct_aot.v tests/features/struct_types.v tests/features/float_types.v tests/features/zero_values.v tests/features/struct_zero.v tests/features/struct_array_zero.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v; do
 	name=$(basename "$src" .v)
 	out="bin/aot/feat_$name"
-	if ! vlib/compiler/vcc.sh "$src" "$out" >/dev/null 2>&1; then
+	if ! vlib/compiler/vcc-asm.sh "$src" "$out" >/dev/null 2>&1; then
 		printf 'FAIL  %-8s compile error\n' "feat_$name"
 		fail=$((fail + 1))
 		continue
@@ -57,7 +57,7 @@ done
 
 # argv semantics must match the interpreter exactly: arg(0)=program, arg(1)=source,
 # arg(2) and later are user arguments.
-if vlib/compiler/vcc.sh tests/features/args.v bin/aot/args >/dev/null 2>&1; then
+if vlib/compiler/vcc-asm.sh tests/features/args.v bin/aot/args >/dev/null 2>&1; then
 	want=$("./bin/v001" tests/features/args.v alpha beta 2>&1)
 	want_rc=$?
 	got=$(bin/aot/args alpha beta 2>&1)
@@ -75,7 +75,7 @@ else
 fi
 
 # immutability must be rejected at compile time
-if vlib/compiler/vcc.sh tests/cases/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then
+if vlib/compiler/vcc-asm.sh tests/cases/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then
 	printf 'FAIL  %-8s immutable assignment compiled\n' "err_immut"
 	fail=$((fail + 1))
 else

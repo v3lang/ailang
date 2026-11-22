@@ -1,10 +1,10 @@
-# 基本数据类型（vlang 当前开发版 v0.1.8）
+# 基本数据类型（vlang 当前开发版 v0.1.9-dev）
 
 vlang 的值统一是 `(tag, data)` 两个 64 位字。变量槽、函数参数、数组元素和结构体字段
 都按这个模型传递。`int` 仍是默认标签 `0`，因此既有程序不需要改。
 
 类型规则遵循 **One Policy Principle**：同一类型的存储宽度、零值、转换提升和打印，
-在解释器、AOT `vc.py`、`vgen` 三端只有一种行为；文档只记录这一种行为。
+在解释器、C/TCC、Legacy AOT、`vgen` 四端只有一种行为；文档只记录这一种行为。
 
 ## 标签表
 
@@ -39,7 +39,7 @@ mut f f64       // 0.0
 p i32           // 不可变零值变量，同样为 0
 ```
 
-零值由共享运行时 `rt_value_zero` 生成，解释器、AOT、`vgen` 三端一致。
+零值由共享运行时 `rt_value_zero` 生成，解释器、C/TCC、Legacy AOT、`vgen` 四端一致。
 字符串零值会分配 1 字节的空串，避免把空指针交给 `.len` 或字符串比较。
 无初值声明不支持结构体、数组，且不能与初值同时写（`mut x i8 = 0` 不支持）。
 
@@ -107,7 +107,7 @@ println(bool(1))        // true
 
 ## 结构体字段
 
-三端（解释器、Python AOT、`vgen`）共享 `rt_type_size_align` /
+四端（解释器、C/TCC、Legacy AOT、`vgen`）共享 `rt_type_size_align` /
 `rt_load_scalar_field` / `rt_store_scalar_field`。字段按声明类型宽度与对齐布局，
 读写时按 1/2/4/8 字节加载并符号扩展；`f32` 字段在内存中占 4 字节，读入时转成
 double bits，写回时再量化为单精度。

@@ -80,7 +80,7 @@ check overflow_cast 2 'integer overflow' '' ./bin/v001 tests/negative/overflow_c
 check overflow_add 2 'integer overflow' '' ./bin/v001 tests/negative/overflow_add.v
 
 # 7. The AOT frontend rejects the same four-parameter function.
-check four_params_aot 2 'at most 3 parameters' '' vlib/compiler/vcc.sh "$tmp/four.v" "$tmp/four"
+check four_params_aot 2 'at most 3 parameters' '' vlib/compiler/vcc-asm.sh "$tmp/four.v" "$tmp/four"
 
 echo ""
 if [ "$fail" -eq 0 ]; then

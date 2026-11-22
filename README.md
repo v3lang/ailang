@@ -1,10 +1,15 @@
-# vlang — V 语言的纯汇编实现（当前开发版 v0.1.8）
+# vlang — V 语言最小实现（v0.1.9-dev，C/TCC 默认）
 
-用 **GNU as（Intel 语法）** 手写的一套 **不依赖 libc** 的 x86-64 运行时：Linux 为静态 ELF，Windows 为 PE32+，并由同一套 POSIX 运行时派生出 BSD 与 macOS 实验性目标，
-实现 V 语言的最小可用子集。当前开发版本为 **v0.1.8**，文档随每次发布更新，不使用固定的早期版本号描述项目。
-它不是一个把 V 编译成机器码的编译器，而是一个 **tree-walking 解释器**：读源码 → 词法 → 递归下降建 AST → 遍历执行。
+默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
+`vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
+Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as（Intel 语法）手写、不依赖 libc** 的 x86-64 运行时：
+Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
+freestanding legacy 模式使用。
 
-整个二进制只用 `write / read / open / close / exit` 五个系统调用，
+当前开发版本为 **v0.1.9-dev**（基于 v0.1.8）。解释器仍是 tree-walking：
+读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接复用同一 AST。
+
+解释器二进制只用 `write / read / open / close / exit` 五个系统调用，
 没有 `printf`、没有 `malloc`、没有 `crt0`，入口是 `_start`，用 `ld` 直接链接。
 
 > 项目名是 **vlang**。解释器产物沿用历史文件名 `bin/v001` / `bin/v001.exe` / `bin/v001-bsd`；这些是构建产物名，不是项目名，改名工作单独跟踪。
@@ -13,9 +18,9 @@
 
 V 语言强调“同一件事只有一种做法”（there's only one way of doing things）。vlang 把这一原则称为 **One Policy Principle（唯一做法原则）**，并把它落成三条硬约束：
 
-- **一种语义**：同一段 V 代码在解释器、AOT `vc.py`、`vgen` 三端必须得到相同结果，不允许某一端有特例。
+- **一种语义**：同一段 V 代码在解释器、默认 C/TCC 后端、Legacy 汇编 AOT、`vgen` 四端必须得到相同结果，不允许某一端有特例。
 - **一种写法**：文档只记录已实现且推荐的一种写法，不并列“等价但不同”的备选写法。
-- **一套基线**：任何语义变更必须三端同时实现，并通过同一组回归；新增能力先确定唯一行为，再写代码和测试。
+- **一套基线**：任何语义变更必须四端同时实现，并通过同一组回归；新增能力先确定唯一行为，再写代码和测试。
 
 ## 构建
 
@@ -27,24 +32,40 @@ make                  # 等价，另外提供 make test / make run / make tokens
 
 产物：`bin/v001`（约 50 KB 的静态 ELF，历史产物名）——这是**解释器**，运行时需要 `.v` 源文件。
 
-如果要把某个程序编译成**独立可执行文件**（不依赖解释器、不依赖 libc）：
+## 编译可执行文件（默认：C / TCC）
+
+新的默认编译入口是 `vcc`：复用 `vc.py` 的词法/语法前端，由 `vtcc.py` 生成 C99，
+默认交给 **TinyCC** 编译。TCC 启动快、依赖少，适合日常开发；`--release` 优先使用
+clang/gcc 的 `-O2` 产出优化版本，Windows 下会自动使用 `third/pygcc` 中解压的
+w64devkit GCC 15.2。
 
 ```sh
-vlib/compiler/vcc.sh examples/hello.v bin/hello   # 产物约 15 KB
-./bin/hello
+# Linux / macOS / WSL
+./vcc.sh examples/hello.v                      # 默认 TCC，输出 bin/hello
+./vcc.sh examples/fib.v -o bin/fib --release   # 优化版本，优先 clang/gcc
+./vcc.sh examples/hello.v --asm -o bin/hello-asm  # 回退到零 libc 汇编 AOT
 ```
 
-`bin/hello` 是静态 ELF（`ldd` 显示 `not a dynamic executable`），把 `.v` 和
-`bin/v001` 都删掉也能照常运行。
+```powershell
+# Windows
+.\vcc.cmd examples\hello.v -o bin\hello.exe
+.\vcc.ps1 examples\fib.v -Out bin\fib.exe -Release
+```
+
+TCC 位置：Windows 优先 `third\tcc\tcc.exe`，也可用 `TCC` 环境变量或 PATH；
+Linux 用 `TCC=/path/to/tcc` 或 PATH。`--release` 依次寻找 clang → gcc → cc，
+Windows 还会检查 `third\pygcc` / `third\w64devkit` 内的 GCC；都没有时退回
+TCC `-O2` 并给出警告——TCC 的优化能力有限。编译细节和验证矩阵见
+[docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 平台支持
 
-| 平台 | 解释器 | AOT | 状态 |
-|------|--------|-----|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello` 静态 ELF | 完整构建并跑 170 项回归 |
-| FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | `bin/hello-bsd` 静态 ELF | Linux 上交叉汇编/链接通过，尚未在 BSD 真机运行 |
-| macOS x86_64 | 实验性 Mach-O | 实验性 Mach-O | 文本转换与脚本已就位，本仓库未在 macOS 上实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | 不支持 | 解释器 20/20、功能 11/11 通过 |
+| 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
+|------|--------|------------|-----------------|------|
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 170 项回归；C 后端 23/23 |
+| FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
+| macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -65,7 +86,7 @@ Windows 上跑完整回归：
 
 ```powershell
 pwsh -File tests\run_win_tests.ps1     # 20/20
-pwsh -File tests\run_win_feature_tests.ps1  # 9/9
+pwsh -File tests\run_win_feature_tests.ps1  # 11/11
 ```
 
 ## 运行
@@ -80,23 +101,26 @@ pwsh -File tests\run_win_feature_tests.ps1  # 9/9
 退出码：`0` 正常结束，`2` 运行期/语法错误（诊断信息输出到 stderr），
 用户代码 `exit(n)` 原样返回 `n`。
 
-## 编译成独立可执行文件（AOT）
+## Legacy：零 libc 汇编 AOT（`vcc-asm.sh`）
 
-`vlib/compiler/vcc.sh <src.v> <out>` 会调用 `vlib/compiler/vc.py` 把源码降成 GAS 汇编，
-再用 `as` + `ld` 链接 `vlib/compiler/rt_posix.inc`（由 `rt_linux.s` / `rt_bsd.s` /
-`rt_darwin.s` 配置）与 `data.s`（手写、无 libc 的运行时），得到只走系统调用的静态可执行文件。
+默认 C 后端之外的保留路径。`vlib/compiler/vcc-asm.sh <src.v> <out>` 会调用
+`vlib/compiler/vc.py` 把源码降成 GAS 汇编，再用 `as` + `ld` 链接
+`vlib/compiler/rt_posix.inc`（由 `rt_linux.s` / `rt_bsd.s` / `rt_darwin.s` 配置）
+与 `data.s`（手写、无 libc 的运行时），得到只走系统调用的静态可执行文件。
 BSD/macOS 用 `V001_TARGET` 选择目标：
 
 ```sh
-V001_TARGET=bsd vlib/compiler/vcc.sh examples/hello.v bin/hello-bsd
+V001_TARGET=bsd vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-bsd
 # macOS 需在真实 macOS 上先 ./build_macos.sh
 ```
 
 ```sh
-vlib/compiler/vcc.sh examples/fib.v bin/fib
+vlib/compiler/vcc-asm.sh examples/fib.v bin/fib
 ./bin/fib              # fib(0)..fib(10)，无需源文件，无需解释器
 ldd bin/fib            # not a dynamic executable
 ```
+
+这条路径保留的是“零依赖、极小体积”的项目特色；新功能和全栈库优先走 C 后端。
 
 AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、递归、`mut` 不可变检查、
 `if/else`、`for`、`break/continue`、`println/print/str/exit`、字符串拼接与比较、
@@ -111,30 +135,28 @@ AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、�
 生成的代码用 `(tag,data)` 值模型、每个函数 2048 字节栈帧（64 局部槽 + 64 临时槽），
 函数参数走 `rdi/rsi`、`rdx/rcx`、`r8/r9` 寄存器对，返回值在 `rax/rdx`。
 
-## TCC / C 后端（实验）
+## C 后端实现说明
 
-除了零 libc 的汇编 AOT，仓库新增一条 **hosted C 后端**：复用 `vc.py` 的同一套
-词法/语法前端，由 `vlib/compiler/vtcc.py` 生成单文件 C99，再交给 TinyCC / gcc
-编译。它的目标不是替代汇编 AOT，而是为后续链接 libc、SQLite、TLS 等 C 库铺路。
+`vtcc.py` 不另写解析器：它直接消费 `vc.py` 的 `lex()` / `Parser`，把同一 AST 降成
+单文件 C99。运行时使用 `Value { tag; union { i; f; p } }`、`Arr`、`char*` 和
+`S_<id>` 结构体；`println/print/eprintln` 在 Windows 上传 `Value[]` 数组，避开
+TinyCC 0.9.27 的 x64 结构体 varargs 缺口。
+
+后端级入口仍然保留，便于调试生成代码：
 
 ```sh
-# 需要 tcc 在 PATH，或设置 TCC=/path/to/tcc
 TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
-./bin/hello-tcc
-
-# 只生成 C
-python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
+python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c   # 只生成 C
 ```
 
 ```powershell
-$env:TCC = 'C:\path\to\tcc.exe'
+$env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 .\vlib\compiler\vcc_tcc.ps1 examples\hello.v bin\hello-tcc.exe
 ```
 
-已在 Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27 与 gcc 11.4 上各验证 23 项
-（22 个成功用例 + `argc/arg()`），全部与解释器一致。Windows 版 `tcc.exe` 放在
-`third\tcc` 下，二进制不入库；限制、验证清单和 P2 对齐详见
-[docs/tcc-backend.md](docs/tcc-backend.md)。
+验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
+解释器 20/20、功能 11/11。限制（无 GC、无模块、类型检查弱、`sdump` 空操作）和
+P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -198,11 +220,16 @@ vlib/compiler/start_win.s    Windows 入口：GetCommandLineA → argv[]、--tok
 vlib/compiler/machofix.py    Mach-O 转换：展开 include、改写段名、删除 GNU-stack note
 build_bsd.sh    BSD 交叉构建（Linux 上 as/ld 即可）
 build_macos.sh  macOS 构建（需真实 macOS 的 clang/ld）
-vlib/compiler/vc.py     AOT 代码生成器（AST → GAS 汇编）
-vlib/compiler/vcc.sh    AOT 编译脚本（.v → 独立 ELF）
+vlib/compiler/vc.py     Legacy AOT 代码生成器（AST → GAS 汇编）
+vlib/compiler/vcc.py    默认编译驱动（TCC/C，--release 优化，--asm 回退）
+vlib/compiler/vtcc.py   C99 后端（复用 vc.py 的 lex/Parser）
+vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
+vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
+vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
+vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
-bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 34 token + 31 AST + 9 功能 + 9 负例 + 22 vgen + 6 平台 + 12 消息）
+bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
+tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -216,11 +243,11 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 2（V 写词法器）：`examples/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
   `tests/compare_tokens.sh` 对 `examples/*.v` 与 `tests/cases/*.v` 逐字节比对
   `--tokens` 输出（当前 34 个文件全部一致）。
-- 词法器已能通过 AOT 编译：`./vlib/compiler/vcc.sh examples/vlex.v bin/vlex`。
+- 词法器已能通过 Legacy AOT 编译：`./vlib/compiler/vcc-asm.sh examples/vlex.v bin/vlex`。
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、功能回归 9/9。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -233,12 +260,20 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 
 ```sh
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 170
+make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
 ./tests/run_negative_tests.sh   # stderr 通道 / vgen 容量上限
 ./tests/run_platform_tests.sh   # BSD 静态 ELF、BSD syscall、Mach-O 转换
 ./tests/run_message_tests.sh    # 诊断目录单一来源、未闭合字符串精确文本
+```
+
+C/TCC 后端在 Windows 上单独跑：
+
+```powershell
+pwsh -File tests\run_tcc_tests.ps1
+# 23 passed；默认使用 third\tcc\tcc.exe
 ```
 
 19 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /

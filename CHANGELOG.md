@@ -1,7 +1,8 @@
 # Changelog
 
-本项目是 V 语言最小可用子集的汇编实现，以 Linux ELF 与 Windows PE 为主目标，
-并提供 BSD ELF / macOS Mach-O 实验目标；零 libc 依赖，并逐步逼近自举。版本随开发推进，当前为 0.1.8；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
+并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
+legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
@@ -10,21 +11,33 @@
 
 ### Added
 
-- **实验性 TCC/C 后端**：新增 `vlib/compiler/vtcc.py`，复用 `vc.py` 的
-  `lex()` / `Parser`，把同一 AST 降成单文件 C99；新增 `vcc_tcc.sh` /
-  `vcc_tcc.ps1` 包装与 `tests/run_tcc_tests.sh` / `.ps1` 回归。
-- 生成 C 使用与解释器/AOT 一致的 `(tag,data)` 值模型，支持标量窄化、字符串、
-  动态数组、结构体构造/字段读写、文件 I/O、`argc/arg()` 与编译期不可变检查。
-- 新增 [docs/tcc-backend.md](docs/tcc-backend.md)，记录能力边界与 P2 对齐。
+- **C/TCC 成为默认后端**：新增 `vlib/compiler/vcc.py` 默认驱动，`vcc.sh` /
+  `vcc.ps1` / `vcc.cmd` 统一入口；默认 TinyCC/C99，`--release` 优先 clang/gcc
+  `-O2`，`--asm` 回退 legacy freestanding。
+- **Legacy 汇编入口改名**：`vcc.sh` 保留为默认 C 入口，原 AOT 脚本改为
+  `vcc-asm.sh`；Makefile 与 AOT/平台/负例测试同步更新。
+- **TCC/C 后端**：`vlib/compiler/vtcc.py` 复用 `vc.py` 的 `lex()` / `Parser`，
+  把同一 AST 降成单文件 C99；新增后端级包装与 `tests/run_tcc_tests.sh` / `.ps1`。
+- 生成 C 使用 `(tag,data)` 值模型，支持标量窄化、字符串、动态数组、结构体构造/
+  字段读写、文件 I/O、`argc/arg()` 与编译期不可变检查。
+- **release 自动发现本地 GCC**：Windows 下 `vcc --release` 自动检查
+  `third/pygcc` 与 `third/w64devkit` 内的 `gcc.exe`，并临时把其 `bin` 加入
+  子进程 `PATH`；实测 `fib(32)` 从 TCC 的约 1.26 s 降到 GCC `-O2` 的约 95 ms。
+- 新增 [docs/tcc-backend.md](docs/tcc-backend.md)；`roadmap.md` 更新为“C/TCC 默认 +
+  release 优化 + IR 优化层”的 P2 路线。
 
 ### Verified
 
-- Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各对比解释器一次，
-  均为 23/23 通过（22 个成功用例 + `argc/arg()`）。
+- Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows
+  w64devkit GCC 15.2 各对比解释器一次，均为 23/23 通过（22 个成功用例 + `argc/arg()`）。
 - **Windows x64 修复**：TinyCC 0.9.27 不支持结构体经 `...` 传递，`println/
   print/eprintln` 改为 `Value[]` 数组；Windows 端由此跑通。
-- Windows `tcc.exe` 放在本地 `third\tcc`，二进制不入库；该后端继续标注为
-  实验性。
+- Windows `vcc.cmd hello.v` / `vcc.ps1 -Release -Cc tcc` 均能产出并运行；
+  Windows 解释器 20/20、功能 11/11 保持通过。
+- Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
+  `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
+- Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
+  C 后端是默认 beta 路径，但 P2 的 IR/类型检查/优化层尚未完成。
 
 ## [0.1.8] - 2026-11-22
 

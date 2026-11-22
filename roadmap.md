@@ -1,9 +1,9 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8`（commit `4fbf797`，170 项回归）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端（v0.1.9-dev，commit `926f7b7`，170 项 + C 23 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿，2026-11-22
-> 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套三端回归。
+> 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 
 ## 1. 结论先行
 
@@ -15,17 +15,17 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.1.8
+### 2.1 当前基线 v0.1.8 + C/TCC（v0.1.9-dev）
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
 | 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO | 无模块/导入、无方法、无枚举、无 `match`、无 `map`、无切片、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or` |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值 | 参数/返回类型基本被跳过；无静态检查器；无类型推导；无可见性 |
-| 后端 | 解释器、Python AOT `vc.py`、自举 `vgen`；三端同一子集语义 | AOT 最多 3 个参数；`vc.py` 与 `vgen` 各自解析源码；无通用 IR；无增量编译 |
-| 运行时 | 零 libc、直接 syscall、bump 分配、固定 arena、动态数组/结构体 | 不释放内存；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
-| 平台 | Linux x86-64 静态 ELF；Windows PE；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；无 hosted 动态链接模式 |
-| 工具链 | `build.sh`、`build_win.sh`、`make test`、170 项回归、消息目录 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
-| 工程 | One Policy 文档、三端回归、单一诊断目录 | 三端仍有重复解析逻辑；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
+| 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；四端同一子集语义 | C 后端仍单文件、无 IR 优化层；`vc.py` 与 `vgen` 各自解析源码；无增量编译 |
+| 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
+| 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、170 项 + C 23 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
+| 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
 
@@ -80,25 +80,30 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
   -> 类型检查 / 模块图 / 脱糖
   -> 类型化 IR
       -> 解释器（开发/测试）
-      -> asm 后端（freestanding）
-      -> hosted 后端（生成 C 或 asm+libc，承接全栈）
+      -> C/TCC 后端（默认，hosted）
+      -> asm 后端（legacy freestanding）
+      -> vgen（自举对照，最终消费共享 IR）
   -> 统一运行时接口 + 标准库
 ```
 
 约束：
 
 - 同一段源码在四个消费者上必须同语义；用 `tests/conformance/` 统一跑。
+- **默认后端固定为 C/TCC**：日常开发、测试和发布候选都先走 `vcc`；asm 后端只作为 freestanding 特色与回归对照。
 - `vgen` 不再自带独立解析器；改为消费共享 IR。`vc.py` 降级为 bootstrap/对照工具，最终冻结。
-- 任何新语法先写语义规范 + 三端用例，再写实现。
+- 任何新语法先写语义规范 + 四端用例，再写实现。
 
 ### 4.2 freestanding 与 hosted 双模式
 
 | 模式 | 用途 | 运行时 | 约束 |
 |---|---|---|---|
-| freestanding | 保留项目特色、教学、内核/嵌入式探索 | 现有零 libc + syscall | 不承担全栈主目标 |
-| hosted | 全栈开发、服务器、桌面工具 | libc + C 库（SQLite/TLS 等） | 单二进制部署，允许动态/静态链接 |
+| freestanding | 保留项目特色、教学、内核/嵌入式探索 | 现有零 libc + syscall | legacy `vcc-asm.sh`，不承担全栈主目标 |
+| hosted | 全栈开发、服务器、桌面工具 | libc + C 库（SQLite/TLS 等） | 默认 `vcc`（TCC），release 用 clang/gcc |
 
-推荐 hosted 后端先生成 C，再交给 clang/gcc 编译。理由：TLS、DNS、SQLite、线程、系统 API 的 ABI 和平台差异极大，用汇编直接维护成本不可控。**One Policy 约束的是语义，不是后端数量。**
+默认 hosted 后端生成 C99，再交给 **TinyCC** 编译，保证开发迭代速度；`--release`
+优先 clang/gcc `-O2`，因为 TCC 的优化能力有限。TLS、DNS、SQLite、线程、系统 API
+的 ABI 和平台差异极大，用汇编直接维护成本不可控，因此不再把 hosted 能力压在汇编上。
+**One Policy 约束的是语义，不是后端数量。**
 
 如果坚持纯汇编全栈，把 P3–P5 的工期按 2–2.5 倍计算，并把 TLS/SQLite 列为高风险专项。
 
@@ -165,25 +170,29 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 - 多文件示例项目可编译运行；模块间循环导入明确报错。
 - 新增至少 200 个语言用例；总回归 ≥ 370。
-- 解释器与 asm 后端对 P1 语法 100% 一致；差异只能来自已登记的非目标。
+- 解释器、C/TCC 默认后端、asm 后端对 P1 语法 100% 一致；差异只能来自已登记的非目标。
 
 ### P2：类型系统与 hosted 后端（v0.3，第 4–7 月）
 
-**目标**：让“真实项目”能被静态检查并生成可部署二进制。
+**目标**：让“真实项目”能被静态检查，并生成可部署、可优化的二进制。C/TCC 默认后端已先行落地，P2 负责把它从“能编译”推到“可信 + 优化”。
 
 工作包：
 
 - 接口、sum type、泛型（先单态化）、`comptime` 基础、attributes、`unsafe`。
 - 类型检查器：赋值兼容、泛型约束、接口实现、sum type 分支收窄。
-- 共享 IR：AST -> HIR -> 后端；删除 `vgen` 的重复解析器。
-- hosted 后端：生成 C（首选）或 asm+libc；支持 >3 参数、结构体按值、数组/映射、字符串、闭包。
+- 共享 IR：AST -> HIR -> IR；删除 `vgen` 的重复解析器。
+- C 后端补齐：>3 参数、结构体按值、数组/映射、字符串、闭包。
+- **IR 优化层**：常量折叠、死代码消除、内联、循环不变量外提；C 编译器继续做寄存器分配。
+- **release 链路**：`vcc --release` 固定 clang/gcc `-O2`；Windows 提供 w64devkit/LLVM 的可复现安装。
+- **性能基准进 CI**：编译耗时、产物体积、fib/字符串/数组基准，防止“默认 TCC”掩盖性能退化。
 - AOT 运行时：启动/退出、异常/错误路径、栈展开、调试信息。
 - 编译缓存与增量构建的最小版本（按文件哈希）。
 
 验收：
 
-- 同一份 P1/P2 语料在解释器、asm、hosted 三端输出一致。
+- 同一份 P1/P2 语料在解释器、C/TCC、asm、`vgen` 四端输出一致。
 - 能编译一个 1,000 行以上、含 10 个模块和泛型容器的 CLI 程序。
+- `vcc --release` 产物在 Linux/Windows 均通过性能基准，且不依赖解释器/源文件。
 - 编译错误全部带 span，退出码/诊断格式稳定。
 
 ### P3：运行时、内存与并发（v0.4，第 7–11 月）
@@ -337,7 +346,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 风险 | 表现 | 对策 |
 |---|---|---|
 | 范围爆炸 | 想一次对齐 V 0.5.2 全部语法，三年没有可运行产品 | 以 P5 全栈 DoD 为硬门槛；GUI/移动/Wasm/内核列入非目标 |
-| 三端继续分叉 | 解释器能跑、AOT 报错、`vgen` 又不同 | 共享前端 + 共享 IR；conformance 不过不许合并 |
+| 四端继续分叉 | 解释器能跑、C 后端报错、AOT/vgen 又不同 | 共享前端 + 共享 IR；conformance 不过不许合并 |
 | 内存不可控 | 服务跑几小时 OOM | P3 先做请求 arena，再做精确 GC；soak 门槛 |
 | TLS/SQLite 自研陷阱 | 协议/加密/数据库细节吞掉全部工期 | hosted 模式 + C 库绑定；不自研 TLS/SQLite |
 | 性能不达标 | 解释器跑 Web 太慢 | P2 完成 hosted AOT；性能基准进 CI |
@@ -351,20 +360,22 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 **第 1 周：冻结基线**
 
-- 建 `tests/conformance/`，把现有 170 项纳入；记录官方 V 0.5.2 的安装/运行命令。
-- 写 `docs/status.md`：按第 3 节表格标 `todo/partial/done`。
-- 记录当前三端差异清单（解释器/AOT/vgen）。
+- 建 `tests/conformance/`，把现有 170 项 + C/TCC 23 项纳入；记录官方 V 0.5.2 的安装/运行命令。
+- 写 `docs/status.md`：按第 3 节表格标 `todo/partial/done`，明确 C/TCC 是默认后端。
+- 记录当前四端差异清单（解释器/C-TCC/AOT/vgen）。
+- 固化 `vcc --release` 的 clang/gcc 优先策略，并把 Windows `third/tcc` 的获取步骤写进脚本/README。
 
 **第 2 周：架构定稿**
 
-- ADR-001：hosted 后端（C 优先）与 freestanding 双模式。
+- ADR-001：C/TCC 默认与 freestanding legacy 双模式。
 - ADR-002：共享前端/IR，`vgen` 去重复解析器的时间表。
 - ADR-003：GC 方案（请求 arena -> 精确 mark-sweep）。
+- ADR-004：IR 优化层与 release 性能基准。
 
 **第 3 周：前端重构**
 
 - 抽出 `front/`：lexer/parser/AST/span；解释器接入。
-- 为错误加文件/行/列；保持 170 项全绿。
+- 为错误加文件/行/列；保持 170 项 + C 23 项全绿。
 - 加一个“同一 AST 两种消费者”的冒烟测试。
 
 **第 4 周：第一个纵切**
@@ -372,20 +383,25 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - 实现 `module`/`import`/`v.mod` 的最小闭环（两个文件、一个 pub 函数）。
 - 用该闭环写一个 20 行示例，进入 conformance。
 - CI 加 Windows 任务；输出第一份周报。
+- 用 `vcc --release` 构建同一示例，记录产物体积与运行时间。
 
 30 天验收：
 
-- 170 项仍全绿；
+- 170 项 + C/TCC 23 项仍全绿；
 - 出现第一个多文件示例；
-- 三份 ADR 定稿；
+- 四份 ADR 定稿；
 - `tests/conformance/` 有可执行入口；
-- `docs/status.md` 能一眼看出 P0 缺口。
+- `docs/status.md` 能一眼看出 P0 缺口；
+- release 构建有基线数据。
 
 ## 10. 跟踪指标
 
 | 指标 | 起点 | v0.4 目标 | v1.0 目标 |
 |---|---:|---:|---:|
-| 总回归用例 | 170 | ≥ 1,000 | ≥ 3,000 |
+| 总回归用例 | 170 + 23 C/TCC | ≥ 1,000 | ≥ 3,000 |
+| C/TCC 默认后端通过率 | 23/23 | 100% 常用面 | 100% 常用面 |
+| release 产物体积（fib） | 未测 | 基准化 | 持续下降 |
+| fib release 运行时间 | 未测 | 基准化 | 优于解释器 10× |
 | 语言 conformance 通过率 | 未建 | 70% | 90%+ 常用面 |
 | 多文件项目最大规模 | 单文件 | 1k 行/10 模块 | 10k 行/50 模块 |
 | 24h soak 内存增长 | 未测 | < 10% | < 5% |
@@ -416,4 +432,4 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 ---
 
-**一句话版本**：先把“一个前端 + hosted 后端 + GC + 网络/JSON/SQLite + veb 类框架 + 工具链”做成可部署的全栈 MVP，再用 V 0.5.2 差分测试逐项收敛；不要试图先补齐所有语法再写第一个页面。
+**一句话版本**：先把“一个前端 + C/TCC 默认后端 + release 优化 + GC + 网络/JSON/SQLite + veb 类框架 + 工具链”做成可部署的全栈 MVP，再用 V 0.5.2 差分测试逐项收敛；不要试图先补齐所有语法再写第一个页面。

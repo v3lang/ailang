@@ -1,9 +1,9 @@
-# TCC / C 后端（实验）
+# C / TCC 后端（默认）
 
-状态：**实验性，已接入最小可用子集；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 均验证 23/23**。  
+状态：**默认后端；已接入最小可用子集；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 23/23**。  
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
-[`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它不是要替代现有的
-零 libc 汇编 AOT，而是补上一条能使用 libc、SQLite、TLS 等 C 生态的路径。
+[`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
+零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
 
 ## 为什么先做 C，而不是继续写汇编
 
@@ -11,12 +11,14 @@
 正则、压缩等大量库。把这些库全部用汇编重写，成本远高于“生成 C，再链接成熟 C 库”。
 因此后端策略是：
 
-- **freestanding 汇编模式保留**：继续服务 `hello`、`fib`、单文件小工具和零依赖场景。
-- **hosted C 模式新增**：`vtcc.py` 生成 C99，由 TinyCC / gcc / clang 编译，后续可链接 libc 与第三方 C 库。
-- 两者共用 `vlib/compiler/vc.py` 的 `lex()` 与 `Parser`，禁止再复制一套语法解析。
+- **C/TCC 默认**：`vcc` 生成 C99，默认 TinyCC 编译；日常开发和测试都走这条路径。
+- **release 优化**：`vcc --release` 优先 clang/gcc `-O2`；Windows 自动识别
+  `third/pygcc` 或 `third/w64devkit` 内的 GCC；只有 TCC 时退回 `-O2` 并警告，因为 TCC 优化能力有限。
+- **freestanding 汇编保留**：`vcc-asm.sh` 继续服务 `hello`、`fib`、单文件小工具和零依赖场景。
+- 所有后端共用 `vlib/compiler/vc.py` 的 `lex()` 与 `Parser`，禁止再复制一套语法解析。
 
 这也是 One Policy Principle 的延伸：前端只有一套，后端可以多种；同一条语义在
-解释器、汇编 AOT、C 后端三处必须用同一组回归验证。
+解释器、C 后端、汇编 AOT、`vgen` 四处必须用同一组回归验证。
 
 ## 当前实现
 
@@ -24,9 +26,12 @@
 
 | 文件 | 作用 |
 |------|------|
+| `vlib/compiler/vcc.py` | 默认编译驱动：TCC/C 默认、`--release` 优化、`--asm` 回退 |
+| `vcc.sh` / `vcc.ps1` / `vcc.cmd`（根目录） | 默认入口包装，转调 `vlib/compiler/vcc.py` |
 | `vlib/compiler/vtcc.py` | 复用 `vc.Parser`，把 AST 降成单文件 C99 |
-| `vlib/compiler/vcc_tcc.sh` | Linux/Unix 包装：生成 C + 调 `tcc` |
-| `vlib/compiler/vcc_tcc.ps1` | Windows 包装：生成 C + 调 `tcc.exe` |
+| `vlib/compiler/vcc-asm.sh` | Legacy freestanding AOT 入口 |
+| `vlib/compiler/vcc_tcc.sh` | Linux/Unix 后端级包装：生成 C + 调 `tcc` |
+| `vlib/compiler/vcc_tcc.ps1` | Windows 后端级包装：生成 C + 调 `tcc.exe` |
 | `tests/run_tcc_tests.sh` | Linux 回归：C 产物与解释器逐项对比 |
 | `tests/run_tcc_tests.ps1` | Windows 回归：同上 |
 
@@ -45,33 +50,77 @@
 Linux/Unix：
 
 ```sh
-# 需要 tcc 在 PATH，或显式指定
-TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
-./bin/hello-tcc
+# 默认：TCC / C99
+./vcc.sh examples/hello.v
+./vcc.sh examples/fib.v -o bin/fib
 
-# 只生成 C，不编译
-python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
+# release：优先 clang/gcc -O2
+./vcc.sh examples/fib.v -o bin/fib-release --release
+
+# 显式选择编译器或回退 legacy
+./vcc.sh examples/hello.v --cc tcc
+./vcc.sh examples/hello.v --asm -o bin/hello-asm
 ```
 
 Windows：
 
 ```powershell
-# tcc.exe 可放在 third\tcc\tcc.exe，或设置 TCC
-$env:TCC = 'C:\path\to\tcc.exe'
-.\vlib\compiler\vcc_tcc.ps1 examples\hello.v bin\hello-tcc.exe
-.\bin\hello-tcc.exe
+# GNU 风格参数
+.\vcc.cmd examples\hello.v -o bin\hello.exe
+.\vcc.cmd examples\fib.v -o bin\fib.exe --release
+
+# PowerShell 原生参数
+.\vcc.ps1 examples\fib.v -Out bin\fib.exe -Release
 ```
 
-`vtcc.py` 也可直接作为“生成 C”的调试入口：
+TCC 位置：Windows 默认 `third\tcc\tcc.exe`；也可用 `TCC` 环境变量或 PATH。
+`--release` 找不到 clang/gcc 时退回 TCC `-O2` 并给出警告。
+
+后端级入口仍保留，便于只生成 C 或调试：
 
 ```sh
-python3 vlib/compiler/vtcc.py tests/features/struct_types.v -o /tmp/struct_types.c
-python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check   # 只做前端检查
+TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
+python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
+python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
 ```
+
+## 优化策略：TCC 默认，release 换优化器
+
+TCC 的价值是**编译快、依赖少、跨平台**，不是深度优化。实测 Windows TCC 0.9.27
+对 `fib` 加 `-O2 -s` 后产物仍是 23,040 字节，和 `-O0` 相同，说明它的 `-O2`
+基本不改变代码质量。因此采用两级策略：
+
+| 模式 | 编译器 | 参数 | 用途 |
+|------|--------|------|------|
+| 默认 / debug | TCC | `-std=c99 -w -O0` | 日常开发、快速回归 |
+| release（有 clang/gcc/w64devkit） | clang/gcc | `-std=c99 -w -O2 -s` | 可交付优化二进制 |
+| release（仅 TCC） | TCC | `-std=c99 -w -O2 -s` + 警告 | 临时产物，不宣称优化 |
+
+真正“以优化可执行文件为目标”的路线有三步：
+
+1. **短期**：release 统一走 clang/gcc；Windows 已提供 `third/pygcc` 的 w64devkit
+   GCC 自动检测，无需修改系统 PATH。
+2. **中期**：在生成 C 之前加一层 vlang IR，做常量折叠、死代码消除、内联、循环不变量外提；
+   C 编译器仍负责寄存器分配和指令选择。
+3. **长期**：针对 `Value` 装箱做逃逸分析/标量替换，减少 `(tag,data)` 带来的间接访问；
+   这是比换 `-O2` 更有效的性能来源。
+
+在没有第 2/3 步之前，不要把 TCC `-O2` 当成性能优化。
+
+当前 Windows 实测（`fib(32)`，同一台机器，五次平均）：
+
+| 产物 | 编译器/参数 | 时间 | 体积 |
+|------|-------------|------|------|
+| `fib32-tcc.exe` | TCC 0.9.27 `-O0` | 1256.6 ms | 22,016 B |
+| `fib32-gcc.exe` | w64devkit GCC 15.2 `-O2 -s` | 95.1 ms | 46,080 B |
+
+release 产物更大（带 CRT），但运行时间约为 debug 的 1/13。这个差距主要来自
+GCC 对 `Value` 装箱、递归调用和分支的优化，说明 `--release` 换优化器是当前
+最有性价比的一步；IR 层仍应继续做，以进一步减少装箱开销。
 
 ## 验证状态
 
-截至本次提交，三套编译器各完成 23 项对比：
+截至本次提交，四套编译器各完成 23 项对比：
 
 ```sh
 # Linux：从源码构建 TinyCC 0.9.28rc
@@ -90,6 +139,13 @@ TCC=gcc tests/run_tcc_tests.sh
 $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 .\tests\run_tcc_tests.ps1
 # 23 passed, 0 failed (compiler: D:\vlang\third\tcc\tcc.exe)
+
+# Windows：third\pygcc 内的 w64devkit GCC 15.2
+$bin = 'D:\vlang\third\pygcc\py_win_x86_64_gcc\data_pack\w64devkit\bin'
+$env:PATH = "$bin;$env:PATH"
+$env:TCC = "$bin\gcc.exe"
+.\tests\run_tcc_tests.ps1
+# 23 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -100,10 +156,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 - 文件与循环：`fileio`、`for_c`；
 - 参数：`args`（`argc/arg()` 与解释器一致）。
 
-**已验证**：Linux TinyCC 0.9.28rc（commit `fc1fc50`）与 Windows TinyCC 0.9.27
-均实际编译并运行 23/23；`gcc 11.4` 也通过 23/23。
-**尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows TCC 目前是
-本地 `third/tcc`，未纳入仓库二进制。
+**已验证**：Linux TinyCC 0.9.28rc（commit `fc1fc50`）、Windows TinyCC 0.9.27、
+Linux gcc 11.4、Windows w64devkit GCC 15.2 均实际编译并运行 23/23。
+**尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
+都是本地工具链，二进制未纳入仓库。
 
 ## 已知限制
 
@@ -123,17 +179,19 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 按优先级：
 
-1. **把 `third/tcc` 纳入可复现安装**：当前 Windows 已放好 0.9.27 并跑通，但二进制不入库；需要提供下载/校验步骤或 CI 缓存。
-2. **把 TCC 纳入 CI 矩阵**：至少 Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
-3. **补齐 C 后端测试注册**：把 22 个成功用例 + `args` 纳入统一测试入口；负例至少覆盖不可变赋值、除零、越界。
-4. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
-5. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
-6. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。
+1. **release 优化链路进 CI**：Linux 用 clang/gcc `-O2`，Windows 用
+   `third/pygcc` 的 w64devkit GCC；把 `vcc --release` 的产物体积与运行时间纳入基准。
+2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
+3. **加 vlang IR 优化层**：常量折叠、死代码消除、内联、循环不变量外提；TCC 仍做最后的代码生成。
+4. **补齐 C 后端测试注册**：把 22 个成功用例 + `args` 纳入统一测试入口；负例至少覆盖不可变赋值、除零、越界。
+5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
+6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
+7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。
 
 ## 与 roadmap 的关系
 
-`roadmap.md` 的 P2 把 hosted 后端列为“类型系统 + 后端”阶段。本次提交只完成
-“共享前端 → C99”的最小闭环，属于 P2 的入口，不是 P2 完成。P2 仍需要：
+`roadmap.md` 的 P2 把 hosted 后端列为“类型系统 + 后端”阶段。当前完成的是
+“共享前端 → C99 → TCC 默认”的最小闭环，属于 P2 的入口，不是 P2 完成。P2 仍需要：
 
 - 模块化前端与符号表；
 - 真正的类型检查（参数、返回、字段、数组元素）；
@@ -141,4 +199,4 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 - 运行时 arena/GC 接口；
 - 官方 V 0.5.2 的 conformance 对照。
 
-在这些完成之前，TCC/C 后端应保持“实验性”标签。
+在这些完成之前，C 后端是默认的 beta 路径，但不是“全栈可用”的完成状态。

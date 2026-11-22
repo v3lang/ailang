@@ -1,16 +1,22 @@
 # 平台支持与 ABI 说明
 
-vlang 的核心是 x86-64、零 libc、直接系统调用的运行时。解释器与 AOT/`vgen` 产物
-都不链接 CRT 或 libc；平台差异只允许出现在运行时最外层的几个文件里。
+vlang 的默认编译路径是 **C/TCC（hosted）**：`vtcc.py` 生成 C99，TinyCC 或
+clang/gcc 链接宿主 libc。本文第 1–7 节描述的是 **Legacy 汇编路径**（解释器与
+`vc.py`/`vgen` 的 AOT 产物）：x86-64、零 libc、直接系统调用，平台差异只允许
+出现在运行时最外层的几个文件里。
+
+C/TCC 默认后端当前验证：Linux TCC 0.9.28rc 与 gcc 11.4 各 23/23，Windows
+TCC 0.9.27 23/23；macOS 尚未验证。`vcc --release` 优先 clang/gcc `-O2`，
+仅 TCC 时退回 `-O2` 并警告优化有限。
 
 ## 1. 支持状态
 
 | 目标 | 格式 | 构建入口 | 运行验证 |
 |------|------|----------|----------|
-| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：166 项回归 |
+| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：170 项回归 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
-| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 9/9；PS 5.1 与 PS 7 均通过 |
+| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；PS 5.1 与 PS 7 均通过 |
 
 **结论先说清楚**：Linux 是唯一经过端到端验证的目标；BSD 的 ELF 与系统调用编号
 已经静态核对，但“能链接”不等于“能运行”；macOS 是实验性移植，不能按稳定平台
@@ -117,7 +123,7 @@ file bin/v001-bsd         # ELF 64-bit LSB executable, x86-64, statically linked
 ./build_bsd.sh
 ./bin/v001-bsd examples/hello.v
 ./bin/v001-bsd tests/cases/hello.v
-V001_TARGET=bsd vlib/compiler/vcc.sh examples/hello.v bin/hello-bsd
+V001_TARGET=bsd vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-bsd
 ./bin/hello-bsd
 ```
 
@@ -152,21 +158,21 @@ macOS 的未验证项（按风险排序）：
 
 因此 macOS 只能标为“实验性”，不能宣称与 Linux 同等支持。
 
-## 6. AOT 与 vgen 的目标选择
+## 6. Legacy AOT 与 vgen 的目标选择
 
-`vlib/compiler/vcc.sh` 读取 `V001_TARGET`，默认用 `uname -s`：
+`vlib/compiler/vcc-asm.sh` 读取 `V001_TARGET`，默认用 `uname -s`：
 
 ```sh
-vlib/compiler/vcc.sh examples/hello.v bin/hello             # Linux
-V001_TARGET=bsd    vlib/compiler/vcc.sh examples/hello.v bin/hello-bsd
-V001_TARGET=darwin vlib/compiler/vcc.sh examples/hello.v bin/hello-macos
+vlib/compiler/vcc-asm.sh examples/hello.v bin/hello             # Linux
+V001_TARGET=bsd    vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-bsd
+V001_TARGET=darwin vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-macos
 ```
 
 BSD 分支链接 `bin/obj-bsd/rt.o`、`rt_bsd.o`、`data.o`；Darwin 分支先转换
 AOT 生成的 `.s`，再 `clang` + `ld -e _start`。`vgen` 自己输出的是 Linux 风格
 GAS 文本；BSD 可直接用，macOS 需要先经过 `machofix.py`。
 
-`arg(n)` 在三端保持同一语义：`arg(0)` 是程序名，`arg(1)` 是源文件路径，
+`arg(n)` 在解释器、C/TCC、Legacy AOT、`vgen` 保持同一语义：`arg(0)` 是程序名，`arg(1)` 是源文件路径，
 `arg(2)` 起是用户参数。BSD/Darwin 的 `_start` 复用同一套启动栈解析，AOT
 产物由 `rt_argv_prepare` 插入源路径。
 
@@ -189,11 +195,13 @@ GAS 文本；BSD 可直接用，macOS 需要先经过 `machofix.py`。
 
 ## 8. 边界
 
-- 只支持 x86-64；Apple Silicon 依赖 Rosetta 2；原生 arm64、iOS、Linux arm64
-  均未支持。
-- 只使用 `read/write/open/close/exit` 五个系统调用；没有 `mmap`、`brk`、
-  `sigaction`、动态加载。
-- 没有 libc/libSystem、没有 CRT；调试符号与栈展开能力有限。
+- Legacy 路径只支持 x86-64；C/TCC hosted 跟随宿主编译器/架构，目前只验证
+  x86-64 Windows/Linux。原生 arm64、iOS、Linux arm64 均未支持；Apple Silicon
+  的 Legacy 路径依赖 Rosetta 2。
+- Legacy 路径只使用 `read/write/open/close/exit` 五个系统调用；没有 `mmap`、
+  `brk`、`sigaction`、动态加载。C/TCC 默认路径使用 libc 文件/内存 API，不属于
+  freestanding。
+- Legacy 路径没有 libc/libSystem、没有 CRT；调试符号与栈展开能力有限。
 - macOS 的 raw syscall ABI 可能随系统版本变化；升级系统后必须重新验证。
 - BSD 的 `open` 标志与 Linux 不同，新增文件操作时必须使用平台常量，不能
   直接把 Linux 的 `577`/`1089` 复制过去。

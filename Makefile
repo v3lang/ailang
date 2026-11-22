@@ -10,7 +10,7 @@ MSG_INC = vlib/compiler/messages.inc
 RT_NUM_INC = vlib/compiler/rt_num.inc
 OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
-VCC     = vlib/compiler/vcc.sh
+VCC     = vlib/compiler/vcc-asm.sh
 
 .PHONY: all clean test test-tcc run tokens aot vgen win bsd macos
 
