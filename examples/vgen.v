@@ -381,7 +381,14 @@ fn fld_find(g, sid int, name string) int {
 fn fld_name(g, fi int) string { return g[336 + fi * 4] }
 fn fld_off(g, fi int) int { return num(g[336 + fi * 4 + 1]) }
 fn fld_type(g, fi int) string { return g[336 + fi * 4 + 2] }
+fn is_array_type(t string) int {
+	if t.len >= 2 {
+		if t[0] == 91 && t[1] == 93 { return 1 }
+	}
+	return 0
+}
 fn type_size(g, t string) int {
+	if is_array_type(t) > 0 { return 8 }
 	if t == 'int' || t == 'i64' || t == 'u64' || t == 'f64' || t == 'string' { return 8 }
 	if t == 'i32' || t == 'u32' || t == 'f32' || t == 'rune' { return 4 }
 	if t == 'i16' || t == 'u16' { return 2 }
@@ -391,6 +398,7 @@ fn type_size(g, t string) int {
 	return 8
 }
 fn type_align(g, t string) int {
+	if is_array_type(t) > 0 { return 8 }
 	if t == 'int' || t == 'i64' || t == 'u64' || t == 'f64' || t == 'string' { return 8 }
 	if t == 'i32' || t == 'u32' || t == 'f32' || t == 'rune' { return 4 }
 	if t == 'i16' || t == 'u16' { return 2 }
@@ -409,6 +417,7 @@ fn type_id(g, t string) int {
 	return -1
 }
 fn scalar_tag(t string) int {
+	if is_array_type(t) > 0 { return 3 }
 	if t == 'int' { return 0 }
 	if t == 'string' { return 1 }
 	if t == 'bool' { return 2 }
@@ -552,7 +561,14 @@ fn parse_struct(src string, p int, g) int {
 	for !t_is_punct(src, q, 125) && tok_kind(tk(src, q)) != 0 {
 		mut fnm := tok_text(tk(src, q))
 		q = t_next(src, q)
-		mut ft := tok_text(tk(src, q))
+		mut ft := ''
+		if t_is_punct(src, q, 91) {
+			q = t_next(src, q)
+			if t_is_punct(src, q, 93) { q = t_next(src, q) }
+			ft = '[]' + tok_text(tk(src, q))
+		} else {
+			ft = tok_text(tk(src, q))
+		}
 		q = t_next(src, q)
 		mut sz := type_size(g, ft)
 		mut fa := type_align(g, ft)
@@ -1009,7 +1025,7 @@ fn parse_array_lit(src string, p int, g) string {
 	return 'arr'
 }
 
-fn emit_zero_struct_strings(g, sid int, base int) {
+fn emit_zero_struct_fields(g, sid int, base int) {
 	mut a := st_fstart(g, sid)
 	mut n := st_fcount(g, sid)
 	mut i := 0
@@ -1030,8 +1046,22 @@ fn emit_zero_struct_strings(g, sid int, base int) {
 			emit(g, 'mov qword ptr [rdi], rdx')
 			emit(g, sk + ':')
 		} else {
-			mut csid := st_find(g, ft)
-			if csid >= 0 { emit_zero_struct_strings(g, csid, off) }
+			if is_array_type(ft) > 0 {
+				mut za := newlab(g)
+				emit(g, 'mov rdi, qword ptr [rsp]')
+				emit(g, 'add rdi, ' + str(off))
+				emit(g, 'cmp qword ptr [rdi], 0')
+				emit(g, 'jne ' + za)
+				emit(g, 'xor edi, edi')
+				emit(g, 'call rt_arr_new')
+				emit(g, 'mov rdi, qword ptr [rsp]')
+				emit(g, 'add rdi, ' + str(off))
+				emit(g, 'mov qword ptr [rdi], rax')
+				emit(g, za + ':')
+			} else {
+				mut csid := st_find(g, ft)
+				if csid >= 0 { emit_zero_struct_fields(g, csid, off) }
+			}
 		}
 		i++
 	}
@@ -1072,7 +1102,7 @@ fn parse_struct_lit(src string, p int, g) string {
 		if t_is_punct(src, q, 44) { q = t_next(src, q) }
 	}
 	if t_is_punct(src, q, 125) { q = t_next(src, q) }
-	emit_zero_struct_strings(g, sid, 0)
+	emit_zero_struct_fields(g, sid, 0)
 	emit(g, 'pop rdx')
 	mut tid := type_id(g, name)
 	emit(g, 'mov eax, ' + str(tid))

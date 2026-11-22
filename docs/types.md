@@ -1,7 +1,10 @@
-# 基本数据类型（v001 v0.1.7 开发版）
+# 基本数据类型（vlang 当前开发版 v0.1.8）
 
-v001 的值统一是 `(tag, data)` 两个 64 位字。变量槽、函数参数、数组元素和结构体字段
+vlang 的值统一是 `(tag, data)` 两个 64 位字。变量槽、函数参数、数组元素和结构体字段
 都按这个模型传递。`int` 仍是默认标签 `0`，因此既有程序不需要改。
+
+类型规则遵循 **One Policy Principle**：同一类型的存储宽度、零值、转换提升和打印，
+在解释器、AOT `vc.py`、`vgen` 三端只有一种行为；文档只记录这一种行为。
 
 ## 标签表
 
@@ -50,21 +53,25 @@ p i32           // 不可变零值变量，同样为 0
 | 整数 / `f32` / `f64` | `0` / `0.0` |
 | `bool` | `false` |
 | `string` | `''`（空串，已分配 1 字节，不是空指针） |
+| `[]T` 数组 | 空数组（len=0 的数组头，不是空指针） |
 | 嵌套结构体 | 递归按上述规则初始化 |
 
 ```v
-struct Inner { s string  n i8 }
-struct P { a i8  b bool  s string  f f64  inner Inner }
+struct Inner { arr []int  s string  n i8 }
+struct P { a i8  b bool  s string  f f64  arr []int  inner Inner }
 
 p := P{a: i8(1)}
 println(p.b)         // false
 println(p.s.len)     // 0
-println(p.inner.s)  // ''，不会段错误
+println(p.arr.len)   // 0
+println(p.inner.s)   // ''，不会段错误
 ```
 
-字符串字段由解释器共享运行时 `rt_zero_struct` 递归初始化；AOT 与 `vgen` 在编译期
-展开字段偏移，对每个 `string` 字段调用 `rt_value_zero`。显式初始化的字段会覆盖
-预置零值。当前结构体字段仍只支持标量与嵌套结构体，不支持数组字段。
+`string` 与 `[]T` 字段由解释器共享运行时 `rt_zero_struct` 递归初始化：字符串分配
+1 字节空串，数组分配 len=0 的数组头。AOT 与 `vgen` 在编译期展开字段偏移，对每个
+`string` 调用 `rt_value_zero`、对每个数组调用 `rt_arr_new`。显式初始化的字段不会
+被覆盖。`[]T` 字段占 8 字节（数组头指针）；元素类型只作语法标注，运行期数组元素仍是
+`(tag, data)`，不强制元素类型。
 
 ## 转换与提升
 

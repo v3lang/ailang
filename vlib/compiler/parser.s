@@ -300,6 +300,27 @@ parse_struct:
     mov r15, qword ptr [rax + 16]
     call .p_next
     call .p_cur
+    cmp qword ptr [rax], TK_PUNCT+0
+    jne .Lps_plain_type
+    cmp qword ptr [rax + 8], 91
+    jne .Lps_plain_type
+    call .p_next
+    call .p_cur
+    cmp qword ptr [rax], TK_PUNCT+0
+    jne .Lperr
+    cmp qword ptr [rax + 8], 93
+    jne .Lperr
+    call .p_next
+    call .p_cur
+    cmp qword ptr [rax], TK_ID+0
+    jne .Lperr
+    call .p_next
+    mov r9, VT_ARR+0
+    mov qword ptr [rsp], r9
+    mov r10d, 8
+    mov r11d, 8
+    jmp .Lps_typed
+.Lps_plain_type:
     cmp qword ptr [rax], TK_ID+0
     jne .Lperr
     mov rbx, qword ptr [rax + 8]

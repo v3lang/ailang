@@ -1,10 +1,33 @@
 # Changelog
 
-本项目是 V 语言 0.0.1 版本的汇编实现，以 Linux ELF 与 Windows PE 为主目标，
-并提供 BSD ELF / macOS Mach-O 实验目标；零 libc 依赖，并逐步逼近自举。0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+本项目是 V 语言最小可用子集的汇编实现，以 Linux ELF 与 Windows PE 为主目标，
+并提供 BSD ELF / macOS Mach-O 实验目标；零 libc 依赖，并逐步逼近自举。版本随开发推进，当前为 0.1.8；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
+
+## [0.1.8] - 2026-11-22
+
+### Added
+
+- **结构体数组字段**：支持 `arr []T` 声明。字段占 8 字节（数组头指针），三端
+  按 `VT_ARR=3` 读写；`[]T` 的元素类型只作语法标注，运行期数组元素仍是
+  `(tag, data)`，不强制元素类型。
+- **数组字段零值**：省略的 `[]T` 字段不再是 NULL，而是 len=0 的空数组头。
+  解释器 `rt_zero_struct` 对数组字段调用 `rt_arr_new`；AOT 与 `vgen` 在编译期
+  展开偏移并生成同样的空数组初始化。嵌套结构体里的数组字段也递归处理。
+
+### Added tests
+
+- 新增 `tests/features/struct_array_zero.v`：顶层与嵌套数组字段的省略零值、
+  显式 `[4, 5]` 初始化、`.len` 与下标读取。
+- 解释器、AOT、`vgen`、Windows 功能测试均注册该用例。
+
+### Verified
+
+- Linux：`make clean && make test` 170/170；`vgen -> vgen2 -> vgen3`
+  不动点保持。解释器 20、AOT 25、token 34、AST 31、功能 11、负例 9、
+  vgen 24、平台 6、消息 12。
 
 ## [0.1.7] - 2026-11-22
 

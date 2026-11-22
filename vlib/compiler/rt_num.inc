@@ -657,6 +657,8 @@ rt_zero_struct:
     test r13, r13
     jz .Ln_zs_done
     mov rcx, qword ptr [r14 + 24]
+    cmp rcx, VT_ARR+0
+    je .Ln_zs_arr
     cmp rcx, VT_STR+0
     je .Ln_zs_str
     cmp rcx, VT_OBJ_BASE+0
@@ -669,6 +671,17 @@ rt_zero_struct:
     lea rsi, [rip + struct_buf]
     add rsi, rax
     call rt_zero_struct
+    jmp .Ln_zs_next
+.Ln_zs_arr:
+    mov rdx, rbx
+    add rdx, qword ptr [r14 + 16]
+    cmp qword ptr [rdx], 0
+    jne .Ln_zs_next
+    xor edi, edi
+    call rt_arr_new
+    mov rdx, rbx
+    add rdx, qword ptr [r14 + 16]
+    mov qword ptr [rdx], rax
     jmp .Ln_zs_next
 .Ln_zs_str:
     mov rdx, rbx

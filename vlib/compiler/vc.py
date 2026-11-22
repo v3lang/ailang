@@ -210,7 +210,12 @@ class Parser:
         fields: List[Tuple[str, str]] = []
         while not self.at("p", "}"):
             fname = str(self.take("id").val)
-            ftype = str(self.take("id").val)
+            if self.at("p", "["):
+                self.pos += 1
+                self.take_p("]")
+                ftype = "[]" + str(self.take("id").val)
+            else:
+                ftype = str(self.take("id").val)
             fields.append((fname, ftype))
             if self.at("p", ","):
                 self.pos += 1
@@ -477,6 +482,8 @@ class Codegen:
         if t in scalar:
             size, align = scalar[t]
             return size, align, t
+        if t.startswith("[]"):
+            return 8, 8, "array"
         if t in self.layouts:
             size, align, _ = self.layouts[t]
             return size, align, "struct"
@@ -734,9 +741,9 @@ class Codegen:
         self.emit("jne .Ltyperr")
         self.emit(f"mov rax, qword ptr {self.tmp_data(d + 1)}")
         self.emit(f"add rax, {offset}")
-        if ftype in ("int", "i64", "u64", "string"):
+        if ftype in ("int", "i64", "u64", "string") or ftype.startswith("[]"):
             self.emit("mov rdx, qword ptr [rax]")
-            self.tagged(d, TYPE_TAGS[ftype])
+            self.tagged(d, 3 if ftype.startswith("[]") else TYPE_TAGS[ftype])
         elif ftype in ("i8", "byte"):
             self.emit("movsx rdx, byte ptr [rax]" if ftype == "i8" else "movzx edx, byte ptr [rax]")
             self.tagged(d, TYPE_TAGS[ftype])
@@ -772,10 +779,12 @@ class Codegen:
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")
 
     def field_tag(self, ftype: str) -> int:
+        if ftype.startswith("[]"):
+            return 3
         return TYPE_TAGS[ftype] if ftype in TYPE_TAGS else 100 + self.struct_id(ftype)
 
     def emit_field_store(self, ftype: str, d: int) -> None:
-        if ftype in ("int", "i64", "u64", "string", "f64"):
+        if ftype in ("int", "i64", "u64", "string", "f64") or ftype.startswith("[]"):
             self.emit(f"mov rax, qword ptr {self.tmp_data(d)}")
             self.emit("mov qword ptr [rdi], rax")
         elif ftype in ("i8", "u8", "byte", "bool"):
@@ -806,7 +815,7 @@ class Codegen:
         self.emit(f"mov rcx, {size}")
         self.emit("rep stosb")
 
-    def zero_struct_strings(self, name: str, d: int, base: int = 0) -> None:
+    def zero_struct_fields(self, name: str, d: int, base: int = 0) -> None:
         _, _, placed = self.layouts[name]
         for _, (offset, ftype) in placed.items():
             if ftype == "string":
@@ -821,8 +830,19 @@ class Codegen:
                 self.emit(f"add rdi, {base + offset}")
                 self.emit("mov qword ptr [rdi], rdx")
                 self.emit(f"{skip}:")
+            elif ftype.startswith("[]"):
+                skip = self.label("za")
+                self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+                self.emit(f"add rdi, {base + offset}")
+                self.emit("cmp qword ptr [rdi], 0")
+                self.emit(f"jne {skip}")
+                self.emit("call rt_arr_new")
+                self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
+                self.emit(f"add rdi, {base + offset}")
+                self.emit("mov qword ptr [rdi], rax")
+                self.emit(f"{skip}:")
             elif ftype in self.layouts:
-                self.zero_struct_strings(ftype, d, base + offset)
+                self.zero_struct_fields(ftype, d, base + offset)
 
     def struct_lit(self, node: list, d: int) -> None:
         name = str(node[1])
@@ -842,7 +862,7 @@ class Codegen:
             self.emit(f"mov rdi, qword ptr {self.tmp_data(d)}")
             self.emit(f"add rdi, {offset}")
             self.emit_field_store(ftype, d + 1)
-        self.zero_struct_strings(name, d)
+        self.zero_struct_fields(name, d)
         self.tagged(d, 100 + self.struct_id(name))
         self.emit(f"mov rdx, qword ptr {self.tmp_data(d)}")
         self.emit(f"mov qword ptr {self.tmp_data(d)}, rdx")

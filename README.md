@@ -1,11 +1,21 @@
-# v001 — V 语言 v0.0.1 的纯汇编实现
+# vlang — V 语言的纯汇编实现（当前开发版 v0.1.8）
 
 用 **GNU as（Intel 语法）** 手写的一套 **不依赖 libc** 的 x86-64 运行时：Linux 为静态 ELF，Windows 为 PE32+，并由同一套 POSIX 运行时派生出 BSD 与 macOS 实验性目标，
-实现 V 语言 v0.0.1 的最小可用子集。它不是一个把 V 编译成机器码的编译器，
-而是一个 **tree-walking 解释器**：读源码 → 词法 → 递归下降建 AST → 遍历执行。
+实现 V 语言的最小可用子集。当前开发版本为 **v0.1.8**，文档随每次发布更新，不使用固定的早期版本号描述项目。
+它不是一个把 V 编译成机器码的编译器，而是一个 **tree-walking 解释器**：读源码 → 词法 → 递归下降建 AST → 遍历执行。
 
 整个二进制只用 `write / read / open / close / exit` 五个系统调用，
 没有 `printf`、没有 `malloc`、没有 `crt0`，入口是 `_start`，用 `ld` 直接链接。
+
+> 项目名是 **vlang**。解释器产物沿用历史文件名 `bin/v001` / `bin/v001.exe` / `bin/v001-bsd`；这些是构建产物名，不是项目名，改名工作单独跟踪。
+
+## 设计原则：One Policy Principle
+
+V 语言强调“同一件事只有一种做法”（there's only one way of doing things）。vlang 把这一原则称为 **One Policy Principle（唯一做法原则）**，并把它落成三条硬约束：
+
+- **一种语义**：同一段 V 代码在解释器、AOT `vc.py`、`vgen` 三端必须得到相同结果，不允许某一端有特例。
+- **一种写法**：文档只记录已实现且推荐的一种写法，不并列“等价但不同”的备选写法。
+- **一套基线**：任何语义变更必须三端同时实现，并通过同一组回归；新增能力先确定唯一行为，再写代码和测试。
 
 ## 构建
 
@@ -15,7 +25,7 @@
 make                  # 等价，另外提供 make test / make run / make tokens
 ```
 
-产物：`bin/v001`（约 50 KB 的静态 ELF）——这是**解释器**，运行时需要 `.v` 源文件。
+产物：`bin/v001`（约 50 KB 的静态 ELF，历史产物名）——这是**解释器**，运行时需要 `.v` 源文件。
 
 如果要把某个程序编译成**独立可执行文件**（不依赖解释器、不依赖 libc）：
 
@@ -31,10 +41,10 @@ vlib/compiler/vcc.sh examples/hello.v bin/hello   # 产物约 15 KB
 
 | 平台 | 解释器 | AOT | 状态 |
 |------|--------|-----|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello` 静态 ELF | 完整构建并跑 169 项回归 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello` 静态 ELF | 完整构建并跑 170 项回归 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | `bin/hello-bsd` 静态 ELF | Linux 上交叉汇编/链接通过，尚未在 BSD 真机运行 |
 | macOS x86_64 | 实验性 Mach-O | 实验性 Mach-O | 文本转换与脚本已就位，本仓库未在 macOS 上实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | 不支持 | 解释器 20/20、功能 10/10 通过 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | 不支持 | 解释器 20/20、功能 11/11 通过 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -84,7 +94,7 @@ V001_TARGET=bsd vlib/compiler/vcc.sh examples/hello.v bin/hello-bsd
 
 ```sh
 vlib/compiler/vcc.sh examples/fib.v bin/fib
-./bin/fib              # fib(0)..fib(10)，无需源文件，无需 v001
+./bin/fib              # fib(0)..fib(10)，无需源文件，无需解释器
 ldd bin/fib            # not a dynamic executable
 ```
 
@@ -101,7 +111,7 @@ AOT 覆盖的范围与解释器基本一致：函数（最多 3 个参数）、�
 生成的代码用 `(tag,data)` 值模型、每个函数 2048 字节栈帧（64 局部槽 + 64 临时槽），
 函数参数走 `rdi/rsi`、`rdx/rcx`、`r8/r9` 寄存器对，返回值在 `rax/rdx`。
 
-## 支持的语法（v0.0.1 子集）
+## 支持的语法（V 语言最小可用子集）
 
 | 类别 | 形式 |
 |------|------|
@@ -166,7 +176,7 @@ build_macos.sh  macOS 构建（需真实 macOS 的 clang/ld）
 vlib/compiler/vc.py     AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.sh    AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
-bin/            可执行文件：v001（Linux）、v001-bsd、v001.exe、vgen、AOT 产物、bin/obj* 中间文件
+bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、AOT 产物、bin/obj* 中间文件
 tests/          回归测试（20 解释器 + 23 AOT + 34 token + 31 AST + 9 功能 + 9 负例 + 22 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
@@ -197,7 +207,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ## 测试
 
 ```sh
-make test        # 解释器 20 + AOT 24 + token 34 + AST 31 + 功能 10 + 负例 9 + vgen 23 + 平台 6 + 消息 12 = 169
+make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 170
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -226,8 +236,8 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 - 没有全局变量、没有闭包、没有映射、没有模块；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
 - 数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；没有类型化字面量、`<<`、切片、
   `for x in arr`。
-- 结构体字段按 C 布局排列（无隐藏头），只支持命名初始化；没有位置初始化、方法、
-  数组字段，也不能作为函数参数/返回值。
+- 结构体字段按 C 布局排列（无隐藏头），只支持命名初始化；没有位置初始化、方法，
+  也不能作为函数参数/返回值。字段支持标量、`[]T` 数组和嵌套结构体。
 - 文件 IO 只有整文件 `read_file`、`write_file`、`append_file`；没有逐行读写、没有目录操作。
 - Windows argv 已合成完整 `argv[]`：`arg(0)` 是 exe，`arg(1)` 是源文件，`arg(2)` 起是用户参数。
 - Windows 路径建议用 `/`，因为字符串里的 `\t`、`\n` 会按转义处理。
