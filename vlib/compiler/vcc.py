@@ -209,10 +209,11 @@ def main(argv: list[str] | None = None) -> int:
             return rc
     finally:
         if cleanup:
-            try:
-                c_out.unlink()
-            except OSError:
-                pass
+            for path in (c_out, c_out.with_name("funcs.c")):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
 
     mode = "release" if args.release else "debug"
     print(f"built: {out} (cc={cc_name}, mode={mode})")

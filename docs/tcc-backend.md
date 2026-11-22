@@ -29,6 +29,7 @@
 | `vlib/compiler/vcc.py` | 默认编译驱动：TCC/C 默认、`--release` 优化、`--asm` 回退 |
 | `vcc.sh` / `vcc.ps1` / `vcc.cmd`（根目录） | 默认入口包装，转调 `vlib/compiler/vcc.py` |
 | `vlib/compiler/vtcc.py` | 复用 `vc.Parser`，把 AST 降成单文件 C99 |
+| `vlib/compiler/crt/funcs.c` | 通用 C 运行时；生成 C 以 `#include "funcs.c"` 引入，不使用头文件 |
 | `vlib/compiler/vcc-asm.sh` | Legacy freestanding AOT 入口 |
 | `vlib/compiler/vcc_tcc.sh` | Linux/Unix 后端级包装：生成 C + 调 `tcc` |
 | `vlib/compiler/vcc_tcc.ps1` | Windows 后端级包装：生成 C + 调 `tcc.exe` |
@@ -44,6 +45,25 @@
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化。
 - `main` 包装负责把 `argv[0]`、源文件路径、用户参数拼成与解释器一致的 `argc/arg()` 视图。
+
+### 源文件布局：include `.c`，不建头文件
+
+生成 C 的第一行固定是：
+
+```c
+#include "funcs.c"
+```
+
+`funcs.c` 是 `vlib/compiler/crt/funcs.c` 的副本，包含 `Value`/`Arr` 类型和全部
+通用运行时；程序特有的结构体、`v_zero`、`fn_*` 与 `main` 仍写在生成 C 的后面。
+两者在同一个翻译单元里，静态函数和全局变量不需要 `extern` 声明，也不需要
+`.h`。`vtcc.py -o out.c` 会同时把 `funcs.c` 复制到 `out.c` 旁边，因此
+`gcc out.c` / `tcc out.c` 直接可用；stdout 模式只输出 C 文本，调用方需自行
+提供 `funcs.c`。
+
+这种 unity build 布局适合当前单文件、小规模后端：避免维护头文件与声明同步，
+也让 `-O2` 能看到运行时和业务代码的全部调用关系。等模块化/增量编译落地后，
+再把 `funcs.c` 拆成多个 `.c` 片段并保持同样的直接 include 方式。
 
 ## 用法
 

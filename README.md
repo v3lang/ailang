@@ -37,7 +37,8 @@ make                  # 等价，另外提供 make test / make run / make tokens
 新的默认编译入口是 `vcc`：复用 `vc.py` 的词法/语法前端，由 `vtcc.py` 生成 C99，
 默认交给 **TinyCC** 编译。TCC 启动快、依赖少，适合日常开发；`--release` 优先使用
 clang/gcc 的 `-O2` 产出优化版本，Windows 下会自动使用 `third/pygcc` 中解压的
-w64devkit GCC 15.2。
+w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时，不使用
+头文件；`vtcc.py -o` 会把 `funcs.c` 复制到产物目录。
 
 ```sh
 # Linux / macOS / WSL
@@ -224,6 +225,7 @@ build_macos.sh  macOS 构建（需真实 macOS 的 clang/ld）
 vlib/compiler/vc.py     Legacy AOT 代码生成器（AST → GAS 汇编）
 vlib/compiler/vcc.py    默认编译驱动（TCC/C，--release 优化，--asm 回退）
 vlib/compiler/vtcc.py   C99 后端（复用 vc.py 的 lex/Parser）
+vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入，无头文件）
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
 vcc.cmd         默认 Windows GNU 风格入口（-o / --release）

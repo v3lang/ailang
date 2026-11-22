@@ -120,6 +120,9 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   结构体 `S_<id>` 全部由生成代码自带，不依赖 `vc.py` 的汇编运行时。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
+- **无头文件布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以
+  `#include "funcs.c"` 引入，与程序代码组成同一个翻译单元；`vtcc.py -o`
+  会把 `funcs.c` 复制到产物目录。
 - **兼容性缺口**：TinyCC 0.9.27 在 Windows x64 不能正确传递结构体 varargs，
   因此 `println/print/eprintln` 生成 `(Value[]){...}` 数组调用。
 - **后续优化**：IR 常量折叠/死代码消除/内联/循环不变量外提在 P2 加入；C 编译器
