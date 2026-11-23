@@ -38,6 +38,9 @@ class LoadedProgram:
     methods: Dict[Tuple[str, str], vc.MethodDecl]
     module: str
     modules: List[str]
+    const_exprs: Dict[str, list] = field(default_factory=dict)
+    type_aliases: Dict[str, str] = field(default_factory=dict)
+    enums: Dict[str, List[Tuple[str, int]]] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -186,42 +189,83 @@ class Loader:
     def _merge(self) -> LoadedProgram:
         module_names: Dict[str, Set[str]] = {}
         module_structs: Dict[str, Set[str]] = {}
+        module_enums: Dict[str, Set[str]] = {}
+        module_types: Dict[str, Set[str]] = {}
+        module_consts: Dict[str, Set[str]] = {}
         exports: Dict[str, Set[str]] = {}
         export_structs: Dict[str, Set[str]] = {}
+        export_enums: Dict[str, Set[str]] = {}
+        export_types: Dict[str, Set[str]] = {}
+        export_consts: Dict[str, Set[str]] = {}
         for name, info in self.modules.items():
             funcs: Set[str] = set()
             structs: Set[str] = set()
-            pub_funcs: Set[str] = set()
-            pub_structs: Set[str] = set()
+            enums: Set[str] = set()
+            types: Set[str] = set()
+            consts: Set[str] = set()
             for parsed in info.files:
                 funcs.update(parsed.funcs)
                 structs.update(parsed.parser.structs)
-                pub_funcs.update(parsed.parser.pub_funcs)
-                pub_structs.update(parsed.parser.pub_structs)
+                enums.update(parsed.parser.enums)
+                types.update(parsed.parser.type_aliases)
+                consts.update(parsed.parser.const_exprs)
             module_names[name] = funcs
             module_structs[name] = structs
-            exports[name] = pub_funcs
-            export_structs[name] = pub_structs
-            for fname in funcs:
-                if fname in pub_funcs:
-                    exports[name].add(fname)
-            for sname in structs:
-                if sname in pub_structs:
-                    export_structs[name].add(sname)
+            module_enums[name] = enums
+            module_types[name] = types
+            module_consts[name] = consts
+            exports[name] = set()
+            export_structs[name] = set()
+            export_enums[name] = set()
+            export_types[name] = set()
+            export_consts[name] = set()
+            for parsed in info.files:
+                exports[name].update(parsed.parser.pub_funcs)
+                export_structs[name].update(parsed.parser.pub_structs)
+                export_enums[name].update(parsed.parser.pub_enums)
+                export_types[name].update(parsed.parser.pub_types)
+                export_consts[name].update(parsed.parser.pub_consts)
 
         funcs_all: Dict[str, Tuple[List[str], list]] = {}
         structs_all: Dict[str, List[Tuple[str, str]]] = {}
         params_all: Dict[str, List[Tuple[str, str]]] = {}
         returns_all: Dict[str, str] = {}
         methods_all: Dict[Tuple[str, str], vc.MethodDecl] = {}
+        consts_all: Dict[str, list] = {}
+        aliases_all: Dict[str, str] = {}
+        enums_all: Dict[str, List[Tuple[str, int]]] = {}
 
         for module, info in self.modules.items():
             local_funcs = module_names[module]
             local_structs = module_structs[module]
+            local_enums = module_enums[module]
+            local_types = module_types[module]
+            local_consts = module_consts[module]
             for parsed in info.files:
                 resolver = Resolver(module, parsed.parser.import_aliases,
-                                    local_funcs, local_structs, exports,
-                                    export_structs)
+                                    local_funcs, local_structs, local_enums,
+                                    local_types, local_consts, exports,
+                                    export_structs, export_enums, export_types,
+                                    export_consts, module_structs, module_enums,
+                                    module_types, module_consts)
+                for cname, cexpr in parsed.parser.const_exprs.items():
+                    qname = self._qualify(module, cname)
+                    if qname in consts_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    consts_all[qname] = resolver.expr(cexpr)
+                for tname, target in parsed.parser.type_aliases.items():
+                    qname = self._qualify(module, tname)
+                    if qname in aliases_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    aliases_all[qname] = resolver.type_name(target)
+                for ename, members in parsed.parser.enums.items():
+                    qname = self._qualify(module, ename)
+                    if qname in enums_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    enums_all[qname] = members
                 for name, (params, body) in parsed.funcs.items():
                     qname = self._qualify(module, name)
                     if qname in funcs_all:
@@ -264,20 +308,40 @@ class Loader:
                     )
         return LoadedProgram(funcs_all, structs_all, params_all, returns_all,
                              methods_all, self.modules["main"].files[0].parser.module,
-                             sorted(self.modules))
+                             sorted(self.modules), consts_all, aliases_all,
+                             enums_all)
 
 
 class Resolver:
     def __init__(self, module: str, aliases: Dict[str, str],
                  local_funcs: Set[str], local_structs: Set[str],
+                 local_enums: Set[str], local_types: Set[str],
+                 local_consts: Set[str],
                  exports: Dict[str, Set[str]],
-                 export_structs: Dict[str, Set[str]]) -> None:
+                 export_structs: Dict[str, Set[str]],
+                 export_enums: Dict[str, Set[str]],
+                 export_types: Dict[str, Set[str]],
+                 export_consts: Dict[str, Set[str]],
+                 all_structs: Dict[str, Set[str]],
+                 all_enums: Dict[str, Set[str]],
+                 all_types: Dict[str, Set[str]],
+                 all_consts: Dict[str, Set[str]]) -> None:
         self.module = module
         self.aliases = aliases
         self.local_funcs = local_funcs
         self.local_structs = local_structs
+        self.local_enums = local_enums
+        self.local_types = local_types
+        self.local_consts = local_consts
         self.exports = exports
         self.export_structs = export_structs
+        self.export_enums = export_enums
+        self.export_types = export_types
+        self.export_consts = export_consts
+        self.all_structs = all_structs
+        self.all_enums = all_enums
+        self.all_types = all_types
+        self.all_consts = all_consts
 
     def qualified_name(self, module: str, name: str) -> str:
         return name if module == "main" else f"{module}.{name}"
@@ -306,13 +370,26 @@ class Resolver:
             for alias, actual in self.aliases.items():
                 if t.startswith(alias + "."):
                     leaf = t[len(alias) + 1:]
-                    if leaf not in self.export_structs.get(actual, set()):
+                    if leaf in self.export_structs.get(actual, set()):
+                        return f"{actual}.{leaf}"
+                    if leaf in self.all_structs.get(actual, set()):
                         raise ValueError(vc.msg("msg_module_private_struct",
                                                 module=actual, name=leaf))
-                    return f"{actual}.{leaf}"
+                    if leaf in self.export_enums.get(actual, set()):
+                        return f"{actual}.{leaf}"
+                    if leaf in self.all_enums.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_enum",
+                                                module=actual, name=leaf))
+                    if leaf in self.export_types.get(actual, set()):
+                        return f"{actual}.{leaf}"
+                    if leaf in self.all_types.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_type",
+                                                module=actual, name=leaf))
+                    raise ValueError(vc.msg("msg_module_private_type",
+                                            module=actual, name=leaf))
             raise ValueError(vc.msg("msg_module_not_imported",
                                     name=t.split(".", 1)[0]))
-        if t in self.local_structs:
+        if t in self.local_structs or t in self.local_enums or t in self.local_types:
             return self.qualified_name(self.module, t)
         return t
 
@@ -342,6 +419,40 @@ class Resolver:
         if not isinstance(node, tuple):
             return node
         kind = node[0]
+        if kind == "var":
+            name = str(node[1])
+            if name in self.local_consts:
+                return ("var", self.qualified_name(self.module, name))
+            return node
+        if kind == "enumval":
+            return ("enumval", self.type_name(str(node[1])), node[2])
+        if kind == "field":
+            # `foo.MAX` is an imported constant; `foo.Color.red` is an
+            # imported enum member. Both arrive as chains of field nodes.
+            base = node[1]
+            if base[0] == "var":
+                prefix = str(base[1])
+                if prefix in self.aliases:
+                    actual = self.aliases[prefix]
+                    member = str(node[2])
+                    if member in self.export_consts.get(actual, set()):
+                        return ("var", self.qualified_name(actual, member))
+                    if member in self.all_consts.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_const",
+                                                module=actual, name=member))
+            if (base[0] == "field" and base[1][0] == "var"
+                    and str(base[1][1]) in self.aliases):
+                prefix = str(base[1][1])
+                actual = self.aliases[prefix]
+                enum_name = str(base[2])
+                if enum_name in self.export_enums.get(actual, set()):
+                    member = str(node[2])
+                    enum = f"{actual}.{enum_name}"
+                    return ("enumval", enum, member)
+                if enum_name in self.all_enums.get(actual, set()):
+                    raise ValueError(vc.msg("msg_module_private_enum",
+                                            module=actual, name=enum_name))
+            return ("field", self.expr(node[1]), node[2])
         if kind == "call":
             return ("call", self.call_name(str(node[1])), self.expr(node[2]))
         if kind == "methodcall":

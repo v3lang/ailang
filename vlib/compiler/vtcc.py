@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from vc import (TYPE_TAGS, MethodDecl, Parser, array_elem_type,
-                fixed_array_parts, lex, msg)
+                fixed_array_parts, lex, msg, resolve_type, split_map_type)
 import sem
 import viropt
 import modules
@@ -38,6 +38,7 @@ T_MAP = 4
 T_F32 = 18
 T_F64 = 19
 T_OBJ = 100
+T_ENUM_BASE = 200
 T_VOID = -1
 
 # Tags that are stored as an integer payload.
@@ -53,25 +54,44 @@ class CGen:
                  source_path: str = "",
                  methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
                  param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
-                 ret_types: Optional[Dict[str, str]] = None) -> None:
+                 ret_types: Optional[Dict[str, str]] = None,
+                 const_exprs: Optional[Dict[str, list]] = None,
+                 const_types: Optional[Dict[str, str]] = None,
+                 type_aliases: Optional[Dict[str, str]] = None,
+                 enums: Optional[Dict[str, List[Tuple[str, int]]]] = None) -> None:
         self.funcs = funcs
-        self.struct_defs = structs
+        self.aliases = type_aliases or {}
+        self.enums = enums or {}
+        self.enum_ids = {name: i for i, name in enumerate(sorted(self.enums))}
+        self.const_exprs = const_exprs or {}
+        self.const_types = {name: self.norm(t)
+                            for name, t in (const_types or {}).items()}
+        self.struct_defs = {
+            name: [(fname, self.norm(ftype)) for fname, ftype in fields]
+            for name, fields in structs.items()
+        }
         self.source_path = source_path
         self.methods = methods or {}
-        self.func_param_types = param_types or {}
-        self.func_returns = ret_types or {}
+        self.func_param_types = {
+            name: [(pname, self.norm(ptype)) for pname, ptype in params]
+            for name, params in (param_types or {}).items()
+        }
+        self.func_returns = {name: self.norm(t) for name, t in (ret_types or {}).items()}
         self.auto_str = {name for name in structs}
         self.auto_del = {name for name in structs if (name, "del") not in self.methods}
         self.struct_ids = {name: i for i, name in enumerate(structs)}
         self.out: List[str] = []
         self.indent = 0
         self.scopes: List[Dict[str, bool]] = [{}]
-        self.var_types: Dict[str, str] = {}
+        self.var_types: Dict[str, str] = dict(self.const_types)
         self.loop_stack: List[Tuple[str, str]] = []
         self.uid = 0
         self.label_id = 0
         self.current_ret = ""
         self.current_str_type = ""
+
+    def norm(self, t: str) -> str:
+        return resolve_type(t, self.aliases)
 
     # ---------------------------------------------------------------- utils
     def emit(self, line: str = "") -> None:
@@ -113,6 +133,8 @@ class CGen:
         for s in reversed(self.scopes):
             if name in s:
                 return s[name]
+        if name in self.const_exprs:
+            return False
         self.err(msg("msg_c_unknown_var", name=name))
         return False
 
@@ -120,17 +142,21 @@ class CGen:
         return any(name in s for s in self.scopes)
 
     def field_tag(self, ftype: str) -> int:
+        ftype = self.norm(ftype)
         if ftype.startswith("[]") or fixed_array_parts(ftype) is not None:
             return T_ARR
         if ftype.startswith("map["):
             return T_MAP
         if ftype in TYPE_TAGS:
             return TYPE_TAGS[ftype]
+        if ftype in self.enum_ids:
+            return T_ENUM_BASE + self.enum_ids[ftype]
         if ftype not in self.struct_ids:
             self.err(msg("msg_aot_fieldtype", type=ftype))
         return T_OBJ + self.struct_ids[ftype]
 
     def zero_for(self, ftype: str) -> str:
+        ftype = self.norm(ftype)
         fixed = fixed_array_parts(ftype)
         if fixed is not None:
             length, elem = fixed
@@ -154,10 +180,12 @@ class CGen:
             return "f64"
         if kind == "var":
             return self.var_types.get(str(node[1]), "")
+        if kind == "enumval":
+            return self.norm(str(node[1]))
         if kind == "structlit":
-            return str(node[1])
+            return self.norm(str(node[1]))
         if kind == "typedarray":
-            return str(node[1])
+            return self.norm(str(node[1]))
         if kind == "fixedarray":
             return f"[{int(node[1])}]{node[2]}"
         if kind == "array":
@@ -177,7 +205,7 @@ class CGen:
                 return "[]" + array_elem_type(base)
             return base
         if kind == "field":
-            parent = self.type_of(node[1])
+            parent = self.norm(self.type_of(node[1]))
             if parent in self.struct_defs:
                 for fname, ftype in self.struct_defs[parent]:
                     if fname == node[2]:
@@ -188,14 +216,16 @@ class CGen:
             if name == "new" and node[1][0] == "var" and str(node[1][1]) in self.struct_ids:
                 type_name = str(node[1][1])
                 method = self.methods.get((type_name, name))
-                return method.ret if method is not None else type_name
-            parent = self.type_of(node[1])
+                return self.norm(method.ret) if method is not None else type_name
+            parent = self.norm(self.type_of(node[1]))
+            if parent in self.enums:
+                return "string" if name == "str" else ""
             if parent == "string":
                 spec = sem.STRING_METHODS.get(name)
                 return spec[1] if spec is not None else ""
             method = self.methods.get((parent, name))
             if method is not None:
-                return method.ret
+                return self.norm(method.ret)
             elem = array_elem_type(parent)
             if elem:
                 if name == "sort":
@@ -269,6 +299,16 @@ class CGen:
             name = str(node[1])
             self.lookup(name)
             return self.c_name(name)
+        if kind == "enumval":
+            enum = self.norm(str(node[1]))
+            if enum not in self.enums:
+                self.err(msg("msg_c_unknown_enum", name=enum))
+            member = str(node[2])
+            values = dict(self.enums[enum])
+            if member not in values:
+                self.err(msg("msg_c_unknown_enum_member", enum=enum, name=member))
+            tag = T_ENUM_BASE + self.enum_ids[enum]
+            return f"v_enum({tag}, {int(values[member])})"
         if kind == "array":
             return self.array_value(array_elem_type(self.type_of(node)), node[1])
         if kind == "typedarray":
@@ -393,7 +433,7 @@ class CGen:
         return "".join(out)
 
     def field_get(self, node: list) -> str:
-        parent = self.type_of(node[1])
+        parent = self.norm(self.type_of(node[1]))
         if parent not in self.struct_defs:
             self.err(msg("msg_aot_infer_struct", field=node[2]))
         ftype = ""
@@ -409,7 +449,7 @@ class CGen:
         return f"v_cast(((S_{sid} *)({p}).u.p)->{self.c_field(str(node[2]))}, {tag})"
 
     def struct_lit(self, node: list) -> str:
-        name = str(node[1])
+        name = self.norm(str(node[1]))
         if name not in self.struct_defs:
             self.err(msg("msg_c_unknown_struct", name=name))
         fields = self.struct_defs[name]
@@ -440,7 +480,13 @@ class CGen:
                     recv = f"v_copy_{sid}({recv})"
                 return f"{self.c_method(method)}({', '.join([recv] + args)})"
             return f"v_new_{sid}()"
-        rtype = self.type_of(receiver)
+        rtype = self.norm(self.type_of(receiver))
+        if rtype in self.enums:
+            if name == "str":
+                if node[3]:
+                    self.err(msg("msg_sem_enum_method", enum=rtype, name=name))
+                return f"v_to_str({self.expr(receiver)})"
+            self.err(msg("msg_sem_enum_method", enum=rtype, name=name))
         method = self.methods.get((rtype, name))
         if method is not None:
             recv = self.expr(receiver)
@@ -920,6 +966,32 @@ class CGen:
                 self.emit("}")
         self.generated_methods_code()
         self.struct_str_dispatch_code()
+        self.enum_str_dispatch_code()
+
+    def enum_str_dispatch_code(self) -> None:
+        self.emit("static Value v_enum_str_dispatch(long long eid, Value v) {")
+        self.indent += 1
+        self.emit("switch (eid) {")
+        self.indent += 1
+        for name, members in self.enums.items():
+            eid = self.enum_ids[name]
+            self.emit(f"case {eid}:")
+            self.indent += 1
+            self.emit("switch (v_to_i(v)) {")
+            self.indent += 1
+            for member, value in members:
+                self.emit(f"case {int(value)}: return v_str({self.c_string(member)});")
+            self.emit("default: break;")
+            self.indent -= 1
+            self.emit("}")
+            self.emit("break;")
+            self.indent -= 1
+        self.emit('default: return v_str("<enum>");')
+        self.indent -= 1
+        self.emit("}")
+        self.emit('return v_str("<enum>");')
+        self.indent -= 1
+        self.emit("}")
 
     def struct_str_dispatch_code(self) -> None:
         # Runtime bridge for values that only know their tag: arrays, maps and
@@ -1038,9 +1110,60 @@ class CGen:
         for name, fields in self.struct_defs.items():
             sid = self.struct_ids[name]
             self.emit(f"case {T_OBJ + sid}: return v_new_{sid}();")
+        for name, members in self.enums.items():
+            tag = T_ENUM_BASE + self.enum_ids[name]
+            first = members[0][1] if members else 0
+            self.emit(f"case {tag}: return v_enum({tag}, {int(first)});")
         self.emit("default: return v_int(0);")
         self.indent -= 1
         self.emit("}")
+        self.indent -= 1
+        self.emit("}")
+
+    def const_refs(self, node: object, out: List[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                self.const_refs(item, out)
+            return
+        if not isinstance(node, tuple):
+            return
+        if node[0] == "var" and str(node[1]) in self.const_exprs:
+            out.append(str(node[1]))
+        for item in node[1:]:
+            if isinstance(item, (list, tuple)):
+                self.const_refs(item, out)
+
+    def const_order(self) -> List[str]:
+        deps: Dict[str, List[str]] = {}
+        for name, expr in self.const_exprs.items():
+            refs: List[str] = []
+            self.const_refs(expr, refs)
+            deps[name] = [r for r in refs if r in self.const_exprs]
+        pending = set(self.const_exprs)
+        ready = sorted(n for n in pending if not deps[n])
+        order: List[str] = []
+        while pending and ready:
+            name = ready.pop(0)
+            if name not in pending:
+                continue
+            pending.remove(name)
+            order.append(name)
+            ready = sorted(n for n in pending
+                           if all(d not in pending for d in deps[n]))
+        if pending:
+            self.err(msg("msg_const_cycle", chain=", ".join(sorted(pending))))
+        return order
+
+    def const_code(self) -> None:
+        if not self.const_exprs:
+            return
+        order = self.const_order()
+        for name in order:
+            self.emit(f"static Value {self.c_name(name)};")
+        self.emit("static void init_consts(void) {")
+        self.indent += 1
+        for name in order:
+            self.emit(f"{self.c_name(name)} = {self.expr(self.const_exprs[name])};")
         self.indent -= 1
         self.emit("}")
 
@@ -1060,6 +1183,7 @@ class CGen:
         self.out = out
         self.structs_code()
         self.zero_code()
+        self.const_code()
         # Function prototypes
         for name, (params, _) in self.funcs.items():
             sig = ", ".join("Value" for _ in params) if params else "void"
@@ -1082,6 +1206,9 @@ class CGen:
         self.emit("for (i = 1; i < argc; i++) g_argv[i + 1] = argv[i];")
         self.emit("g_argv[g_argc] = 0;")
         self.emit("g_struct_str = v_struct_str_dispatch;")
+        self.emit("g_enum_str = v_enum_str_dispatch;")
+        if self.const_exprs:
+            self.emit("init_consts();")
         self.emit("Value r = fn_main();")
         self.emit("return (int)v_to_i(r);")
         self.indent -= 1
@@ -1089,6 +1216,19 @@ class CGen:
         text = "\n".join(self.out) + "\n"
         self.out = saved
         return text
+
+
+def normalize_methods(methods: Dict[Tuple[str, str], MethodDecl],
+                      aliases: Dict[str, str]) -> Dict[Tuple[str, str], MethodDecl]:
+    out: Dict[Tuple[str, str], MethodDecl] = {}
+    for (stype, name), method in methods.items():
+        actual = resolve_type(stype, aliases)
+        out[(actual, name)] = MethodDecl(
+            actual, name, method.recv, method.mutable, method.params,
+            [(p, resolve_type(t, aliases)) for p, t in method.param_types],
+            resolve_type(method.ret, aliases), method.body,
+        )
+    return out
 
 
 def generate(src: str, source_path: str = "", optimize: bool = True,
@@ -1100,6 +1240,9 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         func_params = loaded.func_params
         func_returns = loaded.func_returns
         methods = loaded.methods
+        const_exprs = loaded.const_exprs
+        type_aliases = loaded.type_aliases
+        enums = loaded.enums
     else:
         parser = Parser(lex(src))
         funcs = parser.parse_program()
@@ -1107,14 +1250,20 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         func_params = parser.func_params
         func_returns = parser.func_returns
         methods = parser.methods
+        const_exprs = parser.const_exprs
+        type_aliases = parser.type_aliases
+        enums = parser.enums
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
-    sem.check_program(funcs, structs, func_params, func_returns, methods)
+    methods = normalize_methods(methods, type_aliases)
+    const_types = sem.check_program(funcs, structs, func_params, func_returns,
+                                    methods, const_exprs, type_aliases, enums)
     if optimize:
         funcs = viropt.optimize_functions(funcs, stats)
         methods = viropt.optimize_methods(methods, stats)
     return CGen(funcs, structs, source_path, methods,
-                func_params, func_returns).program()
+                func_params, func_returns, const_exprs, const_types,
+                type_aliases, enums).program()
 
 
 def main() -> int:

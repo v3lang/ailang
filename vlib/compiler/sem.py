@@ -23,7 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS, MethodDecl, array_elem_type, fixed_array_parts, msg as _catalog
+from vc import (TYPE_TAGS, MethodDecl, array_elem_type, fixed_array_parts,
+                msg as _catalog, resolve_type)
 
 Node = tuple
 Stmt = tuple
@@ -136,19 +137,36 @@ class Analyzer:
         param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
         ret_types: Optional[Dict[str, str]] = None,
         methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+        const_exprs: Optional[Dict[str, list]] = None,
+        type_aliases: Optional[Dict[str, str]] = None,
+        enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
         self.methods = methods or {}
+        self.const_exprs = const_exprs or {}
+        self.aliases = type_aliases or {}
+        self.enums = enums or {}
+        self.const_types: Dict[str, str] = {}
+        for name, fields in self.structs.items():
+            self.structs[name] = [(fname, self.norm(ftype)) for fname, ftype in fields]
         self.sigs: Dict[str, FnSig] = {}
         for name, (params, _body) in funcs.items():
             typed = (param_types or {}).get(name)
             if typed is None:
                 typed = [(p, "") for p in params]
-            self.sigs[name] = FnSig(name, list(typed), (ret_types or {}).get(name, ""))
+            self.sigs[name] = FnSig(
+                name,
+                [(pname, self.norm(ptype)) for pname, ptype in typed],
+                self.norm((ret_types or {}).get(name, "")),
+            )
         self.scopes: List[Dict[str, Symbol]] = []
         self.ret_type = ""
         self.loop_depth = 0
+        self.in_const = ""
+
+    def norm(self, t: str) -> str:
+        return resolve_type(t, self.aliases)
 
     # scope helpers -------------------------------------------------
     def push(self) -> None:
@@ -162,6 +180,8 @@ class Analyzer:
             sym = scope.get(name)
             if sym is not None:
                 return sym
+        if name in self.const_types:
+            return Symbol(name, self.const_types[name], False)
         return None
 
     def declare(self, name: str, stype: str, mutable: bool) -> None:
@@ -179,6 +199,8 @@ class Analyzer:
 
     # entry ---------------------------------------------------------
     def check(self) -> None:
+        self.check_aliases()
+        self.check_consts()
         for method in self.methods.values():
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
@@ -193,15 +215,96 @@ class Analyzer:
             self.stmts(body)
             self.pop()
         for method in self.methods.values():
-            self.ret_type = method.ret
+            self.ret_type = self.norm(method.ret)
             self.loop_depth = 0
             self.scopes = []
             self.push()
-            self.declare(method.recv, method.struct, method.mutable)
+            self.declare(method.recv, self.norm(method.struct), method.mutable)
             for pname, ptype in method.param_types:
-                self.declare(pname, ptype, False)
+                self.declare(pname, self.norm(ptype), False)
             self.stmts(method.body)
             self.pop()
+
+    def _type_exists(self, t: str) -> bool:
+        if not t or t == "void" or t == "any":
+            return True
+        if t in TYPE_TAGS or t in self.structs or t in self.enums:
+            return True
+        if t.startswith("[]"):
+            return self._type_exists(t[2:])
+        fixed = fixed_array_parts(t)
+        if fixed:
+            return self._type_exists(fixed[1])
+        if t.startswith("map["):
+            from vc import split_map_type
+            parts = split_map_type(t)
+            return parts is not None and self._type_exists(parts[0]) and self._type_exists(parts[1])
+        return False
+
+    def check_aliases(self) -> None:
+        for name, target in self.aliases.items():
+            resolved = self.norm(name)
+            if not self._type_exists(resolved):
+                raise ValueError(_msg("msg_type_unknown", alias=name, name=target))
+
+    def _const_refs(self, node: object, out: List[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                self._const_refs(item, out)
+            return
+        if not isinstance(node, tuple):
+            return
+        if node[0] == "var" and str(node[1]) in self.const_exprs:
+            out.append(str(node[1]))
+        for item in node[1:]:
+            if isinstance(item, (list, tuple)):
+                self._const_refs(item, out)
+
+    def _const_vars(self, node: object, out: List[str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                self._const_vars(item, out)
+            return
+        if not isinstance(node, tuple):
+            return
+        if node[0] == "var" and str(node[1]) not in self.const_exprs:
+            out.append(str(node[1]))
+        for item in node[1:]:
+            if isinstance(item, (list, tuple)):
+                self._const_vars(item, out)
+
+    def check_consts(self) -> None:
+        if not self.const_exprs:
+            return
+        for name, expr in self.const_exprs.items():
+            vars_: List[str] = []
+            self._const_vars(expr, vars_)
+            if vars_:
+                raise ValueError(_msg("msg_const_var", name=name, var=vars_[0]))
+        deps: Dict[str, List[str]] = {}
+        for name, expr in self.const_exprs.items():
+            refs: List[str] = []
+            self._const_refs(expr, refs)
+            deps[name] = [r for r in refs if r in self.const_exprs]
+        pending = set(self.const_exprs)
+        ready = {n for n in pending if not deps[n]}
+        order: List[str] = []
+        while pending:
+            if not ready:
+                chain = " -> ".join(sorted(pending))
+                raise ValueError(_msg("msg_const_cycle", chain=chain))
+            for name in sorted(ready):
+                order.append(name)
+                pending.remove(name)
+            ready = {n for n in pending if all(d not in pending for d in deps[n])}
+        for name in order:
+            self.in_const = name
+            ctype = self.expr_type(self.const_exprs[name])
+            ctype = self.norm(ctype)
+            if not ctype or ctype in ("void", "any"):
+                raise ValueError(_msg("msg_const_type", name=name, type=ctype or "unknown"))
+            self.const_types[name] = ctype
+        self.in_const = ""
 
     def stmts(self, body: list) -> None:
         for st in body:
@@ -217,6 +320,7 @@ class Analyzer:
     def compatible(self, expected: str, actual: str) -> bool:
         # A struct may be used where a string is expected; CGen applies the
         # same explicit-or-auto `.str()` fallback as print/str/string contexts.
+        expected, actual = self.norm(expected), self.norm(actual)
         if expected == "string" and actual in self.structs:
             return True
         return _compatible(expected, actual)
@@ -370,9 +474,9 @@ class Analyzer:
                                   name=name, arity=len(method.params), actual=len(args)))
         for (pname, ptype), arg in zip(method.param_types, args):
             atype = self.expr_type(arg)
-            if not self.compatible(ptype, atype):
+            if not self.compatible(self.norm(ptype), atype):
                 raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
-                                      name=name, param=pname, expected=ptype, actual=atype))
+                                      name=name, param=pname, expected=self.norm(ptype), actual=atype))
 
     def check_target(self, target: Node, value_type: str) -> None:
         kind = target[0]
@@ -442,6 +546,11 @@ class Analyzer:
         if kind == "var":
             sym = self.require(str(node[1]))
             return sym.type
+        if kind == "enumval":
+            enum = self.norm(str(node[1]))
+            if enum not in self.enums:
+                raise ValueError(_msg("msg_sem_unknown_enum", name=enum))
+            return enum
         if kind == "array":
             items = [self.expr_type(x) for x in node[1]]
             if not items:
@@ -486,7 +595,7 @@ class Analyzer:
                     vt = "any"
             return f"map[{kt or 'any'}]{vt or 'any'}"
         if kind == "structlit":
-            sid = str(node[1])
+            sid = self.norm(str(node[1]))
             if sid not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=sid))
             fields = dict(self.structs[sid])
@@ -499,8 +608,14 @@ class Analyzer:
             return sid
         if kind == "bin":
             op = str(node[1])
-            left = self.expr_type(node[2])
-            right = self.expr_type(node[3])
+            left = self.norm(self.expr_type(node[2]))
+            right = self.norm(self.expr_type(node[3]))
+            if left in self.enums or right in self.enums:
+                if left != right:
+                    raise ValueError(_msg("msg_sem_enum_op", op=op, enum=left or right))
+                if op in ("==", "!=", "<", "<=", ">", ">="):
+                    return "bool"
+                raise ValueError(_msg("msg_sem_enum_op", op=op, enum=left))
             if op in ("&&", "||"):
                 for t in (left, right):
                     if _known(t) and t != "bool":
@@ -591,7 +706,7 @@ class Analyzer:
                 raise ValueError(_msg("msg_sem_in_type", type=container))
             return "bool"
         if kind == "field":
-            parent = self.expr_type(node[1])
+            parent = self.norm(self.expr_type(node[1]))
             field = str(node[2])
             if not _known(parent):
                 return ""
@@ -618,16 +733,23 @@ class Analyzer:
                 method = self.methods.get((type_name, name))
                 if method is not None:
                     self.check_method_args(type_name, name, method, args)
-                    return method.ret
+                    return self.norm(method.ret)
                 if args:
                     raise ValueError(_msg("msg_sem_method_arity", struct=type_name,
                                           name=name, arity=0, actual=len(args)))
                 return type_name
-            rtype = self.expr_type(receiver)
+            rtype = self.norm(self.expr_type(receiver))
             if not _known(rtype):
                 for arg in args:
                     self.expr_type(arg)
                 return ""
+            if rtype in self.enums:
+                if name != "str":
+                    raise ValueError(_msg("msg_sem_enum_method", enum=rtype, name=name))
+                if args:
+                    raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                          name=name, arity=0, actual=len(args)))
+                return "string"
             if rtype == "string":
                 spec = STRING_METHODS.get(name)
                 if spec is None:
@@ -685,7 +807,7 @@ class Analyzer:
                 if method.mutable:
                     self.require_mutable_receiver(receiver, rtype, name)
                 self.check_method_args(rtype, name, method, args)
-                return method.ret
+                return self.norm(method.ret)
             if name in AUTO_STRUCT_METHODS:
                 if name == "del":
                     self.require_mutable_receiver(receiver, rtype, name)
@@ -704,6 +826,11 @@ class Analyzer:
         return ""
 
     def call_type(self, name: str, args: list) -> str:
+        if self.in_const and name not in (
+            "str", "string", "int", "bool", "i8", "i16", "i32", "i64",
+            "u8", "u16", "u32", "u64", "f32", "f64", "byte", "rune",
+        ):
+            raise ValueError(_msg("msg_const_call", name=self.in_const, fn=name))
         builtins: Dict[str, Tuple[int, str]] = {
             "println": (-1, "void"), "print": (-1, "void"), "eprintln": (-1, "void"),
             "str": (1, "string"), "string": (1, "string"),
@@ -742,5 +869,11 @@ def check_program(
     param_types: Optional[Dict[str, List[Tuple[str, str]]]] = None,
     ret_types: Optional[Dict[str, str]] = None,
     methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
-) -> None:
-    Analyzer(funcs, structs, param_types, ret_types, methods).check()
+    const_exprs: Optional[Dict[str, list]] = None,
+    type_aliases: Optional[Dict[str, str]] = None,
+    enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
+) -> Dict[str, str]:
+    analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
+                        const_exprs, type_aliases, enums)
+    analyzer.check()
+    return analyzer.const_types

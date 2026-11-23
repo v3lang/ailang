@@ -1,0 +1,15 @@
+red
+green
+blue
+blue
+blue
+blue
+6
+Pixel{c: red}
+{red: r, blue: b}
+red:r
+blue:b
+[green]
+eq
+lt
+on

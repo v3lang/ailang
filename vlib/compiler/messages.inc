@@ -73,6 +73,46 @@ msg_module_dup_decl: .asciz "duplicate declaration `{name}` in module `{module}`
 msg_module_vmod: .asciz "v.mod: missing `Module { name: '...' }`"
 .globl msg_module_vmod_name
 msg_module_vmod_name: .asciz "v.mod: module name is empty"
+.globl msg_module_private_const
+msg_module_private_const: .asciz "module `{module}`: constant `{name}` is not pub"
+.globl msg_module_private_type
+msg_module_private_type: .asciz "module `{module}`: type `{name}` is not pub"
+.globl msg_module_private_enum
+msg_module_private_enum: .asciz "module `{module}`: enum `{name}` is not pub"
+.globl msg_const_dup
+msg_const_dup:      .asciz "duplicate constant `{name}`"
+.globl msg_const_empty
+msg_const_empty:    .asciz "const block is empty"
+.globl msg_const_type
+msg_const_type:     .asciz "constant `{name}` has unsupported type `{type}`"
+.globl msg_const_call
+msg_const_call:     .asciz "constant `{name}` cannot call `{fn}`"
+.globl msg_const_var
+msg_const_var:      .asciz "constant `{name}` cannot reference variable `{var}`"
+.globl msg_const_cycle
+msg_const_cycle:    .asciz "cyclic constant definition: {chain}"
+.globl msg_type_dup
+msg_type_dup:       .asciz "duplicate type declaration `{name}`"
+.globl msg_type_needs_eq
+msg_type_needs_eq:  .asciz "type alias `{name}` requires `=`"
+.globl msg_type_cycle
+msg_type_cycle:     .asciz "cyclic type alias `{name}`"
+.globl msg_type_unknown
+msg_type_unknown:   .asciz "unknown type `{name}` in alias `{alias}`"
+.globl msg_enum_dup
+msg_enum_dup:       .asciz "duplicate enum `{name}`"
+.globl msg_enum_empty
+msg_enum_empty:     .asciz "enum `{name}` has no members"
+.globl msg_enum_member_dup
+msg_enum_member_dup: .asciz "duplicate enum member `{enum}.{name}`"
+.globl msg_enum_no_member
+msg_enum_no_member: .asciz "enum `{enum}` has no member `{name}`"
+.globl msg_enum_value
+msg_enum_value:     .asciz "enum value `{enum}.{name}` must be an integer"
+.globl msg_sem_enum_method
+msg_sem_enum_method: .asciz "enum {enum} has no method `{name}`"
+.globl msg_sem_enum_op
+msg_sem_enum_op:    .asciz "operator `{op}` is not supported for enum {enum}"
 
 /* ---- evaluator / runtime -------------------------------------------- */
 .globl msg_undef_var
@@ -247,6 +287,8 @@ msg_sem_index_assign: .asciz "indexed assignment requires an array or map, got {
 msg_sem_bad_target: .asciz "unsupported assignment target `{kind}`"
 .globl msg_sem_unknown_struct
 msg_sem_unknown_struct: .asciz "unknown struct `{name}`"
+.globl msg_sem_unknown_enum
+msg_sem_unknown_enum: .asciz "unknown enum `{name}`"
 .globl msg_sem_field_type
 msg_sem_field_type: .asciz "field {struct}.{field} expects {expected}, got {actual}"
 .globl msg_sem_bool_operands
@@ -295,6 +337,10 @@ msg_c_unsupported_unop: .asciz "unsupported unary operator: {op}"
 msg_c_unsupported_expr: .asciz "unsupported expression node: {kind}"
 .globl msg_c_unknown_struct
 msg_c_unknown_struct: .asciz "unknown struct: {name}"
+.globl msg_c_unknown_enum
+msg_c_unknown_enum: .asciz "unknown enum: {name}"
+.globl msg_c_unknown_enum_member
+msg_c_unknown_enum_member: .asciz "unknown enum member: {enum}.{name}"
 .globl msg_c_str_arg
 msg_c_str_arg:     .asciz "str/string expects one argument"
 .globl msg_c_unsupported_stmt

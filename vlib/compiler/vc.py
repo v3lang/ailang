@@ -68,6 +68,7 @@ MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", "
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "in", "module", "import", "pub", "as",
+    "const", "enum", "type",
 }
 
 
@@ -117,6 +118,45 @@ def array_elem_type(t: str) -> str:
         return t[2:]
     parts = fixed_array_parts(t)
     return parts[1] if parts else ""
+
+
+def split_map_type(t: str) -> Optional[Tuple[str, str]]:
+    """Split `map[K]V` into (K, V); return None for non-map types."""
+    if not t.startswith("map["):
+        return None
+    depth = 0
+    for i, ch in enumerate(t):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                if i + 1 >= len(t):
+                    return None
+                return t[4:i], t[i + 1:]
+    return None
+
+
+def resolve_type(t: str, aliases: Dict[str, str], seen: Optional[List[str]] = None) -> str:
+    """Expand `type Foo = Bar` aliases recursively, keeping containers intact."""
+    if not t:
+        return t
+    if t.startswith("[]"):
+        return "[]" + resolve_type(t[2:], aliases, seen)
+    fixed = fixed_array_parts(t)
+    if fixed:
+        return f"[{fixed[0]}]{resolve_type(fixed[1], aliases, seen)}"
+    mapped = split_map_type(t)
+    if mapped:
+        return f"map[{resolve_type(mapped[0], aliases, seen)}]{resolve_type(mapped[1], aliases, seen)}"
+    target = aliases.get(t)
+    if target is None:
+        return t
+    path = list(seen or [])
+    if t in path:
+        raise ValueError(msg("msg_type_cycle", name=t))
+    path.append(t)
+    return resolve_type(target, aliases, path)
 
 
 def _read_interp_expr(src: str, i: int, n: int) -> Tuple[str, int]:
@@ -262,6 +302,12 @@ class Parser:
         self.pub_funcs: set = set()
         self.pub_structs: set = set()
         self.pub_methods: set = set()
+        self.const_exprs: Dict[str, list] = {}
+        self.type_aliases: Dict[str, str] = {}
+        self.enums: Dict[str, List[Tuple[str, int]]] = {}
+        self.pub_consts: set = set()
+        self.pub_types: set = set()
+        self.pub_enums: set = set()
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -305,6 +351,85 @@ class Parser:
             self.imports.append((module, alias))
             self.import_aliases[alias] = module
 
+    def parse_const_item(self) -> Tuple[str, list]:
+        name = str(self.take("id").val)
+        self.take_p("=")
+        if name in self.const_exprs:
+            raise ValueError(msg("msg_const_dup", name=name))
+        value = self.parse_expr()
+        self.const_exprs[name] = value
+        return name, value
+
+    def parse_const_decl(self) -> None:
+        self.take("kw", "const")
+        if self.at("p", "("):
+            self.pos += 1
+            if self.at("p", ")"):
+                raise ValueError(msg("msg_const_empty"))
+            while not self.at("p", ")"):
+                self.parse_const_item()
+                if self.at("p", ",") or self.at("p", ";"):
+                    self.pos += 1
+            self.take_p(")")
+            return
+        self.parse_const_item()
+
+    def parse_type_decl(self) -> None:
+        self.take("kw", "type")
+        if self.at("p", "("):
+            self.pos += 1
+            while not self.at("p", ")"):
+                self.parse_type_item()
+                if self.at("p", ",") or self.at("p", ";"):
+                    self.pos += 1
+            self.take_p(")")
+            return
+        self.parse_type_item()
+
+    def parse_type_item(self) -> str:
+        name = str(self.take("id").val)
+        if name in self.type_aliases or name in self.structs or name in self.enums:
+            raise ValueError(msg("msg_type_dup", name=name))
+        if not self.at("p", "="):
+            raise ValueError(msg("msg_type_needs_eq", name=name))
+        self.pos += 1
+        self.type_aliases[name] = self.parse_type()
+        return name
+
+    def parse_enum_decl(self) -> None:
+        self.take("kw", "enum")
+        name = str(self.take("id").val)
+        if name in self.enums or name in self.structs or name in self.type_aliases:
+            raise ValueError(msg("msg_enum_dup", name=name))
+        self.take_p("{")
+        members: List[Tuple[str, int]] = []
+        seen: set = set()
+        value = 0
+        while not self.at("p", "}"):
+            mname = str(self.take("id").val)
+            if mname in seen:
+                raise ValueError(msg("msg_enum_member_dup", enum=name, name=mname))
+            seen.add(mname)
+            if self.at("p", "="):
+                self.pos += 1
+                negative = False
+                if self.at("p", "-"):
+                    self.pos += 1
+                    negative = True
+                if not self.at("int"):
+                    raise ValueError(msg("msg_enum_value", enum=name, name=mname))
+                value = int(self.take("int").val)
+                if negative:
+                    value = -value
+            members.append((mname, value))
+            value += 1
+            if self.at("p", ",") or self.at("p", ";"):
+                self.pos += 1
+        self.take_p("}")
+        if not members:
+            raise ValueError(msg("msg_enum_empty", name=name))
+        self.enums[name] = members
+
     def parse_program(self) -> Dict[str, Tuple[List[str], list]]:
         funcs: Dict[str, Tuple[List[str], list]] = {}
         self.parse_module_header()
@@ -317,6 +442,23 @@ class Parser:
                 self.parse_struct_decl()
                 if public:
                     self.pub_structs.add(next(reversed(self.structs)))
+                continue
+            if self.at("kw", "const"):
+                before = set(self.const_exprs)
+                self.parse_const_decl()
+                if public:
+                    self.pub_consts.update(set(self.const_exprs) - before)
+                continue
+            if self.at("kw", "enum"):
+                self.parse_enum_decl()
+                if public:
+                    self.pub_enums.add(next(reversed(self.enums)))
+                continue
+            if self.at("kw", "type"):
+                before = set(self.type_aliases)
+                self.parse_type_decl()
+                if public:
+                    self.pub_types.update(set(self.type_aliases) - before)
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
@@ -403,6 +545,9 @@ class Parser:
         raise ValueError(msg("msg_aot_expected", expected="type", got=repr(self.cur().val)))
 
     def zero_expr(self, ptype: str) -> list:
+        resolved = resolve_type(ptype, self.type_aliases)
+        if resolved != ptype:
+            return self.zero_expr(resolved)
         if ptype.startswith("[]"):
             return ("typedarray", ptype, [])
         fixed = fixed_array_parts(ptype)
@@ -412,6 +557,8 @@ class Parser:
             return ("map", [])
         if ptype in TYPE_TAGS:
             return ("zero", TYPE_TAGS[ptype])
+        if ptype in self.enums:
+            return ("enumval", ptype, self.enums[ptype][0][0])
         if ptype in self.structs:
             return ("structlit", ptype, [])
         raise ValueError(msg("msg_aot_fieldtype", type=ptype))
@@ -517,6 +664,8 @@ class Parser:
             if tok.kind == "id":
                 name = str(tok.val)
                 if name in TYPE_TAGS or name in self.structs or name == "map":
+                    return True
+                if name in self.type_aliases or name in self.enums:
                     return True
                 if name[:1].isupper():
                     return True
@@ -730,6 +879,9 @@ class Parser:
                 sub.methods = self.methods
                 sub.module = self.module
                 sub.import_aliases = dict(self.import_aliases)
+                sub.const_exprs = self.const_exprs
+                sub.type_aliases = self.type_aliases
+                sub.enums = self.enums
                 node = sub.parse_expr()
                 if not sub.at("eof"):
                     raise ValueError(msg("msg_aot_expected", expected="end of interpolation",
@@ -785,6 +937,15 @@ class Parser:
         if tok.kind == "id":
             self.pos += 1
             name = str(tok.val)
+            if (name in self.enums and self.pos + 1 < len(self.toks)
+                    and self.toks[self.pos].kind == "p"
+                    and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"):
+                member = str(self.toks[self.pos + 1].val)
+                if member not in [m[0] for m in self.enums[name]]:
+                    raise ValueError(msg("msg_enum_no_member", enum=name, name=member))
+                self.pos += 2
+                return ("enumval", name, member)
             if (name in self.import_aliases and self.pos + 2 < len(self.toks)
                     and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
                     and self.toks[self.pos + 1].kind == "id"

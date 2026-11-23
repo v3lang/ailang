@@ -84,6 +84,15 @@ static Value v_float(double x) {
     return v_float_tag(x, 19);
 }
 
+#define T_ENUM_BASE 200
+
+static Value v_enum(long long tag, long long x) {
+    Value v;
+    v.tag = tag;
+    v.u.i = x;
+    return v;
+}
+
 static long long v_to_i(Value v) {
     if (v.tag == 18 || v.tag == 19) return (long long)v.u.f;
     if (v.tag == 1) return atoll((const char *)v.u.p);
@@ -285,6 +294,7 @@ static char *v_float_text(double x) {
  * the number of user structs while `v_to_str` can still recurse into arrays,
  * maps and nested fields. */
 static Value (*g_struct_str)(long long sid, Value v);
+static Value (*g_enum_str)(long long eid, Value v);
 
 static Value v_to_str(Value v);
 static Value v_zero(long long tag);
@@ -303,7 +313,8 @@ typedef struct MapSortItem {
 } MapSortItem;
 
 static int v_map_key_is_num(Value v) {
-    return v.tag == 0 || v.tag == 2 || (v.tag >= 10 && v.tag <= 19);
+    return v.tag == 0 || v.tag == 2 || (v.tag >= 10 && v.tag <= 19)
+        || v.tag >= T_ENUM_BASE;
 }
 
 static double v_map_key_num(Value v) {
@@ -458,6 +469,10 @@ static Value v_to_str(Value v) {
                 return v_str(closed);
             }
         }
+    }
+    if (v.tag >= T_ENUM_BASE) {
+        if (g_enum_str) return g_enum_str(v.tag - T_ENUM_BASE, v);
+        return v_str("<enum>");
     }
     if (v.tag >= 100) {
         if (g_struct_str) return g_struct_str(v.tag - 100, v);
@@ -959,6 +974,13 @@ static void v_print_value(Value v, FILE *f) {
         }
         fputc('}', f);
         free(items);
+    } else if (v.tag >= T_ENUM_BASE) {
+        if (g_enum_str) {
+            Value s = g_enum_str(v.tag - T_ENUM_BASE, v);
+            fputs((const char *)s.u.p, f);
+        } else {
+            fputs("<enum>", f);
+        }
     } else if (v.tag >= 100) {
         if (g_struct_str) {
             Value s = g_struct_str(v.tag - 100, v);
