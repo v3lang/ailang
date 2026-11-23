@@ -38,6 +38,15 @@ static void v_die(const char *what) {
     exit(2);
 }
 
+static void v_assert_fail(const char *msg) {
+    if (msg && msg[0]) {
+        fprintf(stderr, "vlang: %s: %s\n", VMSG_ASSERT_FAILED, msg);
+    } else {
+        fprintf(stderr, "vlang: %s\n", VMSG_ASSERT_FAILED);
+    }
+    exit(2);
+}
+
 static Value v_void(void) {
     Value v;
     v.tag = -1;

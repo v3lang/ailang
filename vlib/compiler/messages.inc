@@ -131,6 +131,14 @@ msg_match_branch_type: .asciz "match: branch type `{actual}` is not compatible w
 msg_match_expr_body: .asciz "match expression branch must contain a single expression"
 .globl msg_match_expr_subject
 msg_match_expr_subject: .asciz "match expression subject must be a variable, field, index, literal or enum value"
+.globl msg_defer_scope
+msg_defer_scope:    .asciz "defer is only allowed directly in a function body"
+.globl msg_defer_control
+msg_defer_control:  .asciz "`{kind}` is not allowed inside defer"
+.globl msg_assert_cond
+msg_assert_cond:    .asciz "assert condition must be bool, got {type}"
+.globl msg_assert_msg
+msg_assert_msg:     .asciz "assert message must be string, got {type}"
 
 /* ---- evaluator / runtime -------------------------------------------- */
 .globl msg_undef_var

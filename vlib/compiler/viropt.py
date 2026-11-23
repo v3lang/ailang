@@ -476,6 +476,15 @@ class StmtOpt:
                 branches.append(("branch", branch[1], self.block(branch[2])))
                 self.env = {}
             return ("matchstmt", subject, branches)
+        if kind == "defer":
+            # Defer bodies run after the surrounding statements; do not let
+            # outer constants leak in or out.
+            self.env = {}
+            body = self.block(st[1])
+            self.env = {}
+            return ("defer", body)
+        if kind == "assert":
+            return ("assert", self.expr(st[1]), self.expr(st[2]) if st[2] is not None else None)
         if kind == "return":
             return ("return", self.expr(st[1]) if st[1] is not None else None)
         if kind in ("break", "cont"):

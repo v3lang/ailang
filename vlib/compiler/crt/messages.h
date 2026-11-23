@@ -20,5 +20,6 @@
 #define VMSG_INDEX_BOUNDS        "array index out of bounds"
 #define VMSG_INDEX_NON_ARRAY     "index on non-array"
 #define VMSG_FORIN_UNSUPPORTED   "for-in on unsupported value"
+#define VMSG_ASSERT_FAILED       "assert failed"
 
 #endif /* VLANG_CRT_MESSAGES_H */

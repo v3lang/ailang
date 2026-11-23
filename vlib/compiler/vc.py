@@ -68,7 +68,7 @@ MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", 
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "in", "module", "import", "pub", "as",
-    "const", "enum", "type", "match",
+    "const", "enum", "type", "match", "defer", "assert",
 }
 
 
@@ -648,6 +648,19 @@ class Parser:
             return ("if", cond, then, other)
         if self.at("kw", "match"):
             return self.parse_match(True)
+        if self.at("kw", "defer"):
+            self.pos += 1
+            if self.at("p", "{"):
+                return ("defer", self.parse_block())
+            return ("defer", [self.parse_stmt()])
+        if self.at("kw", "assert"):
+            self.pos += 1
+            cond = self.parse_expr()
+            message = None
+            if self.at("p", ","):
+                self.pos += 1
+                message = self.parse_expr()
+            return ("assert", cond, message)
         if self.at("kw", "for"):
             self.pos += 1            # C-only: for x in xs / for i, x in xs
             if self.at("id"):

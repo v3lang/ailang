@@ -164,6 +164,7 @@ class Analyzer:
         self.ret_type = ""
         self.loop_depth = 0
         self.in_const = ""
+        self.in_defer = False
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
@@ -512,6 +513,24 @@ class Analyzer:
         if kind == "block":
             self.block(st[1])
             return
+        if kind == "defer":
+            if self.in_defer or len(self.scopes) != 1:
+                raise ValueError(_msg("msg_defer_scope"))
+            self.push()
+            self.in_defer = True
+            self.stmts(st[1])
+            self.in_defer = False
+            self.pop()
+            return
+        if kind == "assert":
+            ctype = self.expr_type(st[1])
+            if _known(ctype) and ctype != "bool":
+                raise ValueError(_msg("msg_assert_cond", type=ctype))
+            if st[2] is not None:
+                mtype = self.expr_type(st[2])
+                if not self.compatible("string", mtype):
+                    raise ValueError(_msg("msg_assert_msg", type=mtype))
+            return
         if kind == "matchstmt":
             self.check_match(st[1], st[2], False)
             return
@@ -581,6 +600,8 @@ class Analyzer:
             self.pop()
             return
         if kind == "return":
+            if self.in_defer:
+                raise ValueError(_msg("msg_defer_control", kind="return"))
             expr = st[1]
             if expr is None:
                 if _known(self.ret_type) and self.ret_type != "void":
@@ -593,6 +614,8 @@ class Analyzer:
                 raise ValueError(_msg("msg_sem_return_type", actual=rtype, expected=self.ret_type))
             return
         if kind in ("break", "cont"):
+            if self.in_defer:
+                raise ValueError(_msg("msg_defer_control", kind=kind))
             if self.loop_depth == 0:
                 raise ValueError(_msg("msg_sem_loop_control", kind=kind))
             return

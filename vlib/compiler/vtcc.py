@@ -89,6 +89,7 @@ class CGen:
         self.label_id = 0
         self.current_ret = ""
         self.current_str_type = ""
+        self.func_defers: List[list] = []
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
@@ -668,6 +669,14 @@ class CGen:
         return "v_void()"
 
     # ---------------------------------------------------------------- stmts
+    def emit_defers(self) -> None:
+        for body in reversed(self.func_defers):
+            self.emit("{")
+            self.indent += 1
+            self.block(body)
+            self.indent -= 1
+            self.emit("}")
+
     def block(self, stmts: list) -> None:
         self.push_scope()
         for st in stmts:
@@ -729,6 +738,14 @@ class CGen:
         if kind == "matchstmt":
             self.match_stmt(st)
             return
+        if kind == "defer":
+            self.func_defers.append(st[1])
+            return
+        if kind == "assert":
+            cond = self.expr(st[1])
+            msg = self.value_for("string", st[2]) if st[2] is not None else 'v_str("")'
+            self.emit(f"if (!v_truth({cond})) v_assert_fail((const char *)({msg}).u.p);")
+            return
         if kind == "for":
             self.for_stmt(st)
             return
@@ -736,7 +753,17 @@ class CGen:
             self.for_in_stmt(st)
             return
         if kind == "return":
-            if st[1] is None:
+            if self.func_defers:
+                if st[1] is None:
+                    self.emit_defers()
+                    self.emit("return v_void();")
+                else:
+                    self.uid += 1
+                    ret = f"v_ret_{self.uid}"
+                    self.emit(f"Value {ret} = {self.value_for(self.current_ret, st[1])};")
+                    self.emit_defers()
+                    self.emit(f"return {ret};")
+            elif st[1] is None:
                 self.emit("return v_void();")
             else:
                 self.emit(f"return {self.value_for(self.current_ret, st[1])};")
@@ -925,6 +952,8 @@ class CGen:
     def function(self, name: str, params: List[str], body: list) -> None:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
+        previous_defers = self.func_defers
+        self.func_defers = []
         self.current_ret = self.func_returns.get(name, "")
         self.current_str_type = ""
         self.push_scope()
@@ -936,16 +965,20 @@ class CGen:
             self.declare(p, False, types.get(p, ""))
         for st in body:
             self.stmt(st)
+        self.emit_defers()
         self.emit("return v_void();")
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
         self.current_ret = previous_ret
         self.current_str_type = previous_str
+        self.func_defers = previous_defers
 
     def method_function(self, method: MethodDecl) -> None:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
+        previous_defers = self.func_defers
+        self.func_defers = []
         self.current_ret = method.ret
         self.current_str_type = (
             method.struct
@@ -966,12 +999,14 @@ class CGen:
         self.indent += 1
         for st in method.body:
             self.stmt(st)
+        self.emit_defers()
         self.emit("return v_void();")
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
         self.current_ret = previous_ret
         self.current_str_type = previous_str
+        self.func_defers = previous_defers
 
     def structs_code(self) -> None:
         # C struct definitions

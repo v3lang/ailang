@@ -1,0 +1,9 @@
+body v
+second
+cleanup v
+ret v
+1
+void body
+void defer
+5
+6
