@@ -13,6 +13,7 @@
 | 数值类型、零值、文件 IO、`argc/arg()` | 是 | 是 | 是 | 是 | 共享子集 |
 | 作用域符号表、函数/字段/条件检查 | 否 | 是 | 否 | 否 | `c-only` |
 | `map` 字面量、读写、`.len`、`in` | 否 | 是 | 否 | 否 | `c-only` |
+| `[]T{}` / `[N]T{}`、`<<` 追加、`sort`/`sorted`、整数移位 | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
@@ -59,6 +60,31 @@ println('b' in m)
 - `m.delete(key)` 要求可变 map，键不存在时静默返回；删除使用线性探测的向后搬移，
   不引入墓碑。`m.keys()` 返回 `[]K`，`m.values()` 返回 `[]V`，都是新数组，顺序与
   `for-in` / 格式化一致。
+
+### 数组、固定数组与排序
+
+```v
+mut a := []int{}
+a << 3
+a.sort()
+b := a.sorted()
+
+mut fixed := [3]int{}
+fixed[1] = 7
+n := 1 << 3
+m := 16 >> 2
+```
+
+- `[]T{}` 是类型化空数组，`[]T{1, 2}` 按声明元素类型检查每个元素。
+- `[N]T{}` 是长度 N 的固定数组零值；`[N]T{...}` 的元素个数必须等于 N。省略的
+  固定数组字段/零值按元素类型递归生成，嵌套固定数组的每个槽独立。
+- 固定数组运行期仍是 `Arr`（`T_ARR=3`），但 `len == cap == N`，不可扩容；`<<` 与
+  `.push()` 对固定数组报编译诊断。
+- `<<` 左值是动态数组时追加单个元素，要求根变量 `mut` 且元素类型兼容；左值是整数
+  时是左移，`>>` 是右移，操作数必须是整数。批量 `arr << [1, 2]` 尚未实现。
+- `.sort()` 原地排序并要求根变量 `mut`；`.sorted()` 返回新 `[]T`，不要求 `mut`。
+  元素限数值、`string`、`bool`；排序不承诺稳定。
+- 固定数组暂时不能赋给 `[]T` 变量/字段/参数；两者只在各自类型内兼容。
 
 ### 切片
 
@@ -210,10 +236,11 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 24 | `containers`、`typed`、`methods`、`auto_methods` 各跑优化开关；16 个诊断用例；Linux/Windows 的 TCC/gcc 均 24/24 |
+| `make test-c-only` | 35 | `containers`、`typed`、`methods`、`auto_methods`、`arrays` 各跑优化开关；25 个诊断用例；Linux/Windows 的 TCC/gcc 均 35/35 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
 `delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
 值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
-显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖；
+显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖，
+`arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
 `err_*.v/.err` 锁定语义诊断文本。

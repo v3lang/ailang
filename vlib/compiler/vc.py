@@ -64,7 +64,7 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 
 # ---------------------------------------------------------------- lexer
 
-MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..")
+MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "in",
@@ -97,6 +97,26 @@ TYPE_TAGS = {
     "u8": 14, "u16": 15, "u32": 16, "u64": 17,
     "f32": 18, "f64": 19, "byte": 14, "rune": 12,
 }
+
+
+def fixed_array_parts(t: str) -> Optional[Tuple[int, str]]:
+    """Split `[N]T` into (N, T); return None for dynamic arrays/other types."""
+    if not t.startswith("["):
+        return None
+    i = 1
+    while i < len(t) and t[i].isdigit():
+        i += 1
+    if i == 1 or i >= len(t) or t[i] != "]":
+        return None
+    return int(t[1:i]), t[i + 1:]
+
+
+def array_elem_type(t: str) -> str:
+    """Element type of `[]T` or `[N]T`; empty for non-array types."""
+    if t.startswith("[]"):
+        return t[2:]
+    parts = fixed_array_parts(t)
+    return parts[1] if parts else ""
 
 
 def lex(src: str) -> List[Tok]:
@@ -260,6 +280,12 @@ class Parser:
         """Parse a type annotation used by functions, fields and zero values."""
         if self.at("p", "["):
             self.pos += 1
+            if self.at("int"):
+                n = int(self.take("int").val)
+                self.take_p("]")
+                if n <= 0:
+                    raise ValueError(msg("msg_aot_fixed_len"))
+                return f"[{n}]{self.parse_type()}"
             self.take_p("]")
             return "[]" + self.parse_type()
         if self.at("id"):
@@ -275,7 +301,10 @@ class Parser:
 
     def zero_expr(self, ptype: str) -> list:
         if ptype.startswith("[]"):
-            return ("array", [])
+            return ("typedarray", ptype, [])
+        fixed = fixed_array_parts(ptype)
+        if fixed:
+            return ("fixedarray", fixed[0], fixed[1], [])
         if ptype.startswith("map["):
             return ("map", [])
         if ptype in TYPE_TAGS:
@@ -378,16 +407,22 @@ class Parser:
         return self.parse_simple()
 
     def is_type_start(self, offset: int = 0) -> bool:
-        pos = self.pos + offset
-        if pos >= len(self.toks):
+        def type_at(pos: int) -> bool:
+            if pos >= len(self.toks):
+                return False
+            tok = self.toks[pos]
+            if tok.kind == "id":
+                name = str(tok.val)
+                return name in TYPE_TAGS or name in self.structs or name == "map"
+            if tok.kind == "p" and tok.val == "[":
+                if pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]":
+                    return type_at(pos + 2)
+                if (pos + 2 < len(self.toks) and self.toks[pos + 1].kind == "int"
+                        and self.toks[pos + 2].kind == "p" and self.toks[pos + 2].val == "]"):
+                    return type_at(pos + 3)
             return False
-        tok = self.toks[pos]
-        if tok.kind == "id":
-            name = str(tok.val)
-            return name in TYPE_TAGS or name in self.structs or name == "map"
-        if tok.kind == "p" and tok.val == "[":
-            return pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]"
-        return False
+
+        return type_at(self.pos + offset)
 
     def parse_simple(self) -> list:
         if self.at("id") and self.is_type_start(1):
@@ -446,17 +481,24 @@ class Parser:
         return node
 
     def parse_cmp(self) -> list:
-        node = self.parse_sum()
+        node = self.parse_shift()
         while (
             self.at("p", "<") or self.at("p", "<=") or self.at("p", ">")
             or self.at("p", ">=") or self.at("kw", "in")
         ):
             if self.at("kw", "in"):
                 self.pos += 1
-                node = ("in", node, self.parse_sum())
+                node = ("in", node, self.parse_shift())
             else:
                 op = str(self.take("p").val)
-                node = ("bin", op, node, self.parse_sum())
+                node = ("bin", op, node, self.parse_shift())
+        return node
+
+    def parse_shift(self) -> list:
+        node = self.parse_sum()
+        while self.at("p", "<<") or self.at("p", ">>"):
+            op = str(self.take("p").val)
+            node = ("bin", op, node, self.parse_sum())
         return node
 
     def parse_sum(self) -> list:
@@ -568,6 +610,29 @@ class Parser:
             return ("map", pairs)
         if tok.kind == "p" and tok.val == "[":
             self.pos += 1
+            if self.at("p", "]"):
+                self.pos += 1
+                save = self.pos
+                try:
+                    etype = self.parse_type()
+                    if self.at("p", "{"):
+                        return ("typedarray", "[]" + etype, self.parse_array_items())
+                except ValueError:
+                    pass
+                self.pos = save
+                return ("array", [])
+            save = self.pos
+            if self.at("int"):
+                n = int(self.take("int").val)
+                if self.at("p", "]"):
+                    self.pos += 1
+                    try:
+                        etype = self.parse_type()
+                        if self.at("p", "{"):
+                            return ("fixedarray", n, etype, self.parse_array_items())
+                    except ValueError:
+                        pass
+                self.pos = save
             items: List[list] = []
             while not self.at("p", "]"):
                 items.append(self.parse_expr())
@@ -594,6 +659,16 @@ class Parser:
             self.take_p(")")
             return node
         raise ValueError(msg("msg_aot_unexpected", token=repr(tok.val)))
+
+    def parse_array_items(self) -> list:
+        self.take_p("{")
+        items: List[list] = []
+        while not self.at("p", "}"):
+            items.append(self.parse_expr())
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p("}")
+        return items
 
 
 # ------------------------------------------------------------- codegen

@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS, MethodDecl, msg as _catalog
+from vc import TYPE_TAGS, MethodDecl, array_elem_type, fixed_array_parts, msg as _catalog
 
 Node = tuple
 Stmt = tuple
@@ -59,6 +59,12 @@ def _compatible(expected: str, actual: str) -> bool:
         return True
     if expected.startswith("[]") and actual == "[]any":
         return True
+    fixed = fixed_array_parts(expected)
+    if fixed is not None:
+        actual_fixed = fixed_array_parts(actual)
+        if actual_fixed is None or actual_fixed[0] != fixed[0]:
+            return False
+        return _compatible(fixed[1], actual_fixed[1])
     if expected.startswith("map[") and actual == "map[any]any":
         return True
     return expected == actual
@@ -75,9 +81,7 @@ def _numeric_result(a: str, b: str) -> str:
 
 
 def _array_elem(t: str) -> str:
-    if t.startswith("[]"):
-        return t[2:]
-    return ""
+    return array_elem_type(t)
 
 
 def _map_parts(t: str) -> Tuple[str, str]:
@@ -279,7 +283,7 @@ class Analyzer:
             iterable = st[2]
             itype = self.expr_type(iterable)
             self.push()
-            if itype.startswith("[]"):
+            if _array_elem(itype):
                 elem = _array_elem(itype)
                 if len(names) == 1:
                     self.declare(names[0], elem, False)
@@ -381,7 +385,7 @@ class Analyzer:
         if kind == "index":
             base_type = self.expr_type(target[1])
             key_type = self.expr_type(target[2])
-            if base_type.startswith("[]"):
+            if _array_elem(base_type):
                 elem = _array_elem(base_type)
                 if _known(key_type) and key_type not in INTEGERS:
                     raise ValueError(_msg("msg_sem_array_index"))
@@ -429,6 +433,26 @@ class Analyzer:
                 if not _compatible(first, t):
                     return "[]any"
             return "[]" + (first or "any")
+        if kind == "typedarray":
+            ptype, items = str(node[1]), node[2]
+            elem = _array_elem(ptype)
+            for item in items:
+                actual = self.expr_type(item)
+                if not self.compatible(elem, actual):
+                    raise ValueError(_msg("msg_sem_typed_array_elem",
+                                          expected=elem, actual=actual))
+            return ptype
+        if kind == "fixedarray":
+            length, elem, items = int(node[1]), str(node[2]), node[3]
+            if items and len(items) != length:
+                raise ValueError(_msg("msg_sem_fixed_len", length=length,
+                                      elem=elem, actual=len(items)))
+            for item in items:
+                actual = self.expr_type(item)
+                if not self.compatible(elem, actual):
+                    raise ValueError(_msg("msg_sem_typed_array_elem",
+                                          expected=elem, actual=actual))
+            return f"[{length}]{elem}"
         if kind == "map":
             pairs = node[1]
             if not pairs:
@@ -466,6 +490,21 @@ class Analyzer:
                 return "bool"
             if op in ("==", "!=", "<", "<=", ">", ">="):
                 return "bool"
+            if op == "<<" and _array_elem(left):
+                if fixed_array_parts(left) is not None:
+                    raise ValueError(_msg("msg_sem_fixed_append", type=left))
+                root = self.root_name(node[2])
+                sym = self.lookup(root) if root is not None else None
+                if root is None or sym is None or not sym.mutable:
+                    raise ValueError(_msg("msg_sem_array_append_mut"))
+                if not self.compatible(_array_elem(left), right):
+                    raise ValueError(_msg("msg_sem_array_append_elem"))
+                return ""
+            if op in ("<<", ">>"):
+                if _known(left) and _known(right):
+                    if left in FLOATS or right in FLOATS or left not in INTEGERS or right not in INTEGERS:
+                        raise ValueError(_msg("msg_sem_shift_type", left=left, right=right))
+                return "int"
             if op == "+" and (left == "string" or right == "string"):
                 return "string"
             return _numeric_result(left, right)
@@ -481,13 +520,13 @@ class Analyzer:
             return operand or "int"
         if kind == "len":
             t = self.expr_type(node[1])
-            if _known(t) and not (t == "string" or t.startswith("[]") or _map_parts(t) != ("", "")):
+            if _known(t) and not (t == "string" or _array_elem(t) or _map_parts(t) != ("", "")):
                 raise ValueError(_msg("msg_sem_len_type", type=t))
             return "int"
         if kind == "index":
             base = self.expr_type(node[1])
             key = self.expr_type(node[2])
-            if base.startswith("[]"):
+            if _array_elem(base):
                 if _known(key) and key not in INTEGERS:
                     raise ValueError(_msg("msg_sem_array_index"))
                 return _array_elem(base)
@@ -509,7 +548,11 @@ class Analyzer:
                 bt = self.expr_type(bound)
                 if _known(bt) and bt not in INTEGERS:
                     raise ValueError(_msg("msg_sem_slice_bounds"))
-            if base.startswith("[]") or base == "string":
+            if _array_elem(base):
+                if fixed_array_parts(base) is not None:
+                    return "[]" + _array_elem(base)
+                return base
+            if base == "string":
                 return base
             if _known(base):
                 raise ValueError(_msg("msg_sem_bad_slice", type=base))
@@ -517,7 +560,7 @@ class Analyzer:
         if kind == "in":
             needle = self.expr_type(node[1])
             container = self.expr_type(node[2])
-            if container.startswith("[]"):
+            if _array_elem(container):
                 if not _compatible(_array_elem(container), needle):
                     raise ValueError(_msg("msg_sem_in_elem"))
             elif _map_parts(container) != ("", ""):
@@ -541,6 +584,8 @@ class Analyzer:
         if kind == "push":
             base = self.expr_type(node[1])
             value = self.expr_type(node[2])
+            if fixed_array_parts(base) is not None:
+                raise ValueError(_msg("msg_sem_fixed_append", type=base))
             if not base.startswith("[]"):
                 if _known(base):
                     raise ValueError(_msg("msg_sem_push_type", type=base))
@@ -565,6 +610,22 @@ class Analyzer:
                 for arg in args:
                     self.expr_type(arg)
                 return ""
+            if _array_elem(rtype):
+                elem = _array_elem(rtype)
+                if name in ("sort", "sorted"):
+                    if args:
+                        raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                              name=name, arity=0, actual=len(args)))
+                    if not _known(elem) or not (elem in NUMERIC or elem == "string" or elem == "bool"):
+                        raise ValueError(_msg("msg_sem_sort_type", type=elem))
+                    if name == "sort":
+                        root = self.root_name(receiver)
+                        sym = self.lookup(root) if root is not None else None
+                        if root is None or sym is None or not sym.mutable:
+                            raise ValueError(_msg("msg_sem_sort_mut"))
+                        return ""
+                    return "[]" + elem
+                raise ValueError(_msg("msg_sem_array_method", name=name))
             if _map_parts(rtype) != ("", ""):
                 ktype, vtype = _map_parts(rtype)
                 if name == "delete":

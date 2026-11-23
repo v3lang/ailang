@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 24/24**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 35/35**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -45,13 +45,18 @@
 - `Value { long long tag; union { long long i; double f; void *p; } u; }`，
   与解释器/AOT 的 `(tag,data)` 值模型一致。
 - 标量按 `int/i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/bool` 的标签做窄化转换。
-- 字符串是 `char*`，数组是 `Arr { len, cap, data }`。
+- 字符串是 `char*`，数组是 `Arr { len, cap, data }`。固定数组也用 `Arr`，但
+  `len == cap == N`；`v_arr_fixed(N, tag)` 用 `v_zero(tag)` 初始化每个槽。
+- 数组排序由 `v_arr_sort`（`qsort`）与 `v_arr_sorted`（复制后排序）提供；元素限
+  数值、`string`、`bool`，`string` 按 `strcmp`，数值按 double/int 比较。
+- 整数移位由 `v_shl` / `v_shr` 提供，移位数按 63 截断，对齐 C 的未定义行为边界。
 - map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
   容量为 2 的幂，字符串键按 `strcmp` 比较。格式化输出（`println` / `str`）与
   `for-in` 遍历都按键的确定顺序，见运行期 map 分支。
 - 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
-  `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
+  `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map，
+  `[]T` 为空数组，`[N]T` 为长度 N 的固定数组，嵌套固定数组逐槽递归）。
 - 方法按 `fn_m_<id>_<name>` 生成，接收者是第一个 `Value` 参数；值接收者额外生成
   `v_copy_<id>(Value)` 做浅拷贝，`mut` 接收者直接传原结构体。
 - 每个结构体额外生成内部 `v_auto_str_<id>`（默认 `S{field: value, ...}`）；没有显式

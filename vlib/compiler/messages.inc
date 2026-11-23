@@ -295,6 +295,26 @@ msg_sem_map_method: .asciz "map has no method `{name}`"
 msg_sem_map_arity: .asciz "map method `{name}` expects {arity} argument(s), got {actual}"
 .globl msg_sem_map_delete_mut
 msg_sem_map_delete_mut: .asciz "map.delete requires a mutable map"
+.globl msg_sem_array_append_mut
+msg_sem_array_append_mut: .asciz "array append requires a mutable array"
+.globl msg_sem_array_append_elem
+msg_sem_array_append_elem: .asciz "array append value type mismatch"
+.globl msg_sem_fixed_append
+msg_sem_fixed_append: .asciz "cannot append to fixed array {type}"
+.globl msg_sem_fixed_len
+msg_sem_fixed_len: .asciz "fixed array [{length}]{elem} expects {length} element(s), got {actual}"
+.globl msg_sem_typed_array_elem
+msg_sem_typed_array_elem: .asciz "typed array element expects {expected}, got {actual}"
+.globl msg_sem_shift_type
+msg_sem_shift_type: .asciz "shift requires integer operands, got {left} and {right}"
+.globl msg_sem_array_method
+msg_sem_array_method: .asciz "array has no method `{name}`"
+.globl msg_sem_sort_type
+msg_sem_sort_type: .asciz "cannot sort values of type {type}"
+.globl msg_sem_sort_mut
+msg_sem_sort_mut: .asciz "array.sort requires a mutable array"
+.globl msg_aot_fixed_len
+msg_aot_fixed_len: .asciz "fixed array length must be positive"
 .globl msg_sem_not_lvalue
 msg_sem_not_lvalue: .asciz "assignment target is not a variable, field or index"
 .globl msg_aot_method_c_only

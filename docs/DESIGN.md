@@ -144,6 +144,18 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - **map 删除与视图**：`v_map_delete` 采用线性探测的向后搬移删除，避免墓碑破坏
   `v_map_find` 的“遇到空槽即未命中”约定；`v_map_keys` / `v_map_values` 复用
   `v_map_order` 生成新数组，顺序与 `for-in` 一致。
+- **数组与固定数组**：`[]T{}` / `[]T{...}` 生成 `v_arr_new` / `v_arr_make`；`[N]T{}`
+  生成 `v_arr_fixed(N, elem_tag)`，`[N]T{...}` 生成 `v_arr_make(N, ...)`。固定数组
+  仍用 `Arr`（`T_ARR=3`），但 `len == cap == N`，`sem` 禁止 `<<` / `.push()`。零值
+  字段按元素类型递归：固定数组的固定数组用 `v_arr_make` 包 N 个独立的内层
+  `v_arr_fixed`，避免共享同一数组头。
+- **`<<` 双语义**：`sem` 按左值类型分流；动态数组要求根变量 `mut` 且元素兼容，
+  生成 `v_arr_pushv`；整数生成 `v_shl`。`>>` 只做整数右移，生成 `v_shr`。`vc.py` 的
+  `parse_shift` 插在比较与加减之间，`MULTI_OPS` 加入 `<<` / `>>`。
+- **排序**：`.sort()` 生成 `v_arr_sort`（原地 `qsort`），`.sorted()` 生成
+  `v_arr_sorted`（复制到新数组后排序）。运行期标量比较：字符串 `strcmp`，浮点
+  按 `double`，其余按 `long long`；`sem` 只允许数值、`string`、`bool` 元素，
+  `.sort()` 还要求根变量 `mut`。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以
@@ -305,7 +317,9 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（1
 
 ## 11. 扩展路线
 
-1. 容器：`map`、切片 `a[start..end]`、数组 `for-in` 已在 C-only 阶段落地；旧端补齐或等晋级共享子集。类型化数组字面量、`<<` 仍待做。
+1. 容器：`map`、切片 `a[start..end]`、数组 `for-in`、`[]T{}` / `[N]T{}`、`<<` 单元素
+   追加与 `sort`/`sorted` 已在 C-only 阶段落地；批量 `arr << [1, 2]`、固定数组到
+   动态数组的拷贝赋值仍待做，旧端补齐或等晋级共享子集。
 2. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用、链式返回，
    以及自动 `str/new/del`；指针接收者、可见性、接口方法仍待做。自动 `.del()` 当前
    不是析构函数，只做字段清零。

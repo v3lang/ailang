@@ -140,6 +140,7 @@ static char *v_float_text(double x) {
 static Value (*g_struct_str)(long long sid, Value v);
 
 static Value v_to_str(Value v);
+static Value v_zero(long long tag);
 
 typedef struct MapKeyItem {
     MapEntry *entry;
@@ -460,6 +461,65 @@ static Value v_arr_make(long long n, ...) {
     for (i = 0; i < n; i++) v_arr_pushv(arr, va_arg(ap, Value));
     va_end(ap);
     return arr;
+}
+
+static Value v_arr_fixed(long long n, long long tag) {
+    Arr *a = (Arr *)malloc(sizeof(Arr));
+    long long i;
+    if (!a) v_die(VMSG_OOM);
+    a->len = n;
+    a->cap = n;
+    a->data = n ? (Value *)calloc((size_t)n, sizeof(Value)) : NULL;
+    if (n && !a->data) v_die(VMSG_OOM);
+    for (i = 0; i < n; i++) a->data[i] = v_zero(tag);
+    return v_obj(3, a);
+}
+
+static int v_arr_cmp_value(Value a, Value b) {
+    if (a.tag == 1 || b.tag == 1) {
+        if (a.tag != 1 || b.tag != 1) return a.tag < b.tag ? -1 : 1;
+        int c = strcmp((const char *)a.u.p, (const char *)b.u.p);
+        return c < 0 ? -1 : c > 0;
+    }
+    if (a.tag == 18 || a.tag == 19 || b.tag == 18 || b.tag == 19) {
+        double x = v_to_d(a), y = v_to_d(b);
+        return x < y ? -1 : x > y;
+    }
+    {
+        long long x = v_to_i(a), y = v_to_i(b);
+        return x < y ? -1 : x > y;
+    }
+}
+
+static int v_arr_cmp_item(const void *pa, const void *pb) {
+    return v_arr_cmp_value(*(const Value *)pa, *(const Value *)pb);
+}
+
+static Value v_arr_sort(Value arr) {
+    Arr *a;
+    if (arr.tag != 3 || !arr.u.p) v_die(VMSG_SORT_NON_ARRAY);
+    a = (Arr *)arr.u.p;
+    if (a->len > 1) qsort(a->data, (size_t)a->len, sizeof(Value), v_arr_cmp_item);
+    return arr;
+}
+
+static Value v_arr_sorted(Value arr) {
+    Arr *a;
+    Value out;
+    long long i;
+    if (arr.tag != 3 || !arr.u.p) v_die(VMSG_SORT_NON_ARRAY);
+    a = (Arr *)arr.u.p;
+    out = v_arr_new();
+    for (i = 0; i < a->len; i++) v_arr_pushv(out, a->data[i]);
+    return v_arr_sort(out);
+}
+
+static Value v_shl(Value a, Value b) {
+    return v_int(v_to_i(a) << (v_to_i(b) & 63));
+}
+
+static Value v_shr(Value a, Value b) {
+    return v_int(v_to_i(a) >> (v_to_i(b) & 63));
 }
 
 /* ------------------------------------------------------------- map

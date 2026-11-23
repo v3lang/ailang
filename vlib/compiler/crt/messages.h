@@ -12,6 +12,7 @@
 #define VMSG_DIV_ZERO            "division by zero"
 #define VMSG_TYPE_MISMATCH       "type mismatch"
 #define VMSG_PUSH_NON_ARRAY      "push on non-array"
+#define VMSG_SORT_NON_ARRAY      "sort on non-array"
 #define VMSG_ASSIGN_NON_MAP      "assign on non-map"
 #define VMSG_INDEX_NON_MAP       "index on non-map"
 #define VMSG_SLICE_BOUNDS        "slice bounds out of range"

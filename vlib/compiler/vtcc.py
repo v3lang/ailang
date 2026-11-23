@@ -23,7 +23,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from vc import TYPE_TAGS, MethodDecl, Parser, lex, msg
+from vc import (TYPE_TAGS, MethodDecl, Parser, array_elem_type,
+                fixed_array_parts, lex, msg)
 import sem
 import viropt
 
@@ -118,7 +119,7 @@ class CGen:
         return any(name in s for s in self.scopes)
 
     def field_tag(self, ftype: str) -> int:
-        if ftype.startswith("[]"):
+        if ftype.startswith("[]") or fixed_array_parts(ftype) is not None:
             return T_ARR
         if ftype.startswith("map["):
             return T_MAP
@@ -127,6 +128,16 @@ class CGen:
         if ftype not in self.struct_ids:
             self.err(msg("msg_aot_fieldtype", type=ftype))
         return T_OBJ + self.struct_ids[ftype]
+
+    def zero_for(self, ftype: str) -> str:
+        fixed = fixed_array_parts(ftype)
+        if fixed is not None:
+            length, elem = fixed
+            if fixed_array_parts(elem) is not None:
+                inner = self.zero_for(elem)
+                return f"v_arr_make({length}, {', '.join([inner] * length)})"
+            return f"v_arr_fixed({length}, {self.field_tag(elem)})"
+        return f"v_zero({self.field_tag(ftype)})"
 
     def type_of(self, node: list) -> str:
         kind = node[0]
@@ -142,6 +153,10 @@ class CGen:
             return self.var_types.get(str(node[1]), "")
         if kind == "structlit":
             return str(node[1])
+        if kind == "typedarray":
+            return str(node[1])
+        if kind == "fixedarray":
+            return f"[{int(node[1])}]{node[2]}"
         if kind == "array":
             if not node[1]:
                 return "[]any"
@@ -154,7 +169,10 @@ class CGen:
             value = self.type_of(node[1][0][1])
             return f"map[{key or 'any'}]{value or 'any'}"
         if kind == "slice":
-            return self.type_of(node[1])
+            base = self.type_of(node[1])
+            if fixed_array_parts(base) is not None:
+                return "[]" + array_elem_type(base)
+            return base
         if kind == "field":
             parent = self.type_of(node[1])
             if parent in self.struct_defs:
@@ -172,6 +190,13 @@ class CGen:
             method = self.methods.get((parent, name))
             if method is not None:
                 return method.ret
+            elem = array_elem_type(parent)
+            if elem:
+                if name == "sort":
+                    return ""
+                if name == "sorted":
+                    return "[]" + elem
+                return ""
             mp = sem._map_parts(parent)
             if mp != ("", ""):
                 if name == "keys":
@@ -197,11 +222,13 @@ class CGen:
             right = self.type_of(node[3])
             if op == "+" and (left == "string" or right == "string"):
                 return "string"
+            if op in ("<<", ">>"):
+                return "" if array_elem_type(left) else "int"
             return ""
         if kind == "index":
             base = self.type_of(node[1])
-            if base.startswith("[]"):
-                return base[2:]
+            if array_elem_type(base):
+                return array_elem_type(base)
             _key, value = sem._map_parts(base)
             return value
         return ""
@@ -229,8 +256,14 @@ class CGen:
             self.lookup(name)
             return self.c_name(name)
         if kind == "array":
-            items = [self.expr(x) for x in node[1]]
-            return f"v_arr_make({len(items)}{', ' if items else ''}{', '.join(items)})"
+            return self.array_value(array_elem_type(self.type_of(node)), node[1])
+        if kind == "typedarray":
+            return self.array_value(array_elem_type(str(node[1])), node[2])
+        if kind == "fixedarray":
+            elem, items = str(node[2]), node[3]
+            if items:
+                return self.array_value(elem, items)
+            return self.zero_for(f"[{int(node[1])}]{elem}")
         if kind == "map":
             items = []
             for key, value in node[1]:
@@ -251,6 +284,13 @@ class CGen:
             op = str(node[1])
             left = self.expr(node[2])
             right = self.expr(node[3])
+            if op == "<<":
+                elem = array_elem_type(self.type_of(node[2]))
+                if elem:
+                    return f"v_arr_pushv({left}, {self.value_for(elem, node[3])})"
+                return f"v_shl({left}, {right})"
+            if op == ">>":
+                return f"v_shr({left}, {right})"
             if op == "+":
                 ltype = self.type_of(node[2])
                 rtype = self.type_of(node[3])
@@ -312,6 +352,12 @@ class CGen:
             return self.call(node)
         self.err(msg("msg_c_unsupported_expr", kind=kind))
 
+    def array_value(self, elem: str, items: list) -> str:
+        if not items:
+            return "v_arr_new()"
+        values = [self.value_for(elem, item) for item in items]
+        return f"v_arr_make({len(values)}, {', '.join(values)})"
+
     def c_string(self, text: str) -> str:
         out = ['"']
         for ch in text:
@@ -362,7 +408,7 @@ class CGen:
             if fname in inits:
                 args.append(self.value_for(ftype, inits[fname]))
             else:
-                args.append(f"v_zero({self.field_tag(ftype)})")
+                args.append(self.zero_for(ftype))
         sid = self.struct_ids[name]
         return f"v_make_{sid}({', '.join(args)})"
 
@@ -389,6 +435,17 @@ class CGen:
                 sid = self.struct_ids[rtype]
                 recv = f"v_copy_{sid}({recv})"
             return f"{self.c_method(method)}({', '.join([recv] + args)})"
+        elem = array_elem_type(rtype)
+        if elem:
+            args = node[3]
+            if args:
+                self.err(msg("msg_sem_method_arity", struct=rtype, name=name,
+                             arity=0, actual=len(args)))
+            if name == "sort":
+                return f"v_arr_sort({self.expr(receiver)})"
+            if name == "sorted":
+                return f"v_arr_sorted({self.expr(receiver)})"
+            self.err(msg("msg_sem_array_method", name=name))
         mp = sem._map_parts(rtype)
         if mp != ("", ""):
             ktype, vtype = mp
@@ -804,8 +861,7 @@ class CGen:
             self.emit(f"S_{sid} *p = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
             self.emit("if (!p) v_die(VMSG_OOM);")
             for fname, ftype in fields:
-                tag = self.field_tag(ftype)
-                self.emit(f"p->{self.c_field(fname)} = v_zero({tag});")
+                self.emit(f"p->{self.c_field(fname)} = {self.zero_for(ftype)};")
             self.emit(f"return v_obj({T_OBJ + sid}, p);")
             self.indent -= 1
             self.emit("}")
@@ -928,7 +984,7 @@ class CGen:
             self.emit(f"S_{sid} *p = (S_{sid} *)v.u.p;")
             self.emit("if (!p) return v_void();")
             for fname, ftype in fields:
-                self.emit(f"p->{self.c_field(fname)} = v_zero({self.field_tag(ftype)});")
+                self.emit(f"p->{self.c_field(fname)} = {self.zero_for(ftype)};")
             self.emit("return v_void();")
             self.indent -= 1
             self.emit("}")
