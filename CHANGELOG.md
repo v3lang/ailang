@@ -69,6 +69,11 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   和 `in`，`[]string` 的 `.push()`，以及 `read_file` / `write_file` / `append_file`
   的字符串参数都按目标类型调用 `.str()`；`sem` 的 map key / push 检查改用同一
   兼容规则。C-only 回归的运行目录改为临时目录，避免文件内建用例在仓库留下产物。
+- **map 删除与键值视图**：新增 `m.delete(key)`、`m.keys()`、`m.values()`。
+  `v_map_delete` 用线性探测的向后搬移删除，不引入墓碑；`delete` 要求可变 map，
+  键不存在时静默返回。`keys()` / `values()` 返回 `[]K` / `[]V` 新数组，顺序与
+  `for-in` 一致。`sem` 新增 map 方法参数/接收者/键类型检查，C-only 回归升至 24 项
+  （4 个成功用例 × 优化开关 + 16 个诊断用例）。
 - **map 键序统一到遍历**：新增 `v_map_key_cmp`，两个数值键按数值、其余按键渲染后的
   字符串、槽位兜底；`v_map_sorted`（格式化）与新增 `v_map_order`（`for-in`）共用。
   `for-in` 不再按哈希槽遍历，`println(map)` / `str(map)` 与遍历顺序一致；测试补了
@@ -102,10 +107,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 23/23
-  （4 个成功用例 × 优化开关 + 15 个诊断用例）；优化开/关输出一致。
-- Linux 侧在 `d7b0166` 上验证 map 键序：C-only 的 TCC 0.9.28rc / gcc 11.4
-  均为 23/23，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 24/24
+  （4 个成功用例 × 优化开关 + 16 个诊断用例）；优化开/关输出一致。
+- Linux 侧在 `06c48d1` 上验证 map 删除与键值视图：C-only 的 TCC 0.9.28rc /
+  gcc 11.4 均为 24/24，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   自动 `.str()` 的隐式字符串上下文、容器内结构体格式化、静态 `string` 目标转换、
   map 键/`.push()`/内建字符串参数转换，以及 map 格式化与 `for-in` 稳定遍历在 Linux
   与 Windows 上输出一致。

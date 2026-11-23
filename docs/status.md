@@ -56,7 +56,9 @@ println('b' in m)
 - `map` 的格式化与遍历顺序是确定的：数值键按数值排序，其余键按渲染后的字符串，
   同键再按值、槽位兜底。`println(map)` / `str(map)` 和 `for-in` 共用这套键序，
   与插入顺序和哈希槽无关。仍不要在 `for-in` 遍历期间插入/删除键，扩容会使遍历失效。
-- 当前没有 `delete`、`keys()`、`values()`；后续再补。
+- `m.delete(key)` 要求可变 map，键不存在时静默返回；删除使用线性探测的向后搬移，
+  不引入墓碑。`m.keys()` 返回 `[]K`，`m.values()` 返回 `[]V`，都是新数组，顺序与
+  `for-in` / 格式化一致。
 
 ### 切片
 
@@ -208,10 +210,10 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 23 | `containers`、`typed`、`methods`、`auto_methods` 各跑优化开关；15 个诊断用例；Linux/Windows 的 TCC/gcc 均 23/23 |
+| `make test-c-only` | 24 | `containers`、`typed`、`methods`、`auto_methods` 各跑优化开关；16 个诊断用例；Linux/Windows 的 TCC/gcc 均 24/24 |
 
-C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`，
-`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
+C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
+`delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
 值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
 显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖；
 `err_*.v/.err` 锁定语义诊断文本。

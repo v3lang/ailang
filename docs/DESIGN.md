@@ -141,6 +141,9 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   渲染后的字符串，最后按原槽位兜底。`v_to_str` / `v_print_value` 的 map 分支用
   `v_map_sorted`（同键再按渲染后的值），`for-in` 用 `v_map_order` 只排键；两者都只
   收集 `used` 槽位，所以格式化与遍历顺序一致且稳定，不再依赖哈希槽。
+- **map 删除与视图**：`v_map_delete` 采用线性探测的向后搬移删除，避免墓碑破坏
+  `v_map_find` 的“遇到空槽即未命中”约定；`v_map_keys` / `v_map_values` 复用
+  `v_map_order` 生成新数组，顺序与 `for-in` 一致。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以

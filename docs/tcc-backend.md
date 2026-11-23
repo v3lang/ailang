@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 23/23**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 24/24**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -174,8 +174,9 @@ for i, x in s {
 语义约定：
 
 - `map` 键先支持 `string` / 整数 / `bool`；缺失键返回该 map 首次写入值类型的零值，
-  空 map 默认 `int` 零值。`println` / `str` 与 `for-in` 都按确定键序：数值键按数值，
-  其余按键的字符串表示，再按值、槽位兜底。遍历期间仍不要修改 map。
+  空 map 默认 `int` 零值。`println` / `str` 按键序并在同键时按值、槽位兜底；
+  `for-in`、`keys()` / `values()` 使用同一键序（同键按槽位）。`m.delete(key)` 要求
+  可变 map，键不存在时静默返回；遍历期间仍不要修改 map。
 - 切片是副本；字符串切片按 UTF-8 字节下标，越界是运行期错误。
 - `for-in`：单变量在数组/字符串给元素，在 map 给键；双变量在数组/字符串给
   `(index, value)`，在 map 给 `(key, value)`。
@@ -304,7 +305,7 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
 2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器与方法是 C-only**：`map`、切片、`for-in`、结构体方法没有回填旧端；map
-   不支持 `delete`/`keys()`/`values()`，格式化与遍历按确定键序；切片是副本而不是共享视图，
+   已支持 `delete`/`keys()`/`values()`，格式化与遍历按确定键序；切片是副本而不是共享视图，
    字符串按字节下标。方法首版不支持 `&S` 指针接收者、同名多签名重载、方法表达式、
    接口方法和可见性，`push`/`len` 方法名与内建成员语法冲突。自动 `.del()` 只做字段
    清零，不是析构函数；自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。
