@@ -35,6 +35,20 @@ NUMERIC = {
 FLOATS = {"f32", "f64"}
 INTEGERS = NUMERIC - FLOATS
 AUTO_STRUCT_METHODS = {"str", "new", "del"}
+STRING_METHODS = {
+    # name: (arity, return type, expected argument types)
+    "contains": (1, "bool", ("string",)),
+    "starts_with": (1, "bool", ("string",)),
+    "ends_with": (1, "bool", ("string",)),
+    "to_upper": (0, "string", ()),
+    "to_lower": (0, "string", ()),
+    "trim_space": (0, "string", ()),
+    "replace": (2, "string", ("string", "string")),
+    "repeat": (1, "string", ("int",)),
+    "split": (1, "[]string", ("string",)),
+    "substr": (2, "string", ("int", "int")),
+    "index": (1, "int", ("string",)),
+}
 TAG_TYPES = {
     0: "int", 1: "string", 2: "bool",
     10: "i8", 11: "i16", 12: "i32", 13: "i64",
@@ -417,6 +431,10 @@ class Analyzer:
             return "bool"
         if kind == "str":
             return "string"
+        if kind == "istr":
+            for part in node[1]:
+                self.expr_type(part)
+            return "string"
         if kind == "float":
             return "f64"
         if kind == "zero":
@@ -610,6 +628,20 @@ class Analyzer:
                 for arg in args:
                     self.expr_type(arg)
                 return ""
+            if rtype == "string":
+                spec = STRING_METHODS.get(name)
+                if spec is None:
+                    raise ValueError(_msg("msg_sem_string_method", name=name))
+                arity, ret, expected = spec
+                if len(args) != arity:
+                    raise ValueError(_msg("msg_sem_string_arity", name=name,
+                                          arity=arity, actual=len(args)))
+                for arg, want in zip(args, expected):
+                    actual = self.expr_type(arg)
+                    if not self.compatible(want, actual):
+                        raise ValueError(_msg("msg_sem_string_arg", name=name,
+                                              expected=want, actual=actual))
+                return ret
             if _array_elem(rtype):
                 elem = _array_elem(rtype)
                 if name in ("sort", "sorted"):

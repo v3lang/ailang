@@ -113,6 +113,153 @@ static char *v_strdup(const char *s) {
     return v_strdup_len(s, (long long)strlen(s));
 }
 
+static Value v_arr_new(void);
+static Value v_arr_pushv(Value arr, Value item);
+
+static const char *v_str_text(Value v) {
+    return (const char *)v.u.p;
+}
+
+static Value v_str_contains(Value s, Value sub) {
+    return v_bool(strstr(v_str_text(s), v_str_text(sub)) != NULL);
+}
+
+static Value v_str_starts_with(Value s, Value pre) {
+    const char *x = v_str_text(s);
+    const char *y = v_str_text(pre);
+    return v_bool(strncmp(x, y, strlen(y)) == 0);
+}
+
+static Value v_str_ends_with(Value s, Value suf) {
+    const char *x = v_str_text(s);
+    const char *y = v_str_text(suf);
+    size_t nx = strlen(x), ny = strlen(y);
+    return v_bool(ny <= nx && strcmp(x + nx - ny, y) == 0);
+}
+
+static Value v_str_to_upper(Value s) {
+    const char *x = v_str_text(s);
+    char *p = v_strdup(x);
+    char *q;
+    for (q = p; *q; q++) {
+        if (*q >= 'a' && *q <= 'z') *q = (char)(*q - 'a' + 'A');
+    }
+    return v_str(p);
+}
+
+static Value v_str_to_lower(Value s) {
+    const char *x = v_str_text(s);
+    char *p = v_strdup(x);
+    char *q;
+    for (q = p; *q; q++) {
+        if (*q >= 'A' && *q <= 'Z') *q = (char)(*q - 'A' + 'a');
+    }
+    return v_str(p);
+}
+
+static int v_str_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static Value v_str_trim_space(Value s) {
+    const char *x = v_str_text(s);
+    size_t start = 0, end = strlen(x);
+    while (start < end && v_str_space(x[start])) start++;
+    while (end > start && v_str_space(x[end - 1])) end--;
+    return v_str(v_strdup_len(x + start, (long long)(end - start)));
+}
+
+static Value v_str_replace(Value s, Value old, Value rep) {
+    const char *x = v_str_text(s);
+    const char *a = v_str_text(old);
+    const char *b = v_str_text(rep);
+    size_t nx = strlen(x), na = strlen(a), nb = strlen(b);
+    size_t count = 0, i, pos = 0, out_len;
+    char *out, *p;
+    if (na == 0) return v_str(v_strdup(x));
+    for (i = 0; i + na <= nx; ) {
+        if (strncmp(x + i, a, na) == 0) {
+            count++;
+            i += na;
+        } else {
+            i++;
+        }
+    }
+    out_len = count * nb + (nx - count * na);
+    out = (char *)malloc(out_len + 1);
+    if (!out) v_die(VMSG_OOM);
+    p = out;
+    i = 0;
+    while (i < nx) {
+        if (i + na <= nx && strncmp(x + i, a, na) == 0) {
+            memcpy(p, b, nb);
+            p += nb;
+            i += na;
+        } else {
+            *p++ = x[i++];
+        }
+    }
+    *p = '\0';
+    return v_str(out);
+}
+
+static Value v_str_repeat(Value s, Value n) {
+    const char *x = v_str_text(s);
+    long long times = v_to_i(n);
+    size_t nx = strlen(x), i;
+    char *out, *p;
+    if (times <= 0) return v_str("");
+    out = (char *)malloc(nx * (size_t)times + 1);
+    if (!out) v_die(VMSG_OOM);
+    p = out;
+    for (i = 0; i < (size_t)times; i++) {
+        memcpy(p, x, nx);
+        p += nx;
+    }
+    *p = '\0';
+    return v_str(out);
+}
+
+static Value v_str_split(Value s, Value sep) {
+    const char *x = v_str_text(s);
+    const char *d = v_str_text(sep);
+    size_t nx = strlen(x), nd = strlen(d);
+    Value arr = v_arr_new();
+    size_t start = 0, i = 0;
+    if (nd == 0) {
+        for (i = 0; i < nx; i++) v_arr_pushv(arr, v_str(v_strdup_len(x + i, 1)));
+        return arr;
+    }
+    while (i + nd <= nx) {
+        if (strncmp(x + i, d, nd) == 0) {
+            v_arr_pushv(arr, v_str(v_strdup_len(x + start, (long long)(i - start))));
+            i += nd;
+            start = i;
+        } else {
+            i++;
+        }
+    }
+    v_arr_pushv(arr, v_str(v_strdup_len(x + start, (long long)(nx - start))));
+    return arr;
+}
+
+static Value v_str_substr(Value s, Value start, Value count) {
+    const char *x = v_str_text(s);
+    long long nx = (long long)strlen(x);
+    long long a = v_to_i(start), n = v_to_i(count);
+    if (a < 0) a = 0;
+    if (a > nx) a = nx;
+    if (n < 0) n = 0;
+    if (n > nx - a) n = nx - a;
+    return v_str(v_strdup_len(x + a, n));
+}
+
+static Value v_str_index(Value s, Value sub) {
+    const char *x = v_str_text(s);
+    const char *p = strstr(x, v_str_text(sub));
+    return v_int(p ? (long long)(p - x) : -1);
+}
+
 static char *v_float_text(double x) {
     char buf[96];
     int i;

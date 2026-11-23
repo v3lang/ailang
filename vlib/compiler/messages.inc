@@ -309,6 +309,12 @@ msg_sem_typed_array_elem: .asciz "typed array element expects {expected}, got {a
 msg_sem_shift_type: .asciz "shift requires integer operands, got {left} and {right}"
 .globl msg_sem_array_method
 msg_sem_array_method: .asciz "array has no method `{name}`"
+.globl msg_sem_string_method
+msg_sem_string_method: .asciz "string has no method `{name}`"
+.globl msg_sem_string_arity
+msg_sem_string_arity: .asciz "string.{name} expects {arity} argument(s), got {actual}"
+.globl msg_sem_string_arg
+msg_sem_string_arg: .asciz "string.{name} argument expects {expected}, got {actual}"
 .globl msg_sem_sort_type
 msg_sem_sort_type: .asciz "cannot sort values of type {type}"
 .globl msg_sem_sort_mut

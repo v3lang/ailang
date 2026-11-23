@@ -143,6 +143,8 @@ class CGen:
         kind = node[0]
         if kind == "str":
             return "string"
+        if kind == "istr":
+            return "string"
         if kind == "int":
             return "int"
         if kind == "bool":
@@ -187,6 +189,9 @@ class CGen:
                 method = self.methods.get((type_name, name))
                 return method.ret if method is not None else type_name
             parent = self.type_of(node[1])
+            if parent == "string":
+                spec = sem.STRING_METHODS.get(name)
+                return spec[1] if spec is not None else ""
             method = self.methods.get((parent, name))
             if method is not None:
                 return method.ret
@@ -242,6 +247,14 @@ class CGen:
             return f"v_bool({'1' if node[1] else '0'})"
         if kind == "str":
             return f"v_str({self.c_string(str(node[1]))})"
+        if kind == "istr":
+            parts = [self.value_for("string", part) for part in node[1]]
+            if not parts:
+                return 'v_str("")'
+            out = parts[0]
+            for part in parts[1:]:
+                out = f"v_add({out}, {part})"
+            return out
         if kind == "float":
             ip, frac, digits = node[1], node[2], node[3]
             if digits:
@@ -435,6 +448,19 @@ class CGen:
                 sid = self.struct_ids[rtype]
                 recv = f"v_copy_{sid}({recv})"
             return f"{self.c_method(method)}({', '.join([recv] + args)})"
+        if rtype == "string":
+            spec = sem.STRING_METHODS.get(name)
+            if spec is None:
+                self.err(msg("msg_sem_string_method", name=name))
+            arity, _ret, expected = spec
+            args = node[3]
+            if len(args) != arity:
+                self.err(msg("msg_sem_string_arity", name=name,
+                             arity=arity, actual=len(args)))
+            values = [self.expr(receiver)]
+            for arg, want in zip(args, expected):
+                values.append(self.value_for(want, arg))
+            return f"v_str_{name}({', '.join(values)})"
         elem = array_elem_type(rtype)
         if elem:
             args = node[3]

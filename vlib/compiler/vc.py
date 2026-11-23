@@ -119,6 +119,82 @@ def array_elem_type(t: str) -> str:
     return parts[1] if parts else ""
 
 
+def _read_interp_expr(src: str, i: int, n: int) -> Tuple[str, int]:
+    """Read the body of `${...}` starting at `{`; return (raw, next_index)."""
+    depth = 1
+    j = i + 1
+    while j < n:
+        ch = src[j]
+        if ch in "'\"":
+            quote = ch
+            j += 1
+            while j < n and src[j] != quote:
+                if src[j] == "\\":
+                    j += 2
+                else:
+                    j += 1
+            j += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i + 1:j], j + 1
+        j += 1
+    raise ValueError(msg("msg_badstr"))
+
+
+def lex_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
+    """Decode a quoted string; `$name` / `${expr}` produce an `istr` token."""
+    start = i
+    i += 1
+    buf: List[str] = []
+    parts: List[Tuple[str, str]] = []
+
+    def flush() -> None:
+        if buf:
+            parts.append(("lit", "".join(buf)))
+            buf.clear()
+
+    while i < n and src[i] != quote:
+        ch = src[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = src[i + 1]
+            mapping = {"n": "\n", "t": "\t", "r": "\r", "0": "\0",
+                       "\\": "\\", "'": "'", '"': '"', "$": "$"}
+            buf.append(mapping.get(nxt, nxt))
+            i += 2
+            continue
+        if ch == "$":
+            if i + 1 < n and src[i + 1] == "{":
+                raw, end = _read_interp_expr(src, i + 1, n)
+                if not raw.strip():
+                    raise ValueError(msg("msg_badstr"))
+                flush()
+                parts.append(("expr", raw.strip()))
+                i = end
+                continue
+            if i + 1 < n and (src[i + 1].isalpha() or src[i + 1] == "_"):
+                j = i + 1
+                while j < n and (src[j].isalnum() or src[j] == "_"):
+                    j += 1
+                flush()
+                parts.append(("expr", src[i + 1:j]))
+                i = j
+                continue
+        buf.append(ch)
+        i += 1
+    if i >= n:
+        raise ValueError(msg("msg_badstr"))
+    i += 1
+    flush()
+    if any(kind == "expr" for kind, _ in parts):
+        return Tok("istr", parts, start), i
+    text = "".join(text for _, text in parts)
+    return Tok("str", text, start), i
+
+
 def lex(src: str) -> List[Tok]:
     toks: List[Tok] = []
     i = 0
@@ -133,24 +209,8 @@ def lex(src: str) -> List[Tok]:
                 i += 1
             continue
         if c in "'\"":
-            quote = c
-            i += 1
-            buf: List[str] = []
-            while i < n and src[i] != quote:
-                ch = src[i]
-                if ch == "\\" and i + 1 < n:
-                    nxt = src[i + 1]
-                    mapping = {"n": "\n", "t": "\t", "r": "\r", "0": "\0",
-                               "\\": "\\", "'": "'", '"': '"'}
-                    buf.append(mapping.get(nxt, nxt))
-                    i += 2
-                    continue
-                buf.append(ch)
-                i += 1
-            if i >= n:
-                raise ValueError(msg("msg_badstr"))
-            i += 1
-            toks.append(Tok("str", "".join(buf), i))
+            tok, i = lex_string(src, i, n, c)
+            toks.append(tok)
             continue
         if c.isdigit():
             start = i
@@ -594,6 +654,24 @@ class Parser:
         if tok.kind == "str":
             self.pos += 1
             return ("str", str(tok.val))
+        if tok.kind == "istr":
+            self.pos += 1
+            nodes: List[list] = []
+            for part_kind, text in tok.val:
+                if part_kind == "lit":
+                    nodes.append(("str", str(text)))
+                    continue
+                sub = Parser(lex(str(text)))
+                sub.structs = self.structs
+                sub.func_params = self.func_params
+                sub.func_returns = self.func_returns
+                sub.methods = self.methods
+                node = sub.parse_expr()
+                if not sub.at("eof"):
+                    raise ValueError(msg("msg_aot_expected", expected="end of interpolation",
+                                         got=repr(sub.cur().val)))
+                nodes.append(node)
+            return ("istr", nodes)
         if tok.kind == "kw" and tok.val in ("true", "false"):
             self.pos += 1
             return ("bool", tok.val == "true")
