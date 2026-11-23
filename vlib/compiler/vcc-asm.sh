@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compile a .v file into a standalone, libc-free executable.
-# usage: vlib/compiler/vcc-asm.sh examples/hello.v [bin/hello]
+# usage: vlib/compiler/vcc-asm.sh examples/basics/hello.v [bin/hello]
 # target: V001_TARGET=linux|bsd|darwin (default: host uname)
 set -e
 AS=${AS:-as}

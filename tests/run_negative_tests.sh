@@ -11,7 +11,7 @@ tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 if [ ! -x bin/vgen ]; then
-	python3 vlib/compiler/vc.py examples/vgen.v > "$tmp/vgen.s" || exit 1
+	python3 vlib/compiler/vc.py examples/compiler/vgen.v > "$tmp/vgen.s" || exit 1
 	as --64 -I vlib/compiler -o "$tmp/vgen.o" "$tmp/vgen.s" || exit 1
 	ld -o bin/vgen "$tmp/vgen.o" bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o || exit 1
 fi
@@ -45,10 +45,10 @@ check() {
 check missing_source 2 'cannot read file' '' ./bin/v001 "$tmp/does-not-exist.v"
 
 # 2. Runtime error on immutable assignment: stderr only.
-check immutable_error 2 'cannot assign to immutable' '' ./bin/v001 tests/cases/err_immut.v
+check immutable_error 2 'cannot assign to immutable' '' ./bin/v001 tests/language/diagnostics/err_immut.v
 
 # 3. eprintln goes to stderr while println stays on stdout.
-check channel_split 0 'diagnostic line' 'normal output' ./bin/v001 tests/cases/eprint.v
+check channel_split 0 'diagnostic line' 'normal output' ./bin/v001 tests/language/basics/eprint.v
 
 # 4. vgen rejects a source with no fn main() and emits no assembly.
 : > "$tmp/empty.v"

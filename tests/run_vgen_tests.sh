@@ -1,5 +1,5 @@
 #!/bin/sh
-# vgen tests: build examples/vgen.v with the Python AOT frontend, compile every
+# vgen tests: build examples/compiler/vgen.v with the Python AOT frontend, compile every
 # core/feature case with vgen, compare stdout/exit code with the interpreter,
 # then verify the generated code generator reaches a fixed point.
 set -u
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 
 mkdir -p bin/vgen_out
 
-python3 vlib/compiler/vc.py examples/vgen.v > bin/vgen_out/vgen.s || exit 1
+python3 vlib/compiler/vc.py examples/compiler/vgen.v > bin/vgen_out/vgen.s || exit 1
 as --64 -I vlib/compiler -o bin/vgen_out/vgen.o bin/vgen_out/vgen.s || exit 1
 ld -o bin/vgen bin/vgen_out/vgen.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o || exit 1
 
@@ -50,11 +50,11 @@ run_case() {
 }
 
 for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint; do
-	run_case "$name" "tests/cases/$name.v" \
+	run_case "$name" "tests/language/basics/$name.v" \
 		"bin/vgen_out/$name.s" "bin/vgen_out/$name.o" "bin/vgen_out/$name"
 done
 
-for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v tests/features/zero_values.v tests/features/struct_zero.v tests/features/struct_array_zero.v examples/string_fn.v; do
+for src in tests/features/array.v tests/features/struct_aot.v tests/features/fileio.v tests/features/for_c.v tests/features/multi_index.v tests/features/zero_values.v tests/features/struct_zero.v tests/features/struct_array_zero.v examples/features/string_fn.v; do
 	name=$(basename "$src" .v)
 	run_case "feat_$name" "$src" \
 		"bin/vgen_out/feat_$name.s" "bin/vgen_out/feat_$name.o" "bin/vgen_out/feat_$name"
@@ -78,10 +78,10 @@ fi
 
 # self-hosting: vgen -> vgen2 -> vgen3, then compare the two generated assembly
 # files byte for byte; a stable fixed point means code generation is complete.
-./bin/vgen examples/vgen.v > bin/vgen_out/self1.s || fail=$((fail + 1))
+./bin/vgen examples/compiler/vgen.v > bin/vgen_out/self1.s || fail=$((fail + 1))
 as --64 -I vlib/compiler -o bin/vgen_out/self1.o bin/vgen_out/self1.s || fail=$((fail + 1))
 ld -o bin/vgen_out/vgen2 bin/vgen_out/self1.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o || fail=$((fail + 1))
-./bin/vgen_out/vgen2 examples/vgen.v > bin/vgen_out/self2.s || fail=$((fail + 1))
+./bin/vgen_out/vgen2 examples/compiler/vgen.v > bin/vgen_out/self2.s || fail=$((fail + 1))
 
 if cmp -s bin/vgen_out/self1.s bin/vgen_out/self2.s; then
 	printf 'PASS  %-10s vgen2 output is a fixed point\n' "selfhost"
@@ -93,10 +93,10 @@ fi
 
 as --64 -I vlib/compiler -o bin/vgen_out/self2.o bin/vgen_out/self2.s || fail=$((fail + 1))
 ld -o bin/vgen_out/vgen3 bin/vgen_out/self2.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o || fail=$((fail + 1))
-./bin/vgen_out/vgen3 examples/hello.v > bin/vgen_out/hello_self.s || fail=$((fail + 1))
+./bin/vgen_out/vgen3 examples/basics/hello.v > bin/vgen_out/hello_self.s || fail=$((fail + 1))
 as --64 -I vlib/compiler -o bin/vgen_out/hello_self.o bin/vgen_out/hello_self.s || fail=$((fail + 1))
 ld -o bin/vgen_out/hello_self bin/vgen_out/hello_self.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o || fail=$((fail + 1))
-want=$("./bin/v001" examples/hello.v 2>&1)
+want=$("./bin/v001" examples/basics/hello.v 2>&1)
 got=$(bin/vgen_out/hello_self 2>&1)
 if [ "$got" = "$want" ]; then
 	printf 'PASS  %-10s third-stage vgen compiles hello\n' "stage3"

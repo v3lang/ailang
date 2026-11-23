@@ -1,9 +1,9 @@
 # vlang default compiler driver: TCC / C99 by default.
 #
 # PowerShell-native usage:
-#   .\vcc.ps1 examples\hello.v
-#   .\vcc.ps1 examples\fib.v -Out bin\fib.exe -Release
-#   .\vcc.ps1 examples\hello.v -Asm -Out bin\hello-asm.exe
+#   .\vcc.ps1 examples\basics\hello.v
+#   .\vcc.ps1 examples\basics\fib.v -Out bin\fib.exe -Release
+#   .\vcc.ps1 examples\basics\hello.v -Asm -Out bin\hello-asm.exe
 #
 # For GNU-style flags (-o, --release) use .\vcc.cmd or call vcc.py directly.
 # On Windows the legacy -Asm backend is unavailable; use the C backend or WSL.

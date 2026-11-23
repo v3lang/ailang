@@ -1,4 +1,4 @@
-﻿# Regression tests for bin\v001.exe (the Windows build), compared with the
+# Regression tests for bin\v001.exe (the Windows build), compared with the
 # same golden files the Linux suite uses. stdout and stderr are captured to
 # separate files: PowerShell's 2>&1 merge does not preserve native write order,
 # so stderr is prepended explicitly (diagnostics are emitted before normal
@@ -34,11 +34,11 @@ function Invoke-Exe([string]$exePath, [string]$src, [string[]]$extra) {
 
 $pass = 0
 $fail = 0
-Get-ChildItem (Join-Path $root 'tests\cases\*.v') | ForEach-Object {
+Get-ChildItem (Join-Path $root 'tests\language\*\*.v') | ForEach-Object {
     $name = $_.BaseName
-    $want = (Get-Content -Raw (Join-Path $root "tests\expected\$name.out")) -replace "`r`n", "`n"
+    $want = (Get-Content -Raw ([IO.Path]::ChangeExtension($_.FullName, '.out'))) -replace "`r`n", "`n"
     $wantRc = 0
-    $rcFile = Join-Path $root "tests\expected\$name.rc"
+    $rcFile = [IO.Path]::ChangeExtension($_.FullName, '.rc')
     if (Test-Path $rcFile) { $wantRc = [int](Get-Content -Raw $rcFile) }
 
     $result = Invoke-Exe $exe $_.FullName @()

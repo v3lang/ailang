@@ -37,7 +37,7 @@ else
 fi
 
 # 3. AOT compiler diagnostics must come from the same catalog, with exact text.
-python3 vlib/compiler/vc.py tests/cases/err_var.v >"$tmp/out" 2>"$tmp/err"
+python3 vlib/compiler/vc.py tests/language/diagnostics/err_var.v >"$tmp/out" 2>"$tmp/err"
 rc=$?
 if [ "$rc" -eq 2 ] && [ ! -s "$tmp/out" ] && \
    [ "$(cat "$tmp/err")" = "vc: error: undefined variable: x" ]; then
@@ -82,7 +82,7 @@ fi
 sed -e 's/.asciz "undefined variable"/.asciz "变量未定义"/' \
     -e 's/.asciz "type mismatch"/.asciz "类型不匹配"/' \
 	vlib/compiler/messages.inc > "$tmp/messages.zh.inc"
-V001_MESSAGES="$tmp/messages.zh.inc" python3 vlib/compiler/vc.py tests/cases/err_var.v \
+V001_MESSAGES="$tmp/messages.zh.inc" python3 vlib/compiler/vc.py tests/language/diagnostics/err_var.v \
 	>"$tmp/out" 2>"$tmp/err"
 rc=$?
 if [ "$rc" -eq 2 ] && [ ! -s "$tmp/out" ] && \
@@ -94,7 +94,7 @@ fi
 
 # 6. Translating msg_type must also change the assembly emitted by vc.py
 #    (the old escape_asm turned every non-ASCII code point into '?').
-V001_MESSAGES="$tmp/messages.zh.inc" python3 vlib/compiler/vc.py tests/cases/hello.v \
+V001_MESSAGES="$tmp/messages.zh.inc" python3 vlib/compiler/vc.py tests/language/basics/hello.v \
 	>"$tmp/hello.s" 2>"$tmp/err"
 if [ ! -s "$tmp/err" ] && \
    grep -Fq '.Lmsg_type: .asciz "类型不匹配"' "$tmp/hello.s"; then
@@ -105,11 +105,11 @@ fi
 
 # 7. vgen must read the same catalog at runtime, and its source must not
 #    carry the old English diagnostics.
-if grep -q "die_val(g, 'msg_undef_var'" examples/vgen.v && \
-   grep -q "die_field(g, fnm, ty)" examples/vgen.v && \
-   grep -q "load_msgs(g, mpath)" examples/vgen.v && \
-   ! grep -q "die('undefined variable" examples/vgen.v && \
-   ! grep -q '"type mismatch"' examples/vgen.v; then
+if grep -q "die_val(g, 'msg_undef_var'" examples/compiler/vgen.v && \
+   grep -q "die_field(g, fnm, ty)" examples/compiler/vgen.v && \
+   grep -q "load_msgs(g, mpath)" examples/compiler/vgen.v && \
+   ! grep -q "die('undefined variable" examples/compiler/vgen.v && \
+   ! grep -q '"type mismatch"' examples/compiler/vgen.v; then
 	ok vgen_catalog_source
 else
 	bad vgen_catalog_source "vgen.v still has hardcoded diagnostics"
@@ -144,7 +144,7 @@ else
 	bad vgen_translated_catalog "rc=$rc stderr=$(cat "$tmp/err")"
 fi
 
-./bin/vgen --messages "$tmp/messages.zh.inc" tests/cases/hello.v >"$tmp/hello.s" 2>"$tmp/err"
+./bin/vgen --messages "$tmp/messages.zh.inc" tests/language/basics/hello.v >"$tmp/hello.s" 2>"$tmp/err"
 if [ ! -s "$tmp/err" ] && \
    grep -Fq '.Lgmsg_type: .asciz "类型不匹配"' "$tmp/hello.s"; then
 	ok vgen_translated_type

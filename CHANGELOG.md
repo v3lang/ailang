@@ -11,6 +11,11 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 
 ### Added
 
+- **测试与示例目录按类型重组**：`tests/` 分为 `language/{basics,diagnostics}`、
+  `features/`、`c_only/{arrays,containers,strings,declarations,control_flow,methods,diagnostics}`、
+  `modules/`、`ir/`、`negative/`；`examples/` 分为 `basics/`、`features/`、`advanced/`、
+  `compiler/`，多文件示例统一放入 `multi_file/<name>/`。测试脚本、Makefile、构建入口与
+  文档中的路径已同步，`run_c_only_tests.py` 改为递归发现分组用例。
 - **C/TCC 成为默认后端**：新增 `vlib/compiler/vcc.py` 默认驱动，`vcc.sh` /
   `vcc.ps1` / `vcc.cmd` 统一入口；默认 TinyCC/C99，`--release` 优先 clang/gcc
   `-O2`，`--asm` 回退 legacy freestanding。
@@ -92,7 +97,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   C-only 回归升至 78 项（11 个成功用例 × 优化开关 + 56 个诊断用例）。
 - **原始字符串与 `$obj.field` 插值简写**：新增 `r'...'` / `r"..."`，不做转义和
   插值；`$name` 后可跟 `.field` 链（如 `$p.x`、`$math.Color.red`），`$arr[i]` 仍需
-  `${...}`。`tests/c_only/strings.v` 已覆盖原始字符串保留 `\n`/`$` 字面与字段链输出。
+  `${...}`。`tests/c_only/strings/strings.v` 已覆盖原始字符串保留 `\n`/`$` 字面与字段链输出。
 - **字符串插值与常用方法**：字符串字面量支持 `$name`、`${expr}` 和 `\$` 转义；
   插值 token 为 `istr`，子表达式复用同一 `Parser`（共享结构体/函数/方法表）。新增
   `.contains()`、`.starts_with()`、`.ends_with()`、`.to_upper()`、`.to_lower()`、
@@ -132,7 +137,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   才按模块调用解析。
 - **模块测试与示例**：新增 `tests/modules/`（11 个成功用例 + 14 个诊断）、
   `tests/run_module_tests.py` 与 `make test-modules`；成功用例在优化开/关下用
-  TCC/GCC 编译执行。新增 `examples/modules/` 多文件示例项目。C-only 诊断目录检查
+  TCC/GCC 编译执行。新增 `examples/multi_file/modules/` 多文件示例项目。C-only 诊断目录检查
   同步覆盖 `modules.py`。
 - **for-in 元素类型**：CGen 的 `for_in_stmt` 把数组元素类型写入循环变量，修复数组
   元素上调用结构体方法时接收者类型为空的问题。
@@ -172,7 +177,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 72/72
   （10 个成功用例 × 优化开关 + 52 个诊断用例）；优化开/关输出一致。
 - 模块专项在 Windows TCC 0.9.27 / w64devkit GCC 15.2、Linux TCC 0.9.28rc /
-  gcc 11.4 下均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）；`examples/modules`
+  gcc 11.4 下均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）；`examples/multi_file/modules`
   在 Windows 与 Linux 均产出 `hello, V` / `12`。
 - Linux 侧同步本批后复验：`make test` 172/172、`make test-tcc` 23/23、
   `make test-ir` 7/7，C-only 72/72（TCC 0.9.28rc / gcc 11.4），模块 38/38
@@ -267,7 +272,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - **浮点字面量与输出**：支持 `1.5` 形式；`f64` 输出 6 位定点并裁尾 0；
   `nan/inf/-inf` 特殊输出。
 - **结构体标量字段**：三端按 1/2/4/8 字节宽度与对齐读写，`f32` 字段 4 字节存储。
-- 新增 `tests/cases/types.v`、`tests/features/struct_types.v`、
+- 新增 `tests/language/basics/types.v`、`tests/features/struct_types.v`、
   `tests/features/float_types.v`；全量回归 154 → 163。
 
 ### Verified
@@ -282,7 +287,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 
 ### Added
 
-- **`vgen` 编译期文案接入同一目录**：`examples/vgen.v` 新增 `load_msgs()` /
+- **`vgen` 编译期文案接入同一目录**：`examples/compiler/vgen.v` 新增 `load_msgs()` /
   `msg_get()` / `die()` 族函数，启动时解析 `vlib/compiler/messages.inc`，
   把 key/value 存入 `g[700..1023]` 的 V 侧消息表；约 20 处 `die('...')`
   改为目录键，生成的 `.Lgmsg_type` 也取 `msg_type`。
@@ -424,7 +429,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 
 - `tests/features/for_c.v`：三段式 for、break/continue、嵌套循环。
 - `tests/features/multi_index.v`：二维/多维数组读写、`a[i][j] = v`。
-- `tests/cases/eprint.v`：stderr 行输出。
+- `tests/language/basics/eprint.v`：stderr 行输出。
 - `tests/run_negative_tests.sh`：7 项负例，断言诊断只进 stderr、stdout 不混入，
   并覆盖 vgen 无 `fn main`、65 局部变量、4 参数、AOT 4 参数的编译失败路径。
 - AOT/vgen 回归加入 args、for_c、multi_index、eprint；解释器 19、AOT 20、
@@ -445,7 +450,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
     AOT 用例从 13 项增至 16 项。
 
 - **里程碑 6：V 写的代码生成器与自举**。
-  - `examples/vgen.v` 用纯 V 读取 `.v` 源码，生成与 `vc.py` 同 ABI 的 GAS
+  - `examples/compiler/vgen.v` 用纯 V 读取 `.v` 源码，生成与 `vc.py` 同 ABI 的 GAS
     Intel 汇编；链接 `rt.o + rt_linux.o + data.o` 后得到零 libc 独立 ELF。
   - 自带单遍递归下降解析器，覆盖里程碑 5 的数组、C 布局结构体、
     `write_file/append_file`；不依赖 `vparse.v --ast`。
@@ -457,7 +462,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   - 自举达到不动点：`vgen` 生成 `vgen2`，`vgen2` 生成 `vgen3`，两份汇编
     逐字节相同；`vgen3` 可编译 `hello.v`。
   - 新增 `tests/run_vgen_tests.sh`（17 项，含 15 个源码用例、自举不动点、
-    第三阶段编译），新增 `examples/string_fn.v` 与 `examples/README.md`。
+    第三阶段编译），新增 `examples/features/string_fn.v` 与 `examples/README.md`。
 
 
 ## [0.0.1] - 2026-11-21
@@ -475,9 +480,9 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - **运行时**：32 MiB bump 堆、字符串拼接与比较、整数转字符串、栈帧与递归、
   不可变变量检查、除零/类型/越界错误。
 - **里程碑 1**：字符串下标 `s[i]`、`chr(n)`、`argc()/arg(n)`、`read_file(path)`。
-- **里程碑 2**：纯 V 词法器 `examples/vlex.v`，与汇编 `--tokens` 逐字节一致；
+- **里程碑 2**：纯 V 词法器 `examples/compiler/vlex.v`，与汇编 `--tokens` 逐字节一致；
   可被 AOT 编译成独立 `bin/vlex`。
-- **里程碑 3**：纯 V 语法器 `examples/vparse.v`，输出后缀 AST 轨迹，与汇编
+- **里程碑 3**：纯 V 语法器 `examples/compiler/vparse.v`，输出后缀 AST 轨迹，与汇编
   `--ast` 逐字节一致；可解析自身。
 - **里程碑 4**：
   - 动态数组：`[]` 字面量、`.len`、`a[i]` 读/写、`a.push()`；容量 0→4 后翻倍，

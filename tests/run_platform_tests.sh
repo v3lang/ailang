@@ -45,7 +45,7 @@ else
 fi
 
 # 4. AOT target selection produces a BSD static ELF.
-if V001_TARGET=bsd vlib/compiler/vcc-asm.sh tests/cases/hello.v bin/hello-bsd >"$tmp/aot.log" 2>&1 && \
+if V001_TARGET=bsd vlib/compiler/vcc-asm.sh tests/language/basics/hello.v bin/hello-bsd >"$tmp/aot.log" 2>&1 && \
    file bin/hello-bsd | grep -q 'ELF 64-bit.*x86-64.*statically linked'; then
 	ok bsd_aot_build
 else

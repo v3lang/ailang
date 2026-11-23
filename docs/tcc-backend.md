@@ -107,15 +107,15 @@ Linux/Unix：
 
 ```sh
 # 默认：TCC / C99
-./vcc.sh examples/hello.v
-./vcc.sh examples/fib.v -o bin/fib
+./vcc.sh examples/basics/hello.v
+./vcc.sh examples/basics/fib.v -o bin/fib
 
 # release：优先 clang/gcc -O2
-./vcc.sh examples/fib.v -o bin/fib-release --release
+./vcc.sh examples/basics/fib.v -o bin/fib-release --release
 
 # 显式选择编译器或回退 legacy
-./vcc.sh examples/hello.v --cc tcc
-./vcc.sh examples/hello.v --asm -o bin/hello-asm
+./vcc.sh examples/basics/hello.v --cc tcc
+./vcc.sh examples/basics/hello.v --asm -o bin/hello-asm
 ```
 
 Windows：
@@ -135,13 +135,13 @@ TCC 位置：Windows 默认 `third\tcc\tcc.exe`；也可用 `TCC` 环境变量�
 后端级入口仍保留，便于只生成 C 或调试：
 
 ```sh
-TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
-python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
-python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
+TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/basics/hello.v bin/hello-tcc
+python3 vlib/compiler/vtcc.py examples/basics/hello.v -o bin/hello.c
+python3 vlib/compiler/vtcc.py tests/language/diagnostics/err_immut.v --check
 
 # 模块项目：入口文件所在项目根 + modules/<name>/ 或 <name>/
-./vcc.sh examples/modules/main.v -o bin/modules-demo
-python3 vlib/compiler/vtcc.py examples/modules/main.v --check
+./vcc.sh examples/multi_file/modules/main.v -o bin/modules-demo
+python3 vlib/compiler/vtcc.py examples/multi_file/modules/main.v --check
 
 # 模块专项
 python3 tests/run_module_tests.py

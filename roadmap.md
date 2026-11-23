@@ -366,11 +366,11 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 78/78，模块均为 38/38�
 ### v0.2.0 — 语言核心与模块（P1）
 
 - [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 38/38）
-- [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/modules/`）
+- [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/multi_file/modules/`）
 - [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 78/78、模块 38/38）
 - [x] `match`：表达式/语句、穷尽检查、枚举分支（C-only，`df5327f`，C-only 78/78、模块 38/38）
 - [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
-- [x] 原始字符串、`$obj.field` 插值简写（C/TCC，`16d1a50`，`tests/c_only/strings.v`）
+- [x] 原始字符串、`$obj.field` 插值简写（C/TCC，`16d1a50`，`tests/c_only/strings/strings.v`）
 - [x] `defer`、`assert`（C-only，`4a86946`，顶层 defer LIFO/返回值先求值、assert 退出码 2，C-only 78/78）
 - [ ] `?T` / `!T` / `or {}` / `?` / `!` 传播
 - [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列

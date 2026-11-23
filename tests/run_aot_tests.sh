@@ -9,7 +9,7 @@ mkdir -p bin/aot
 pass=0
 fail=0
 for name in hello t1 t2 t3 fib fizzbuzz strings loopctl decl core exit42 eprint; do
-	src="tests/cases/$name.v"
+	src="tests/language/basics/$name.v"
 	out="bin/aot/$name"
 	if ! vlib/compiler/vcc-asm.sh "$src" "$out" >/dev/null 2>&1; then
 		printf 'FAIL  %-8s compile error\n' "$name"
@@ -75,7 +75,7 @@ else
 fi
 
 # immutability must be rejected at compile time
-if vlib/compiler/vcc-asm.sh tests/cases/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then
+if vlib/compiler/vcc-asm.sh tests/language/diagnostics/err_immut.v bin/aot/err_immut >/dev/null 2>&1; then
 	printf 'FAIL  %-8s immutable assignment compiled\n' "err_immut"
 	fail=$((fail + 1))
 else

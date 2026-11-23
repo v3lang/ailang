@@ -47,9 +47,9 @@ w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时�
 
 ```sh
 # Linux / macOS / WSL
-./vcc.sh examples/hello.v                      # 默认 TCC，输出 bin/hello
-./vcc.sh examples/fib.v -o bin/fib --release   # 优化版本，优先 clang/gcc
-./vcc.sh examples/hello.v --asm -o bin/hello-asm  # 回退到零 libc 汇编 AOT
+./vcc.sh examples/basics/hello.v                      # 默认 TCC，输出 bin/hello
+./vcc.sh examples/basics/fib.v -o bin/fib --release   # 优化版本，优先 clang/gcc
+./vcc.sh examples/basics/hello.v --asm -o bin/hello-asm  # 回退到零 libc 汇编 AOT
 ```
 
 ```powershell
@@ -161,7 +161,7 @@ println('  pad  '.trim_space().to_upper())
 输出、`for-in` 遍历以及 `keys()` / `values()` 都使用同一稳定键序，但遍历期间仍不要
 修改 map。缺失 map 键返回该 map 首次写入值类型的零值。
 
-模块项目的最小示例在 `examples/modules/`：
+模块项目的最小示例在 `examples/multi_file/modules/`：
 
 ```v
 // main.v
@@ -177,7 +177,7 @@ fn main() {
 ```
 
 ```sh
-./vcc.sh examples/modules/main.v -o bin/modules-demo
+./vcc.sh examples/multi_file/modules/main.v -o bin/modules-demo
 ./bin/modules-demo
 # hello, V
 # 12
@@ -224,10 +224,10 @@ pwsh -File tests\run_win_feature_tests.ps1  # 11/11
 ## 运行
 
 ```sh
-./bin/v001 examples/hello.v
-./bin/v001 examples/fib.v
-./bin/v001 examples/hello.v --tokens   # 打印 token 流
-./bin/v001 examples/hello.v --ast      # 打印后缀 AST 轨迹（里程碑 3 基准）
+./bin/v001 examples/basics/hello.v
+./bin/v001 examples/basics/fib.v
+./bin/v001 examples/basics/hello.v --tokens   # 打印 token 流
+./bin/v001 examples/basics/hello.v --ast      # 打印后缀 AST 轨迹（里程碑 3 基准）
 ```
 
 退出码：`0` 正常结束，`2` 运行期/语法错误（诊断信息输出到 stderr），
@@ -242,12 +242,12 @@ pwsh -File tests\run_win_feature_tests.ps1  # 11/11
 BSD/macOS 用 `V001_TARGET` 选择目标：
 
 ```sh
-V001_TARGET=bsd vlib/compiler/vcc-asm.sh examples/hello.v bin/hello-bsd
+V001_TARGET=bsd vlib/compiler/vcc-asm.sh examples/basics/hello.v bin/hello-bsd
 # macOS 需在真实 macOS 上先 ./build_macos.sh
 ```
 
 ```sh
-vlib/compiler/vcc-asm.sh examples/fib.v bin/fib
+vlib/compiler/vcc-asm.sh examples/basics/fib.v bin/fib
 ./bin/fib              # fib(0)..fib(10)，无需源文件，无需解释器
 ldd bin/fib            # not a dynamic executable
 ```
@@ -277,8 +277,8 @@ TinyCC 0.9.27 的 x64 结构体 varargs 缺口。
 后端级入口仍然保留，便于调试生成代码：
 
 ```sh
-TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
-python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c   # 只生成 C
+TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/basics/hello.v bin/hello-tcc
+python3 vlib/compiler/vtcc.py examples/basics/hello.v -o bin/hello.c   # 只生成 C
 python3 vlib/compiler/vtcc.py bin/opt-demo.v -o bin/opt-demo.c --stats    # IR 统计
 python3 vlib/compiler/vtcc.py bin/opt-demo.v -o bin/opt-demo.c --no-opt   # 关闭 IR
 ```
@@ -316,19 +316,19 @@ C/TCC 首版、类型检查弱、`sdump` 空操作）和 P2 对齐见
 
 | 文件 | 演示内容 |
 |------|----------|
-| `examples/hello.v` | 最小程序 |
-| `examples/fib.v` | 递归、字符串拼接、`str()`、`for` |
-| `examples/t1.v` | 双参数函数调用 |
-| `examples/t2.v` | 字符串拼接与 `.len` |
-| `examples/t3.v` | `for` + `i++` |
-| `examples/fizzbuzz.v` | 嵌套 `if/else`、取模 |
-| `examples/strings.v` | 字符串比较、转义、`.len` |
-| `examples/loopctl.v` | `break` / `continue` |
-| `examples/decl.v` | `x = 3` 不可变声明、`mut z = 10` 可变并自增 |
+| `examples/basics/hello.v` | 最小程序 |
+| `examples/basics/fib.v` | 递归、字符串拼接、`str()`、`for` |
+| `examples/basics/t1.v` | 双参数函数调用 |
+| `examples/basics/t2.v` | 字符串拼接与 `.len` |
+| `examples/basics/t3.v` | `for` + `i++` |
+| `examples/basics/fizzbuzz.v` | 嵌套 `if/else`、取模 |
+| `examples/basics/strings.v` | 字符串比较、转义、`.len` |
+| `examples/basics/loopctl.v` | `break` / `continue` |
+| `examples/basics/decl.v` | `x = 3` 不可变声明、`mut z = 10` 可变并自增 |
 | `bin/aot/*` | 上面各示例的 AOT 版本，可直接脱离源文件运行 |
-| `examples/exit42.v` | `exit(42)` 进程状态码 |
-| `examples/declarations/main.v` | `const` 分组、`type` 别名、`enum` 打印/`str`/`int` 与零值 |
-| `examples/match_basics/main.v` | `match` 语句/表达式、多值与范围、enum 穷尽分支 |
+| `examples/basics/exit42.v` | `exit(42)` 进程状态码 |
+| `examples/features/declarations.v` | `const` 分组、`type` 别名、`enum` 打印/`str`/`int` 与零值 |
+| `examples/features/match_basics.v` | `match` 语句/表达式、多值与范围、enum 穷尽分支 |
 | `examples/advanced/for_c.v` | 三段式 `for`、`break` / `continue`、嵌套循环 |
 | `examples/advanced/multi_index.v` | 多维数组读写与 `a[i][j] = v` |
 | `examples/advanced/args.v` | `argc()` / `arg(n)` 的统一参数语义 |
@@ -373,7 +373,12 @@ vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 78 C-only + 38 模块 + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
+tests/          回归测试，按类型分组：
+                language/basics/（核心语法与成功用例）、language/diagnostics/（解释器诊断）
+                features/（数组/结构体/文件 IO/类型）、c_only/{arrays,containers,strings,
+                declarations,control_flow,methods,diagnostics}/、modules/<case>/、ir/、negative/
+examples/       示例按用途分组：basics/、features/、advanced/、compiler/，
+                multi_file/<name>/ 存放需要多个文件的示例
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -384,21 +389,21 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
   结构体（C 布局、命名初始化、字段读写、嵌套）、文件写入
   `write_file`/`append_file`、Windows argv；AOT 后端也补上了数组/结构体/文件 IO。
   `map`、数组增强、切片、`for-in`、结构体方法、模块系统目前是 C-only 阶段，旧端未实现。
-- 里程碑 2（V 写词法器）：`examples/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
-  `tests/compare_tokens.sh` 对 `examples/*.v` 与 `tests/cases/*.v` 逐字节比对
-  `--tokens` 输出（当前 34 个文件全部一致）。
-- 词法器已能通过 Legacy AOT 编译：`./vlib/compiler/vcc-asm.sh examples/vlex.v bin/vlex`。
-- 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
+- 里程碑 2（V 写词法器）：`examples/compiler/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
+  `tests/compare_tokens.sh` 对 `examples/basics`、`examples/features`、`examples/advanced`、
+  `examples/compiler` 与 `tests/language` 下的全部源码逐字节比对 `--tokens` 输出（当前 34 个文件全部一致）。
+- 词法器已能通过 Legacy AOT 编译：`./vlib/compiler/vcc-asm.sh examples/compiler/vlex.v bin/vlex`。
+- 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
   都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 78/78、模块 38/38。
-- 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
+- 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
   `vgen3` 能编译 `hello.v`。构建目标为 `make vgen`。`vgen` 的诊断文案也从
   `vlib/compiler/messages.inc` 读取，可用 `--messages <目录>` 选择翻译版本。
 - 类型传播：字符串函数参数、函数返回值类型会进入 `vgen` 的类型表；未知类型
-  的 `x[i]`/`.len` 在运行期按 tag 分派。示例见 `examples/string_fn.v`。
+  的 `x[i]`/`.len` 在运行期按 tag 分派。示例见 `examples/features/string_fn.v`。
 
 ## 测试
 

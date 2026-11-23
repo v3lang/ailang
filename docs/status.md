@@ -425,16 +425,19 @@ fn main() {
 | `make test-c-only` | 78 | 11 个成功用例各跑优化开关；56 个诊断用例；Linux/Windows 的 TCC/gcc 均 78/78 |
 | `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
 
-C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
-`delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
-值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
+C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
+`declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放
+`diag_*.err` / `err_*.err` 诊断夹具；`run_c_only_tests.py` 递归扫描各分组。
+`containers/containers.v` 覆盖 map/切片/数组与 map `for-in`、
+`delete`/`keys()`/`values()`，`containers/typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods/methods.v` 覆盖
+值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`methods/auto_methods.v` 覆盖
 显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖，
-`arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
-`strings.v` 覆盖 `$name`/`$obj.field`/`${expr}`/`\$`、原始字符串与 11 个字符串方法的成功路径和边界；
-`decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
-`decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
-`decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
-别名的 struct 方法；`defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
+`arrays/arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
+`strings/strings.v` 覆盖 `$name`/`$obj.field`/`${expr}`/`\$`、原始字符串与 11 个字符串方法的成功路径和边界；
+`declarations/decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
+`declarations/decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
+`declarations/decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
+别名的 struct 方法；`control_flow/defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
 结束与显式 return 路径，以及 assert 成功路径；`diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对

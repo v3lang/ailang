@@ -37,7 +37,7 @@ fn main() {
 - 有 `v.mod` 时，根目录所有 `.v` 都属于 `main`；没有 `v.mod` 时只编译入口文件。
   循环导入、缺失模块、同一目录混合模块名会报错。
 - 这是 C-only 语法；解释器、Legacy AOT、`vgen` 不支持。示例项目见
-  `examples/modules/`，回归见 `python tests/run_module_tests.py`。
+  `examples/multi_file/modules/`，回归见 `python tests/run_module_tests.py`。
 
 ### 1.2 常量、类型别名与枚举（C/TCC 后端）
 
@@ -426,18 +426,18 @@ AOT（`vlib/compiler/vcc-asm.sh`）支持数组、结构体、`read_file` 与 `w
 
 ## 9.1 `vgen` 代码生成器
 
-`examples/vgen.v` 是 V 写的 AOT 前端，直接读 `.v` 源码并输出 GAS Intel 汇编，
+`examples/compiler/vgen.v` 是 V 写的 AOT 前端，直接读 `.v` 源码并输出 GAS Intel 汇编，
 链接现有零 libc 运行时后得到独立 ELF：
 
 ```sh
 make vgen
-./bin/vgen examples/string_fn.v > /tmp/string_fn.s
+./bin/vgen examples/features/string_fn.v > /tmp/string_fn.s
 as --64 -I vlib/compiler -o /tmp/string_fn.o /tmp/string_fn.s
 ld -o /tmp/string_fn /tmp/string_fn.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
 /tmp/string_fn
 ```
 
-`examples/string_fn.v` 展示了它需要的类型传播：
+`examples/features/string_fn.v` 展示了它需要的类型传播：
 
 ```v
 fn greet(name string) string {

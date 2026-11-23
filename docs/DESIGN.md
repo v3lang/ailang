@@ -356,9 +356,9 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（2
 ## 10. 自举进展
 
 - 解释器/AOT 已支持 `s[i]`（N_INDEX=19）、`argc()`、`arg(n)`、`read_file()`、`chr()`。
-- `examples/vlex.v` 是与汇编词法器逐字节对齐的纯 V 实现；`--tokens` 输出由
+- `examples/compiler/vlex.v` 是与汇编词法器逐字节对齐的纯 V 实现；`--tokens` 输出由
   `tests/compare_tokens.sh` 做全量 diff。
-- 里程碑 3：`examples/vparse.v` 是纯 V 递归下降语法器。汇编版新增 `--ast`
+- 里程碑 3：`examples/compiler/vparse.v` 是纯 V 递归下降语法器。汇编版新增 `--ast`
   作为基准：每个节点一行，子节点先打印、父节点后打印（后缀），函数头为
   `ast fn <hexname> <nparams>`，参数为 `ast param <hexname>`，字符串为
   `ast str <len> <hex>`。`tests/compare_ast.sh` 做逐字节 diff。

@@ -1,9 +1,9 @@
 #!/bin/sh
 # vlang default compiler driver: TCC / C99 by default.
 #
-#   ./vcc.sh examples/hello.v
-#   ./vcc.sh examples/fib.v -o bin/fib --release
-#   ./vcc.sh examples/hello.v --asm -o bin/hello-asm
+#   ./vcc.sh examples/basics/hello.v
+#   ./vcc.sh examples/basics/fib.v -o bin/fib --release
+#   ./vcc.sh examples/basics/hello.v --asm -o bin/hello-asm
 #
 # See vlib/compiler/vcc.py for backend selection and flags.
 

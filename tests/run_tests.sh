@@ -7,10 +7,11 @@ BIN=bin/v001
 
 pass=0
 fail=0
-for src in tests/cases/*.v; do
+for src in tests/language/*/*.v; do
 	name=$(basename "$src" .v)
-	want_out="tests/expected/$name.out"
-	want_rc_file="tests/expected/$name.rc"
+	dir=$(dirname "$src")
+	want_out="$dir/$name.out"
+	want_rc_file="$dir/$name.rc"
 	want_rc=0
 	[ -f "$want_rc_file" ] && want_rc=$(cat "$want_rc_file")
 

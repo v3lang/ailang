@@ -1,4 +1,4 @@
-﻿# 里程碑 4 Windows 功能回归：动态数组、结构体、文件 IO、C 式 for、多维下标、argv。
+# 里程碑 4 Windows 功能回归：动态数组、结构体、文件 IO、C 式 for、多维下标、argv。
 # stdout/stderr 分开捕获，再按“stderr 后接 stdout”的固定顺序比较，避免 PowerShell
 # 合并管道时不保证原生输出顺序的问题。
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }

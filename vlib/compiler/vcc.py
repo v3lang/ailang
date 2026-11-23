@@ -5,9 +5,9 @@ Default backend: TCC / C99 (fast, hosted).
 Legacy backend: freestanding GAS AOT, selected with --asm.
 
 Examples:
-    python vlib/compiler/vcc.py examples/hello.v
-    python vlib/compiler/vcc.py examples/fib.v -o bin/fib --release
-    python vlib/compiler/vcc.py examples/hello.v --asm -o bin/hello-asm
+    python vlib/compiler/vcc.py examples/basics/hello.v
+    python vlib/compiler/vcc.py examples/basics/fib.v -o bin/fib --release
+    python vlib/compiler/vcc.py examples/basics/hello.v --asm -o bin/hello-asm
 """
 
 from __future__ import annotations

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Regression tests for C-only language features.
 
-Cases live in tests/c_only/<name>.v with a matching <name>.out.  They are
-compiled through vtcc.py, then through TCC/GCC, and run.  They are not
+Cases live under tests/c_only/<group>/<name>.v with a matching <name>.out.  They
+are compiled through vtcc.py, then through TCC/GCC, and run.  They are not
 compared with the interpreter because the features are intentionally
 C-backend-first; `tests/run_tcc_tests.ps1` keeps the shared subset honest.
 
@@ -116,7 +116,7 @@ def main() -> int:
     cc_env = os.environ.copy()
     cc_env["PATH"] = str(Path(cc).resolve().parent) + os.pathsep + cc_env.get("PATH", "")
 
-    cases = sorted((ROOT / "tests" / "c_only").glob("*.v"))
+    cases = sorted((ROOT / "tests" / "c_only").rglob("*.v"))
     if not cases:
         print("run_c_only_tests: no cases found", file=sys.stderr)
         return 2

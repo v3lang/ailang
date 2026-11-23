@@ -58,19 +58,19 @@ macos:
 	./build_macos.sh
 
 vgen: $(BIN)
-	python3 vlib/compiler/vc.py examples/vgen.v > bin/vgen.s
+	python3 vlib/compiler/vc.py examples/compiler/vgen.v > bin/vgen.s
 	$(AS) $(ASFLAGS) -o bin/vgen.o bin/vgen.s
 	$(LD) -o bin/vgen bin/vgen.o $(OBJDIR)/rt.o $(OBJDIR)/rt_linux.o $(OBJDIR)/data.o
 
 aot: $(BIN)
-	$(VCC) examples/hello.v bin/hello
-	$(VCC) examples/fib.v bin/fib
+	$(VCC) examples/basics/hello.v bin/hello
+	$(VCC) examples/basics/fib.v bin/fib
 
 run: $(BIN)
-	./$(BIN) examples/hello.v
+	./$(BIN) examples/basics/hello.v
 
 tokens: $(BIN)
-	./$(BIN) examples/hello.v --tokens
+	./$(BIN) examples/basics/hello.v --tokens
 
 clean:
 	rm -rf bin

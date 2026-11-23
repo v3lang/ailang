@@ -1,13 +1,13 @@
 #!/bin/bash
-# 里程碑 2 验收：用 V 写的词法器 examples/vlex.v 与汇编版 --tokens 逐字节比对。
+# 里程碑 2 验收：用 V 写的词法器 examples/compiler/vlex.v 与汇编版 --tokens 逐字节比对。
 set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0
 count=0
-for f in examples/*.v tests/cases/*.v; do
+for f in $(find examples/basics examples/features examples/advanced examples/compiler tests/language -name '*.v' | sort); do
 	[ -f "$f" ] || continue
 	count=$((count + 1))
-	./bin/v001 examples/vlex.v "$f" 2>/dev/null | grep '^tok ' > /tmp/v001_vlex_tokens.txt
+	./bin/v001 examples/compiler/vlex.v "$f" 2>/dev/null | grep '^tok ' > /tmp/v001_vlex_tokens.txt
 	./bin/v001 "$f" --tokens 2>/dev/null | grep '^tok ' > /tmp/v001_asm_tokens.txt
 	if ! cmp -s /tmp/v001_vlex_tokens.txt /tmp/v001_asm_tokens.txt; then
 		echo "FAIL  tokens $f"
