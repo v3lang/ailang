@@ -576,6 +576,62 @@ static Value v_map_get(Value map, Value key) {
     return m->entries[i].val;
 }
 
+static void v_map_delete(Value map, Value key) {
+    Map *m;
+    long long i, j, mask;
+    if (map.tag != 4 || !map.u.p) v_die(VMSG_INDEX_NON_MAP);
+    m = (Map *)map.u.p;
+    i = v_map_find(m, key, v_key_hash(key));
+    if (i < 0) return;
+    m->len--;
+    mask = m->cap - 1;
+    j = (i + 1) & mask;
+    /* Backward-shift deletion keeps every probe chain reachable without
+     * tombstones: move a later entry into the hole only when its home slot is
+     * outside the circular interval (hole, entry]. */
+    while (m->entries[j].used) {
+        long long home = (long long)(v_key_hash(m->entries[j].key) &
+                                     (unsigned long long)mask);
+        int move;
+        if (i <= j) move = (home <= i || home > j);
+        else move = (home <= i && home > j);
+        if (move) {
+            m->entries[i] = m->entries[j];
+            i = j;
+        }
+        j = (j + 1) & mask;
+    }
+    memset(&m->entries[i], 0, sizeof(MapEntry));
+}
+
+static Value v_map_keys(Value map) {
+    Map *m;
+    MapKeyItem *items;
+    Value out;
+    long long i, n = 0;
+    if (map.tag != 4 || !map.u.p) v_die(VMSG_INDEX_NON_MAP);
+    m = (Map *)map.u.p;
+    out = v_arr_new();
+    items = v_map_order(m, &n);
+    for (i = 0; i < n; i++) v_arr_pushv(out, items[i].entry->key);
+    free(items);
+    return out;
+}
+
+static Value v_map_values(Value map) {
+    Map *m;
+    MapKeyItem *items;
+    Value out;
+    long long i, n = 0;
+    if (map.tag != 4 || !map.u.p) v_die(VMSG_INDEX_NON_MAP);
+    m = (Map *)map.u.p;
+    out = v_arr_new();
+    items = v_map_order(m, &n);
+    for (i = 0; i < n; i++) v_arr_pushv(out, items[i].entry->val);
+    free(items);
+    return out;
+}
+
 static Value v_map_make(long long n, ...) {
     Value map = v_map_new();
     va_list ap;

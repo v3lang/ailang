@@ -59,4 +59,20 @@ fn main() {
 	for n in nums {
 		println(n)
 	}
+
+	mut dm := {'b': 2, 'a': 1, 'c': 3}
+	dm.delete('b')
+	dm.delete('missing')
+	println(dm)
+	println(dm.len)
+	println(dm.keys())
+	println(dm.values())
+
+	ks := dm.keys()
+	println(ks[0])
+	vs := dm.values()
+	println(vs[1])
+
+	dm['b'] = 2
+	println(dm)
 }

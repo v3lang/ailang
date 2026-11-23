@@ -289,6 +289,12 @@ msg_sem_bad_receiver: .asciz "cannot call method `{name}` on {type}"
 msg_sem_method_arg: .asciz "method `{struct}.{name}` argument `{param}` expects {expected}, got {actual}"
 .globl msg_sem_method_arity
 msg_sem_method_arity: .asciz "method `{struct}.{name}` expects {arity} argument(s), got {actual}"
+.globl msg_sem_map_method
+msg_sem_map_method: .asciz "map has no method `{name}`"
+.globl msg_sem_map_arity
+msg_sem_map_arity: .asciz "map method `{name}` expects {arity} argument(s), got {actual}"
+.globl msg_sem_map_delete_mut
+msg_sem_map_delete_mut: .asciz "map.delete requires a mutable map"
 .globl msg_sem_not_lvalue
 msg_sem_not_lvalue: .asciz "assignment target is not a variable, field or index"
 .globl msg_aot_method_c_only

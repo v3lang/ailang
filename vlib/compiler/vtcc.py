@@ -172,6 +172,13 @@ class CGen:
             method = self.methods.get((parent, name))
             if method is not None:
                 return method.ret
+            mp = sem._map_parts(parent)
+            if mp != ("", ""):
+                if name == "keys":
+                    return f"[]{mp[0]}"
+                if name == "values":
+                    return f"[]{mp[1]}"
+                return ""
             if parent in self.struct_defs:
                 if name == "str":
                     return "string"
@@ -382,6 +389,24 @@ class CGen:
                 sid = self.struct_ids[rtype]
                 recv = f"v_copy_{sid}({recv})"
             return f"{self.c_method(method)}({', '.join([recv] + args)})"
+        mp = sem._map_parts(rtype)
+        if mp != ("", ""):
+            ktype, vtype = mp
+            args = node[3]
+            if name == "delete":
+                if len(args) != 1:
+                    self.err(msg("msg_sem_map_arity", name=name, arity=1, actual=len(args)))
+                key = self.value_for(ktype, args[0])
+                return f"v_map_delete({self.expr(receiver)}, {key})"
+            if name == "keys":
+                if args:
+                    self.err(msg("msg_sem_map_arity", name=name, arity=0, actual=len(args)))
+                return f"v_map_keys({self.expr(receiver)})"
+            if name == "values":
+                if args:
+                    self.err(msg("msg_sem_map_arity", name=name, arity=0, actual=len(args)))
+                return f"v_map_values({self.expr(receiver)})"
+            self.err(msg("msg_sem_map_method", name=name))
         if rtype in self.struct_defs:
             sid = self.struct_ids[rtype]
             if name == "str":

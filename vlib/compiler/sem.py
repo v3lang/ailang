@@ -565,6 +565,26 @@ class Analyzer:
                 for arg in args:
                     self.expr_type(arg)
                 return ""
+            if _map_parts(rtype) != ("", ""):
+                ktype, vtype = _map_parts(rtype)
+                if name == "delete":
+                    if len(args) != 1:
+                        raise ValueError(_msg("msg_sem_map_arity", name=name,
+                                              arity=1, actual=len(args)))
+                    root = self.root_name(receiver)
+                    sym = self.lookup(root) if root is not None else None
+                    if root is None or sym is None or not sym.mutable:
+                        raise ValueError(_msg("msg_sem_map_delete_mut"))
+                    key = self.expr_type(args[0])
+                    if not self.compatible(ktype, key):
+                        raise ValueError(_msg("msg_sem_map_key", expected=ktype, actual=key))
+                    return ""
+                if name in ("keys", "values"):
+                    if args:
+                        raise ValueError(_msg("msg_sem_map_arity", name=name,
+                                              arity=0, actual=len(args)))
+                    return f"[]{ktype if name == 'keys' else vtype}"
+                raise ValueError(_msg("msg_sem_map_method", name=name))
             if rtype not in self.structs:
                 raise ValueError(_msg("msg_sem_bad_receiver", name=name, type=rtype))
             method = self.methods.get((rtype, name))
