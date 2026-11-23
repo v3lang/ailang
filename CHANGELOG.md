@@ -117,8 +117,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 35/35
   （5 个成功用例 × 优化开关 + 25 个诊断用例）；优化开/关输出一致。
-- Linux 侧在 `06c48d1` 上验证 map 删除与键值视图：C-only 的 TCC 0.9.28rc /
-  gcc 11.4 均为 24/24，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
+- Linux 侧在 `338d5f9` 上验证数组增强与 map 删除：C-only 的 TCC 0.9.28rc /
+  gcc 11.4 均为 35/35，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   自动 `.str()` 的隐式字符串上下文、容器内结构体格式化、静态 `string` 目标转换、
   map 键/`.push()`/内建字符串参数转换，以及 map 格式化与 `for-in` 稳定遍历在 Linux
   与 Windows 上输出一致。
