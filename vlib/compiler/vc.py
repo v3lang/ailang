@@ -930,6 +930,24 @@ class Parser:
         tok = self.cur()
         if tok.kind == "kw" and tok.val == "match":
             return self.parse_match(False)
+        if tok.kind == "id" and tok.val == "map":
+            save = self.pos
+            try:
+                ptype = self.parse_type()
+                if self.at("p", "{"):
+                    self.pos += 1
+                    pairs: List[Tuple[list, list]] = []
+                    while not self.at("p", "}"):
+                        key = self.parse_expr()
+                        self.take_p(":")
+                        pairs.append((key, self.parse_expr()))
+                        if self.at("p", ","):
+                            self.pos += 1
+                    self.take_p("}")
+                    return ("maptyped", ptype, pairs)
+            except ValueError:
+                pass
+            self.pos = save
         if tok.kind == "int":
             self.pos += 1
             if (self.pos + 1 < len(self.toks) and self.toks[self.pos].kind == "p"

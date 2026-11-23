@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 86/86、模块 38/38**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 可选返回首批、嵌套容器与类型化 map 字面量；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 90/90、模块 38/38**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -69,6 +69,11 @@
 - map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
   容量为 2 的幂，字符串键按 `strcmp` 比较。格式化输出（`println` / `str`）与
   `for-in` 遍历都按键的确定顺序，见运行期 map 分支。
+- 嵌套容器直接复用 `Value` 模型：`[]map[K]V` 的元素、`map[K][]V` 的值、`[N]map[K]V`
+  的槽位都存 map 值；`map[K]map[K]V` 的值是另一个 map。`map[K]V{...}` 显式类型字面量
+  在解析阶段生成 `maptyped`，语义阶段检查键/值类型，C 生成复用 `v_map_make`。
+- 嵌套 `for-in` 的 map 迭代指针在 tag 派发链之前声明、map 分支只赋值，派发链结束后
+  统一 `free`；这使外层数组/map 的内层 map 遍历不会落入分支局部作用域。
 - 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map，
@@ -377,8 +382,8 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 86/86（含字符串插值、11 个字符串
-方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`）；模块专项四工具链均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）。
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 90/90（含字符串插值、11 个字符串
+方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、可选返回、嵌套容器）；模块专项四工具链均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 

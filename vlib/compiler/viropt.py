@@ -274,6 +274,9 @@ class ExprIR:
         if kind == "map":
             pairs = tuple((self.lower(k), self.lower(v)) for k, v in node[1])
             return self.emit("map", (pairs,))
+        if kind == "maptyped":
+            pairs = tuple((self.lower(k), self.lower(v)) for k, v in node[2])
+            return self.emit("maptyped", (str(node[1]), pairs))
         if kind == "slice":
             base = self.lower(node[1])
             start = self.lower(node[2])
@@ -318,6 +321,8 @@ class ExprIR:
             return ("array", [r(a) for a in args[0]])
         if op == "map":
             return ("map", [(r(k), r(v)) for k, v in args[0]])
+        if op == "maptyped":
+            return ("maptyped", args[0], [(r(k), r(v)) for k, v in args[1]])
         if op == "slice":
             return ("slice", r(args[0]), r(args[1]), r(args[2]))
         if op == "in":

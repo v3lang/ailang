@@ -11,6 +11,14 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 
 ### Added
 
+- **嵌套容器与类型化 map 字面量**（C-only）：支持 `map[K]V{...}` 显式类型字面量（含非空
+  键值对）、`[]map[K]V`、`map[K][]V`、`[N]map[K]V` 以及 `map[K]map[K]V` 深层嵌套；
+  嵌套下标读写与链式赋值（`m['x'][0] = 7`、`a[0]['x'] = 9`）可用。类型化 map 字面量
+  在 `sem.py` 校验键/值类型，`vtcc.py` 复用 `v_map_make`，IR 优化器保留 `maptyped` 节点。
+  新增 `tests/c_only/containers/nested.v` 与键/值类型诊断夹具。
+- **修复嵌套 `for-in` 的 map 指针作用域**：`MapKeyItem *v_mi_*` 与计数值改为在 tag 派发链
+  之前声明、map 分支只赋值，派发链结束后统一释放。外层遍历 map、内层再遍历 map 不再
+  生成 `'v_mi_*' undeclared` 的 C 编译错误。
 - **测试与示例目录按类型重组**：`tests/` 分为 `language/{basics,diagnostics}`、
   `features/`、`c_only/{arrays,containers,strings,declarations,control_flow,methods,diagnostics}`、
   `modules/`、`ir/`、`negative/`；`examples/` 分为 `basics/`、`features/`、`advanced/`、

@@ -208,6 +208,8 @@ class CGen:
             key = self.type_of(node[1][0][0])
             value = self.type_of(node[1][0][1])
             return f"map[{key or 'any'}]{value or 'any'}"
+        if kind == "maptyped":
+            return self.norm(str(node[1]))
         if kind == "slice":
             base = self.type_of(node[1])
             if fixed_array_parts(base) is not None:
@@ -367,6 +369,14 @@ class CGen:
                 items.append(self.expr(key))
                 items.append(self.expr(value))
             return f"v_map_make({len(node[1])}{', ' if items else ''}{', '.join(items)})"
+        if kind == "maptyped":
+            ptype, pairs = str(node[1]), node[2]
+            key_type, value_type = sem._map_parts(ptype)
+            items = []
+            for key, value in pairs:
+                items.append(self.value_for(key_type, key))
+                items.append(self.value_for(value_type, value))
+            return f"v_map_make({len(pairs)}{', ' if items else ''}{', '.join(items)})"
         if kind == "slice":
             return f"v_slice({self.expr(node[1])}, {self.expr(node[2])}, {self.expr(node[3])})"
         if kind == "in":
@@ -904,7 +914,13 @@ class CGen:
         raw = f"v_i_{self.uid}"
         arr = f"v_a_{self.uid}"
         mp = f"v_m_{self.uid}"
+        mi = f"v_mi_{self.uid}"
+        mn = f"v_mn_{self.uid}"
         self.emit(f"Value {it} = {self.expr(iterable)};")
+        # Declared outside the tag dispatch so a nested loop can free it after
+        # the whole if/else chain instead of inside a branch-local scope.
+        self.emit(f"MapKeyItem *{mi} = NULL;")
+        self.emit(f"long long {mn} = 0;")
         self.emit(f"if ({it}.tag == {T_ARR} && {it}.u.p) {{")
         self.indent += 1
         self.emit(f"Arr *{arr} = (Arr *){it}.u.p;")
@@ -934,24 +950,22 @@ class CGen:
         self.emit(f"}} else if ({it}.tag == {T_MAP} && {it}.u.p) {{")
         self.indent += 1
         self.emit(f"Map *{mp} = (Map *){it}.u.p;")
-        self.emit(f"long long v_mn_{self.uid} = 0;")
-        self.emit(f"MapKeyItem *v_mi_{self.uid} = v_map_order({mp}, &v_mn_{self.uid});")
+        self.emit(f"{mi} = v_map_order({mp}, &{mn});")
         self.push_scope()
         for name in names:
             self.declare(name, False)
         cont = self.label("forin_map_cont")
         self.loop_stack.append(("break", cont))
-        self.emit(f"for (long long {raw} = 0; {raw} < v_mn_{self.uid}; {raw}++) {{")
+        self.emit(f"for (long long {raw} = 0; {raw} < {mn}; {raw}++) {{")
         self.indent += 1
-        self.emit(f"Value {self.c_name(names[0])} = v_mi_{self.uid}[{raw}].entry->key;")
+        self.emit(f"Value {self.c_name(names[0])} = {mi}[{raw}].entry->key;")
         if len(names) > 1:
-            self.emit(f"Value {self.c_name(names[1])} = v_mi_{self.uid}[{raw}].entry->val;")
+            self.emit(f"Value {self.c_name(names[1])} = {mi}[{raw}].entry->val;")
         for item in body:
             self.stmt(item)
         self.emit(f"{cont}: ;")
         self.indent -= 1
         self.emit("}")
-        self.emit(f"free(v_mi_{self.uid});")
         self.loop_stack.pop()
         self.pop_scope()
         self.indent -= 1
@@ -983,6 +997,7 @@ class CGen:
         self.emit("v_die(VMSG_FORIN_UNSUPPORTED);")
         self.indent -= 1
         self.emit("}")
+        self.emit(f"if ({mi}) free({mi});")
         self.pop_scope()
         self.indent -= 1
         self.emit("}")

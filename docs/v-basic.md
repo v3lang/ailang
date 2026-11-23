@@ -154,6 +154,30 @@ fn main() {
 - 运行期 `?T` 与 `!T` 使用同一个 `Opt` 表示；这是 C-only 语法，共享子集没有
   `?`/`!`、`or {}`。
 
+### 1.6 嵌套容器（C/TCC 后端）
+
+```v
+mut by_key := map[string][]int{}
+by_key['x'] = [1, 2]
+by_key['x'][0] = 7
+
+mut rows := []map[string]int{}
+rows << {'x': 1}
+rows[0]['x'] = 9
+
+mut fixed := [2]map[string]int{}
+fixed[1] = {'z': 5}
+```
+
+- 支持 `[]map[K]V`、`map[K][]V`、`[N]map[K]V` 和 `map[K]map[K]V`；每一层都能继续
+  嵌套数组或 map。
+- `map[K]V{...}` 是显式类型 map 字面量，空 `{}` 和非空 `{'k': v}` 都可写；键、值分别
+  按 `K`、`V` 检查，类型不符给出 map 键/值诊断。
+- 下标可以链式读写：`m['x'][0] = 7`、`rows[0]['x'] = 9`、`deep['p']['q'] = 8`。
+- 嵌套 `for-in` 可用：外层遍历数组/map，内层可继续遍历内层 map 或数组；map 的迭代
+  指针按循环入口统一管理，嵌套时不会出现 C 作用域错误。
+- 遍历期间仍不要对正在遍历的 map 插入或删除键。
+
 ## 2. 函数
 
 ```v

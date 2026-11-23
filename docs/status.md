@@ -13,6 +13,7 @@
 | 数值类型、零值、文件 IO、`argc/arg()` | 是 | 是 | 是 | 是 | 共享子集 |
 | 作用域符号表、函数/字段/条件检查 | 否 | 是 | 否 | 否 | `c-only` |
 | `map` 字面量、读写、`.len`、`in` | 否 | 是 | 否 | 否 | `c-only` |
+| 嵌套容器 `[]map` / `map[]` / `[N]map` / `map[K]map[K]V`、类型化 map 字面量 | 否 | 是 | 否 | 否 | `c-only` |
 | `[]T{}` / `[N]T{}`、`<<` 追加、`sort`/`sorted`、整数移位 | 否 | 是 | 否 | 否 | `c-only` |
 | 字符串插值 `$name` / `$obj.field` / `${expr}`、原始字符串、11 个字符串方法 | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
@@ -22,7 +23,8 @@
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
-| 泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
+| `?T` / `!T` 可选返回首批、`error`、传播与单表达式 `or` | 否 | 是 | 否 | 否 | `c-only` |
+| 泛型、接口、sum type | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -65,6 +67,33 @@ println('b' in m)
 - `m.delete(key)` 要求可变 map，键不存在时静默返回；删除使用线性探测的向后搬移，
   不引入墓碑。`m.keys()` 返回 `[]K`，`m.values()` 返回 `[]V`，都是新数组，顺序与
   `for-in` / 格式化一致。
+
+### 嵌套容器
+
+```v
+mut by_key := map[string][]int{}
+by_key['x'] = [1, 2]
+by_key['x'][0] = 7
+
+mut rows := []map[string]int{}
+rows << {'x': 1}
+rows[0]['x'] = 9
+
+mut typed := map[string][]int{'u': [4]}
+mut fixed := [2]map[string]int{}
+fixed[1] = {'z': 5}
+```
+
+- 支持 `[]map[K]V`、`map[K][]V`、`[N]map[K]V` 和 `map[K]map[K]V`；动态数组、固定数组、
+  类型化数组的元素类型可以继续是 map，map 的值也可以是数组或另一个 map。
+- `map[K]V{...}` 是显式类型 map 字面量，空 `{}` 与非空 `{'k': v}` 都支持；键和值按
+  `K` / `V` 检查，沿用 `map key must be ...` 与 `cannot assign ... to map value ...` 诊断。
+- 嵌套下标可链式读写，例如 `m['x'][0] = 7`、`rows[0]['x'] = 9`、`deep['p']['q'] = 8`；
+  读取时逐层返回内层容器，内层缺失仍按该容器类型的零值处理。
+- `for` 嵌套遍历安全：外层 `for row in rows` 内再 `for k, v in row`，或
+  `for k, vals in by_key` 内再 `for v in vals`，编译与运行都正常。map 迭代指针在循环
+  入口统一声明、派发链结束后释放，不再受内层块作用域影响。
+- 仍不要在遍历期间插入/删除正在遍历的 map；嵌套容器不改变各层 map 的键序规则。
 
 ### 数组、固定数组与排序
 
@@ -422,7 +451,7 @@ fn main() {
 | `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 86 | 12 个成功用例各跑优化开关；62 个诊断用例；Linux/Windows 的 TCC/gcc 均 86/86 |
+| `make test-c-only` | 90 | 13 个成功用例各跑优化开关；64 个诊断用例；Linux/Windows 的 TCC/gcc 均 90/90 |
 | `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、

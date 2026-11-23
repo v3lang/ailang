@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 90 项 + 模块 38 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -25,7 +25,7 @@
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、173 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、173 项 + C 23 项 + IR 7 项 + C-only 90 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -51,7 +51,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 模块/导入/`v.mod` | `import`、多文件模块、`pub`、`pub const/type/enum`、模块查找根、循环导入报错（C/TCC 首版） | 回填旧端、`pub` 字段/方法、依赖/锁文件 | 任何真实项目 | P0 |
 | 静态类型检查 | 运行期 tag 分派 | 类型推导、参数/返回检查、可见性、未使用变量/导入告警 | 可靠重构、错误前移 | P0 |
 | 结构体方法/枚举/`match` | 方法（C-only，值/`mut` 接收者）；enum（C-only） | 完整方法集、可见性、穷尽 `match` | 领域模型、ORM、路由 | P0 |
-| 集合 | 动态数组、结构体数组字段；C-only `map`/切片/固定数组/排序 | 嵌套集合、过滤/映射、回填旧端 | 请求参数、JSON、ORM | P0 |
+| 集合 | 动态数组、结构体数组字段；C-only `map`/切片/固定数组/排序/嵌套集合 | 过滤/映射、回填旧端 | 请求参数、JSON、ORM | P0 |
 | 错误模型 | `exit`/诊断文本 | `?T`、`!T`、`or {}`、`?`/`!` 传播、强制错误处理 | 文件/网络/DB 错误 | P0 |
 | 内存管理 | bump 分配，不释放 | 精确 GC 或 ownership/autofree；请求级 arena；长跑不漏 | Web 服务长期运行 | P0 |
 | C FFI/libc | 零 libc | `#include`/`fn C`、链接库、回调、结构体 ABI | SQLite、TLS、系统 API | P0 |
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 86 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 90 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -166,7 +166,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - 扩展结构体方法：指针接收者 `&S`、方法可见性、方法表达式与接口方法；值/`mut`
   接收者与自动 `str/new/del` 已作为 C-only 第一版落地。
 - 枚举与 `match`：穷尽检查、枚举值/字符串转换。
-- 集合：`map`、切片 `a[start..end]`、固定数组、`for x in`、嵌套数组/映射。
+- 集合：`map`、切片 `a[start..end]`、固定数组、`for x in`、嵌套数组/映射（C-only 已支持 `[]map`、`map[]`、固定数组嵌套 map 与 `map[K]map[K]V`）。
 - 错误模型：`?T`、`!T`、`or {}`、`?`/`!` 传播、`or { panic(...) }`。
 - `defer`、常量、`pub`/`mut` 语义、字符串插值。
 - 诊断：错误带文件/行/列/span；统一消息目录。
@@ -320,7 +320,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 类型系统 | 推导、函数类型、泛型、接口、sum type、`?T`/`!T`、可见性 | 基础标注 + C-only 符号表 | v0.2–v0.3 |
 | 表达式 | `match`、`if` 表达式、`is/as`、闭包、`or`、`?`/`!`、插值 | 算术/比较/逻辑/下标/调用；`<<`/`>>` 与字符串插值已补；`match` 表达式仅 C-only | v0.2–v0.3 |
 | 语句/控制流 | `defer`、`assert`、标签跳转、完整 `for` 形态 | 三种 `for`、`break/continue/return`；C-only `defer`（函数体顶层）/`assert` | v0.2 |
-| 容器/迭代 | 动态/固定数组、map、切片、排序、嵌套容器、range | 已有动态/固定数组、map、切片、`for-in`、`sort`/`sorted` | v0.2 |
+| 容器/迭代 | 动态/固定数组、map、切片、排序、嵌套容器、range | 已有动态/固定数组、map、切片、`for-in`、`sort`/`sorted`、嵌套 map/数组组合 | v0.2 |
 | 函数/方法 | 多返回值、默认参数、可变参数、`&S` 接收者、重载、方法值 | 固定参数、值/`mut` 接收者、自动 `str/new/del` | v0.2–v0.3 |
 | 运行时/内存 | GC 或 ownership、arena、panic/栈展开、线程、原子、C FFI | bump/不回收；无 GC、线程、FFI | v0.3–v0.4 |
 | 标准库/生态 | `os/time/strings/arrays/maps/json2/net/http/tls/crypto/log/flag`、SQLite | 仅少量内建 IO；无模块化标准库 | v0.4–v0.5 |
@@ -343,20 +343,22 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] 数组排序：`.sort()` 原地、`.sorted()` 副本
 - [x] `map`：字面量、读写、`.len`、`in`、`for-in`、确定性键序
 - [x] `map` 视图：`.delete()`、`.keys()`、`.values()`
+- [x] 嵌套容器：`[]map[K]V`、`map[K][]V`、`[N]map[K]V`、`map[K]map[K]V`、`map[K]V{...}` 字面量
 - [x] 结构体：字段、嵌套、结构体数组字段、字面量、字段读写
 - [x] 结构体方法：值接收者、`mut` 接收者、链式调用、字段/数组元素/map 值接收者
 - [x] 自动结构体方法：`.str()`、`.new()`、`.del()`，显式同名优先
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 86、模块 38
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 90、模块 38
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
 证据：`d7b0166` map 键序、`06c48d1` map 删除/视图、`338d5f9` 数组批次、
 `05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`、
-`16d1a50` 原始字符串与 `$obj.field`、`4a86946` `defer`/`assert`；
-Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38。
+`16d1a50` 原始字符串与 `$obj.field`、`4a86946` `defer`/`assert`、
+`bec48d6` 嵌套容器/类型化 map 字面量；
+Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 90/90，模块均为 38/38。
 
 ## 5.3 版本检查清单
 
@@ -376,7 +378,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38�
 - [ ] 完整可选类型：可选参数/字段、`err` 绑定、多语句 `or` 块、可选局部变量与容器元素
 - [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列
 - [ ] 方法补全：`&S` 指针接收者、方法可见性、方法值
-- [ ] 嵌套容器：`[]map[K]V`、`map[K][]V`、固定数组嵌套 map
+- [x] 嵌套容器：`[]map[K]V`、`map[K][]V`、固定数组嵌套 map、`map[K]map[K]V` 与类型化 map 字面量（C-only）：新增 `tests/c_only/containers/nested.v`、2 个键/值诊断夹具，C-only 90/90
 - [ ] 新增 ≥ 200 个语言用例，总回归 ≥ 370
 - [ ] 解冻解释器/AOT/`vgen` 后，P1 语法四端一致或登记 `known-diff`
 - [x] 更新 `docs/v-basic.md`、`docs/types.md`、`docs/status.md`（`const`/`type`/`enum` 与模块声明）

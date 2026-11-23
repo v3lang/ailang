@@ -822,6 +822,19 @@ class Analyzer:
                 if not _compatible(vt, t):
                     vt = "any"
             return f"map[{kt or 'any'}]{vt or 'any'}"
+        if kind == "maptyped":
+            ptype, pairs = str(node[1]), node[2]
+            ktype, vtype = _map_parts(ptype)
+            for key, value in pairs:
+                actual_key = self.expr_type(key)
+                if not self.compatible(ktype, actual_key):
+                    raise ValueError(_msg("msg_sem_map_key", expected=ktype,
+                                          actual=actual_key or "unknown"))
+                actual_value = self.expr_type(value)
+                if not self.compatible(vtype, actual_value):
+                    raise ValueError(_msg("msg_sem_map_value_assign", expected=vtype,
+                                          actual=actual_value or "unknown"))
+            return ptype
         if kind == "structlit":
             sid = self.norm(str(node[1]))
             if sid not in self.structs:
