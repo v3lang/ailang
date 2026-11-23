@@ -18,7 +18,8 @@
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
-| 模块、`enum`、`match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
+| 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
+| `enum`、`match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -114,6 +115,61 @@ println('a-b-c'.split('-'))
   非重叠出现，空旧串返回原串副本；`index` 未找到返回 `-1`；`repeat` 次数 ≤ 0
   返回空串。
 - 字符串方法仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### 模块与导入
+
+```v
+// main.v
+module main
+import math
+import point as p
+
+fn main() {
+	println(math.add(2, 3))
+	q := p.Point{ x: 1, y: 2 }
+	println(q.sum())
+}
+```
+
+```v
+// modules/point/point.v
+module point
+
+pub struct Point {
+	x int
+	y int
+}
+
+pub fn (q Point) sum() int {
+	return q.x + q.y
+}
+```
+
+- 每个文件可写 `module <name>`；省略时为 `main`。入口文件必须属于 `main`，否则报
+  `entry file must declare module main`。
+- `import <name>` 默认别名是模块名最后一段；`import foo.bar` 用 `bar` 调用，也支持
+  `import foo.bar as b`。同一文件重复别名在解析期报错。
+- 查找根按顺序为 `<project>/<module>/*.v`、`<project>/modules/<module>/*.v`、
+  `<entry_dir>/<module>/*.v`、`<entry_dir>/modules/<module>/*.v`；模块目录必须存在
+  至少一个 `.v` 文件，也接受 `<project>/<module>.v` 单文件模块。
+- `v.mod` 从入口文件向上查找最近祖先；存在时该项目根同时聚合根目录全部 `.v` 为
+  `main`。`v.mod` 只解析 `Module { name: '...' }` 的 `name`，缺失或空名分别报错；
+  依赖字段暂不参与编译。
+- 模块目录内所有文件必须声明同一个模块名，否则报 mixed-module 诊断。同名模块只加载
+  一次；加载栈检测循环，输出完整链路，例如 `main -> a -> b -> a`。
+- 跨模块只可见 `pub fn` 与 `pub struct`；未 `pub` 的函数/结构体分别报
+  `function ... is not pub`、`struct ... is not pub`。当前字段和方法随结构体可见，
+  `pub` 字段与 `pub` 方法尚未细分；模块级常量也未实现。
+- 所有声明在合并 AST 时限定为 `<module>.<name>`（`main` 保持裸名）；类型注解、
+  结构体字面量、方法接收者、`S.new()`、自动 `.str()` 与结构体方法一起改写。
+  C 后端把限定名中的 `.` 换成 `__` 生成合法 C 标识符，因此 `foo.bar` 与
+  `foo_bar` 不会冲突。
+- 只有已导入别名后的 `alias.member(` 才按模块函数调用解析；普通 `obj.method()`
+  保持对象方法语义，不会被别名劫持。模块函数的参数类型可写 `[]foo.Point`、
+  `map[string]foo.Point` 等限定类型。
+- 模块加载在 `vtcc.generate` 的单文件路径之前：`source_path` 是真实文件时走
+  `modules.load()`，合并完成后仍由同一个 `sem` / `viropt` / `CGen` 处理；
+  解释器、AOT、`vgen` 不走这条路径。
 
 ### 切片
 
@@ -241,7 +297,7 @@ fn main() {
 ## 与旧端的关系
 
 - 解释器 `bin/v001`、Legacy AOT `vcc-asm.sh`、`vgen` **不承诺**支持
-  `map`、切片、`for-in`、结构体方法、字符串插值/方法或 `sem.py` 的类型检查。
+  `map`、切片、`for-in`、结构体方法、字符串插值/方法、模块导入或 `sem.py` 的类型检查。
 - 旧端遇到这些语法时应失败，而不是悄悄按另一种语义执行；共享子集仍由
   `make test` / `tests/run_tcc_tests.*` 保持四端一致。
 - 当某个 `c-only` 特性稳定后，按“先规范、再四端实现、最后晋级矩阵”的顺序
@@ -251,8 +307,8 @@ fn main() {
 
 `c-only` 的错误文案不在 Python 或 C 源码里写死：
 
-- `sem.py` / `vtcc.py` 引用 `messages.inc` 的 `sem_prefix`、`msg_sem_*`、
-  `msg_c_*`；改文案或翻译只动消息目录。
+- `sem.py` / `vtcc.py` / `modules.py` 引用 `messages.inc` 的 `sem_prefix`、
+  `msg_sem_*`、`msg_c_*`、`msg_module_*`；改文案或翻译只动消息目录。
 - C 运行时 `v_die()` 引用 `vlib/compiler/crt/messages.h` 的 `VMSG_*` 宏；
   `vtcc.py -o` 会把该头文件复制到生成 C 的目录。
 - `run_c_only_tests.py` 在跑用例前检查目录键是否存在、是否残留内联文案、
@@ -266,6 +322,7 @@ fn main() {
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 40 | `containers`、`typed`、`methods`、`auto_methods`、`arrays`、`strings` 各跑优化开关；28 个诊断用例；Linux/Windows 的 TCC/gcc 均 40/40 |
+| `make test-modules` | 32 | 10 个模块成功用例在优化开/关下运行；12 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 32/32 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
 `delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
@@ -274,3 +331,10 @@ C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 ma
 `arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
 `strings.v` 覆盖 `$name`/`${expr}`/`\$` 与 11 个字符串方法的成功路径和边界；
 `err_*.v/.err` 锁定语义诊断文本。
+
+模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
+stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
+`str`、限定类型数组、跨文件结构体、传递导入与零值结构体；失败用例用 `expect.err`
+锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体、入口模块、
+重复声明、`v.mod` 缺失/空名与未导入类型。`tests/run_module_tests.py` 对成功用例跑
+优化开/关两种生成模式，并分别用 TCC/GCC 编译执行。

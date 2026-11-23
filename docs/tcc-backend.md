@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 40/40**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 40/40、模块 32/32**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -29,6 +29,7 @@
 | `vlib/compiler/vcc.py` | 默认编译驱动：TCC/C 默认、`--release` 优化、`--asm` 回退 |
 | `vcc.sh` / `vcc.ps1` / `vcc.cmd`（根目录） | 默认入口包装，转调 `vlib/compiler/vcc.py` |
 | `vlib/compiler/vtcc.py` | 复用 `vc.Parser`，把 AST 降成单文件 C99 |
+| `vlib/compiler/modules.py` | 模块发现、`v.mod`、递归加载、循环检测、可见性、限定名解析与 AST 合并 |
 | `vlib/compiler/sem.py` | C-only 类型层：作用域符号表、函数/字段/条件/参数与容器检查 |
 | `vlib/compiler/viropt.py` | IR 优化：表达式三地址 IR、常量折叠、常量传播、死分支与不可达删除 |
 | `vlib/compiler/crt/funcs.c` | 通用 C 运行时；含 `Value/Arr/Map`、切片、`in`、map 操作 |
@@ -39,6 +40,7 @@
 | `tests/run_tcc_tests.ps1` | Windows 回归：同上 |
 | `tests/run_ir_tests.py` | IR 专项：统计断言、输出比对、`--no-opt` 一致性 |
 | `tests/run_c_only_tests.py` | C-only 专项：成功用例在优化开/关下比对 `.out`，诊断用例比对 `.err`；先检查诊断目录无内联文案 |
+| `tests/run_module_tests.py` | 模块专项：`tests/modules/<case>/` 成功用例跑优化开/关并执行，诊断用例比对 `expect.err` |
 
 生成代码的运行时模型：
 
@@ -56,6 +58,14 @@
   数量/类型与返回类型，`vtcc.method_call` 生成 `v_str_<name>(receiver, ...)`。
   运行时 `v_str_*` 按字节处理：ASCII 大小写、空分隔符逐字节 `split`、`substr`
   夹取边界、`replace` 全替换、`index` 用 `strstr` 返回 `-1`。
+- **模块与 `v.mod`**：`modules.load(entry)` 在 `vtcc.generate()` 的单文件分支前运行：
+  `Parser` 读头部 `module` / `import`，按 `<root>/<module>/*.v`、
+  `<root>/modules/<module>/*.v` 等查找根递归加载，`visiting` 栈检测循环；`v.mod`
+  从入口向上找最近祖先并作为项目根，有 `v.mod` 时聚合根目录 `.v` 为 `main`。
+  合并时把声明限定为 `module.name`，`Resolver` 改写调用、类型、结构体字面量和方法
+  接收者；`pub` 函数/结构体进入导出表，未导入、私有与重复声明在加载期报错。
+  C 名字由 `c_func` / `c_name` 把 `.` 换成 `__`；`for-in` 现在把元素类型写入循环
+  变量，数组元素上的结构体方法才能正确分派。解释器、AOT、`vgen` 不走该路径。
 - map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
   容量为 2 的幂，字符串键按 `strcmp` 比较。格式化输出（`println` / `str`）与
   `for-in` 遍历都按键的确定顺序，见运行期 map 分支。
@@ -86,9 +96,10 @@
 `gcc out.c` / `tcc out.c` 直接可用；stdout 模式只输出 C 文本，调用方需自行
 提供 `funcs.c`。
 
-这种 unity build 布局适合当前单文件、小规模后端：避免维护头文件与声明同步，
-也让 `-O2` 能看到运行时和业务代码的全部调用关系。等模块化/增量编译落地后，
-再把 `funcs.c` 拆成多个 `.c` 片段并保持同样的直接 include 方式。
+这种 unity build 布局适合当前单翻译单元的后端：避免维护头文件与声明同步，
+也让 `-O2` 能看到运行时和业务代码的全部调用关系。模块加载发生在生成 C 之前，
+多个 `.v` 会先合并成一个 AST，仍只产出一份 C。等增量编译落地后，再把
+`funcs.c` 拆成多个 `.c` 片段并保持同样的直接 include 方式。
 
 ## 用法
 
@@ -127,6 +138,14 @@ TCC 位置：Windows 默认 `third\tcc\tcc.exe`；也可用 `TCC` 环境变量�
 TCC=/path/to/tcc vlib/compiler/vcc_tcc.sh examples/hello.v bin/hello-tcc
 python3 vlib/compiler/vtcc.py examples/hello.v -o bin/hello.c
 python3 vlib/compiler/vtcc.py tests/cases/err_immut.v --check
+
+# 模块项目：入口文件所在项目根 + modules/<name>/ 或 <name>/
+./vcc.sh examples/modules/main.v -o bin/modules-demo
+python3 vlib/compiler/vtcc.py examples/modules/main.v --check
+
+# 模块专项
+python3 tests/run_module_tests.py
+python3 tests/run_module_tests.py --cc gcc
 ```
 
 ## IR 优化层（默认开启）
@@ -217,6 +236,12 @@ for i, x in s {
   `.new()` 有显式版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成
   零值对象；`.del()` 只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归
   清理嵌套对象。`.new()` / `.del()` 不会被隐式触发。
+- 模块：每个文件可声明 `module foo`；`import foo` 默认别名 `foo`，`import foo.bar`
+  默认别名 `bar`，`as` 可覆盖。查找根为项目根/入口目录下的 `<module>/*.v` 或
+  `modules/<module>/*.v`，也支持单文件 `<module>.v`；`v.mod` 最近祖先目录为项目根，
+  存在时聚合根目录 `.v` 为 `main`。模块目录必须同名，循环导入输出完整链路；
+  跨模块只导出 `pub fn` / `pub struct`。限定名在合并 AST 中统一为 `foo.name`，
+  C 侧把点号替换为 `__`。字段/方法的 `pub` 细分、模块常量和依赖字段尚未实现。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
@@ -279,6 +304,12 @@ TCC=/tmp/tcc-install/bin/tcc python3 tests/run_c_only_tests.py
 
 python3 tests/run_c_only_tests.py --cc gcc
 # 40 passed, 0 failed (compiler: gcc)
+
+PATH=/tmp/tcc-install/bin:$PATH python3 tests/run_module_tests.py
+# 32 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
+
+python3 tests/run_module_tests.py --cc gcc
+# 32 passed, 0 failed (compiler: gcc)
 ```
 
 ```powershell
@@ -302,6 +333,12 @@ python tests\run_c_only_tests.py
 
 python tests\run_c_only_tests.py --cc gcc
 # 40 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+
+python tests\run_module_tests.py
+# 32 passed, 0 failed (compiler: third\tcc\tcc.exe)
+
+python tests\run_module_tests.py --cc gcc
+# 32 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -314,8 +351,8 @@ python tests\run_c_only_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 在 `df58614` 上四工具链均为 40/40（含字符串插值与
-11 个字符串方法）。
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 40/40（含字符串插值与 11 个字符串
+方法）；模块专项四工具链均为 32/32（10 个成功用例 × 优化开关 + 12 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
@@ -323,18 +360,21 @@ TCC 与 GCC 下均为 7/7；C-only 在 `df58614` 上四工具链均为 40/40（�
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
 2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
-3. **容器、方法与字符串扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
-   插值/方法没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
+3. **容器、方法、字符串与模块扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
+   插值/方法、模块导入没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
    确定键序；切片是副本而不是共享视图，字符串按字节下标。字符串方法同样按字节：
    大小写只转换 ASCII，`substr`/`split` 不按 Unicode 字符切分。方法首版不支持
    `&S` 指针接收者、同名多签名重载、方法表达式、接口方法和可见性，`push`/`len`
    方法名与内建成员语法冲突。自动 `.del()` 只做字段清零，不是析构函数；自动
-   `.new()` 只生成零值对象，显式 `new` 才可接参数。
+   `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段/方法、
+   模块级常量、`v.mod` 依赖字段与增量编译。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的
    `VMSG_*` 输出；编译期错误走 `messages.inc`。消息数量仍比解释器少。
-7. **未接模块/多文件**：仍是单文件编译；`import`、模块、包管理属于 P1/P4。
+7. **模块只覆盖 C/TCC 首版**：支持模块查找根、`module`/`import`/`pub`/`v.mod`、
+   别名、循环检测与限定名改写；尚无 `pub` 字段/方法、模块级常量、`v.mod` 依赖/
+   锁文件、增量编译和跨模块常量折叠。解释器、AOT、`vgen` 不跟随模块语法。
 8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows
    能通过 23/23 的关键修复。
@@ -352,7 +392,7 @@ TCC 与 GCC 下均为 7/7；C-only 在 `df58614` 上四工具链均为 40/40（�
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
 3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
    循环不变量外提；TCC 仍做最后的代码生成。
-4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
+4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；模块补 `pub` 字段/方法、模块常量与 `v.mod` 依赖；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
 7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。
@@ -362,7 +402,7 @@ TCC 与 GCC 下均为 7/7；C-only 在 `df58614` 上四工具链均为 40/40（�
 `roadmap.md` 的 P2 把 hosted 后端列为“类型系统 + 后端”阶段。当前完成的是
 “共享前端 → C99 → TCC 默认”的最小闭环，属于 P2 的入口，不是 P2 完成。P2 仍需要：
 
-- 模块化前端与符号表；
+- 模块化前端与符号表：C/TCC 首版已完成模块发现、`v.mod`、可见性与 AST 合并；P2 继续补 `pub` 字段/方法、模块常量和依赖；
 - 真正的类型检查（参数、返回、字段、数组元素）；
 - hosted ABI 与 C FFI；
 - 运行时 arena/GC 接口；

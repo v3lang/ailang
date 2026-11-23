@@ -90,6 +90,21 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   字符串方法按字节处理：ASCII 大小写、空分隔符逐字节切分、`substr` 夹取边界、
   `replace` 全替换、`index` 未找到返回 `-1`、`repeat` 非正次数返回空串。新增 3 个
   字符串方法诊断，C-only 回归升至 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例）。
+- **C-only 模块系统**：新增 `vlib/compiler/modules.py`，支持 `module` / `import` /
+  `import ... as` / `pub fn` / `pub struct` / 带点模块名 / `v.mod` 项目根 / 模块查找
+  根 / 限定类型 / 跨模块结构体字面量与方法 / 自动 `.str()`。模块目录内混名、缺失或
+  空模块、重复别名、私有函数/结构体、未导入类型、重复声明与循环导入均有独立诊断
+  （`msg_module_*`），循环链路形如 `main -> a -> b -> a`。
+- **模块 AST 合并**：`vtcc.generate()` 在 `source_path` 为真实文件时先走模块加载器；
+  声明统一限定为 `<module>.<name>`，`Resolver` 改写调用、类型、字面量与方法接收者，
+  再交给现有 `sem` / `viropt` / `CGen`。C 名字把 `.` 换成 `__`；结构体仍用 `S_<id>`，
+  运行期 `sid` 分派不受影响。只有已导入别名后的 `alias.member(` 才按模块调用解析。
+- **模块测试与示例**：新增 `tests/modules/`（10 个成功用例 + 12 个诊断）、
+  `tests/run_module_tests.py` 与 `make test-modules`；成功用例在优化开/关下用
+  TCC/GCC 编译执行。新增 `examples/modules/` 多文件示例项目。C-only 诊断目录检查
+  同步覆盖 `modules.py`。
+- **for-in 元素类型**：CGen 的 `for_in_stmt` 把数组元素类型写入循环变量，修复数组
+  元素上调用结构体方法时接收者类型为空的问题。
 - **map 键序统一到遍历**：新增 `v_map_key_cmp`，两个数值键按数值、其余按键渲染后的
   字符串、槽位兜底；`v_map_sorted`（格式化）与新增 `v_map_order`（`for-in`）共用。
   `for-in` 不再按哈希槽遍历，`println(map)` / `str(map)` 与遍历顺序一致；测试补了
@@ -125,6 +140,12 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
 - C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 40/40
   （6 个成功用例 × 优化开关 + 28 个诊断用例）；优化开/关输出一致。
+- 模块专项在 Windows TCC 0.9.27 / w64devkit GCC 15.2、Linux TCC 0.9.28rc /
+  gcc 11.4 下均为 32/32（10 个成功用例 × 优化开关 + 12 个诊断）；`examples/modules`
+  在 Windows 与 Linux 均产出 `hello, V` / `12`。
+- Linux 侧在 `4900e06` 上验证模块批次：`make test-modules` 32/32、
+  `make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7，C-only 40/40，
+  模块的成功与诊断用例与 Windows 输出一致。
 - Linux 侧在 `df58614` 上验证字符串批次：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 40/40，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   `$name` / `${expr}` / `\$`、11 个字符串方法及三类诊断在 Linux 与 Windows 上

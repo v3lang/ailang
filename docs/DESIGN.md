@@ -178,6 +178,44 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
 - **后续优化**：CFG/SSA、内联、循环不变量外提在 P2 继续加入；C 编译器
   继续负责寄存器分配与指令选择。
 
+### 模块加载与 AST 合并
+
+`vlib/compiler/modules.py` 是 C/TCC 后端的多文件入口，位于 `vtcc.generate()` 的单文件
+解析分支之前：
+
+```text
+entry.v
+  -> 向上查找最近 v.mod（项目根）
+  -> Parser 解析头部 module/import
+  -> 按查找根递归加载依赖，visiting/loaded 状态检测环
+  -> 合并 funcs/structs/methods，限定名为 <module>.<name>
+  -> Resolver 改写调用、类型、结构体字面量、方法接收者
+  -> 同一个 sem / viropt / CGen
+```
+
+- **查找根**：`<root>/<module>/*.v`、`<root>/modules/<module>/*.v`、
+  `<entry_dir>/<module>/*.v`、`<entry_dir>/modules/<module>/*.v`；也接受
+  `<root>/<module>.v` 单文件模块。目录存在但没有 `.v` 报 empty，找不到报 missing。
+- **`v.mod`**：只解析 `Module { name: '...' }` 的 `name`；最近祖先目录即项目根。
+  有 `v.mod` 时，根目录所有 `.v` 聚合为 `main`；没有时只编译入口文件。
+- **可见性**：`pub fn` / `pub struct` 才进入跨模块导出表；未导入别名、私有声明、
+  重复声明与 mixed-module 目录都在合并阶段报错。`pub` 字段/方法与模块级常量、
+  依赖字段不在首版范围。
+- **命名**：`main` 保持裸名，其余声明加 `module.` 前缀。`CGen.c_func` / `c_name`
+  把 `.` 替换为 `__`，避免生成非法 C 标识符；结构体仍按 `S_<id>` 布局，运行期
+  `sid` 分发表不受点号影响。
+- **调用消歧**：解析器只在标识符属于当前文件 `import_aliases` 且形如
+  `alias.member(` 时生成限定调用；其他 `obj.method()` 仍是方法调用。`import foo.bar`
+  默认别名 `bar`，`as` 可覆盖。
+- **限定类型**：`parse_type` / `is_type_start` 接受 `foo.Point`；`Resolver.type_name`
+  递归处理 `[]T`、`[N]T`、`map[K]V`，并在 `Point.new()`、`Point{}`、方法接收者中
+  改写为限定名。跨文件结构体字面量不再要求结构体已在当前 `Parser.structs` 登记。
+- **for-in 类型**：CGen 的 `for_in_stmt` 把数组元素类型写入循环变量，修复了
+  “数组元素上调用结构体方法时接收者类型为空”的缺口；这也是模块内方法调用的
+  必要前提。
+- **冻结边界**：加载器只被 `vtcc.generate()` 使用。解释器、Legacy AOT、`vgen`
+  继续走各自的单文件解析，遇到 `module` / `import` 不会静默改变语义。
+
 ## 7.1 Legacy 汇编 AOT 后端（vc.py）
 
 `vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态可执行文件；运行时复用
@@ -255,8 +293,8 @@ rt_darwin.s      常量 + CHECK_ERR = jc
 - **没有 CRT**：入口是 `_start`，直接调 `run_source(path)`；没有 `main`、
   没有 `__tmainCRTStartup`、没有 C 运行时初始化。
 
-Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（19/19）+
-`tests/run_win_feature_tests.ps1`（6/6）。`start_win.s` 会把 `GetCommandLineA`
+Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（20/20）+
+`tests/run_win_feature_tests.ps1`（11/11）。`start_win.s` 会把 `GetCommandLineA`
 切成完整 `argv[]`，因此 Windows 上 `argc()/arg(n)` 与 Linux 同语义。
 
 ## 10. 自举进展
@@ -329,6 +367,8 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（1
 1. 容器：`map`、切片 `a[start..end]`、数组 `for-in`、`[]T{}` / `[N]T{}`、`<<` 单元素
    追加与 `sort`/`sorted` 已在 C-only 阶段落地；批量 `arr << [1, 2]`、固定数组到
    动态数组的拷贝赋值仍待做，旧端补齐或等晋级共享子集。
+2. 模块：C-only 首版已支持 `module` / `import` / `pub` / `v.mod` / 别名 / 循环检测；
+   下一步补 `pub` 字段/方法、模块级常量与依赖字段，再决定是否回填旧端或晋级共享子集。
 2. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用、链式返回，
    以及自动 `str/new/del`；指针接收者、可见性、接口方法仍待做。自动 `.del()` 当前
    不是析构函数，只做字段清零。
