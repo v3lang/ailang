@@ -2,6 +2,9 @@ hello world
 n=7 bool=true
 sum=17
 point=Point{x: 3, y: 4}
+x=3 y=4
+raw\n$name \$5
+quote: 'ok'
 price: $5
 2: 20
 HELLO WORLD

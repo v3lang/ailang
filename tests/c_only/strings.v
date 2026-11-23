@@ -13,6 +13,9 @@ fn main() {
 	println('n=$n bool=${n > 5}')
 	println('sum=${n + items[0]}')
 	println('point=${p}')
+	println('x=$p.x y=$p.y')
+	println(r'raw\n$name \$5')
+	println(r"quote: 'ok'")
 	println('price: \$5')
 	println('${items.len}: ${items[1]}')
 

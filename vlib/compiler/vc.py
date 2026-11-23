@@ -185,6 +185,17 @@ def _read_interp_expr(src: str, i: int, n: int) -> Tuple[str, int]:
     raise ValueError(msg("msg_badstr"))
 
 
+def lex_raw_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
+    """Decode `r'...'` / `r"..."`: no escapes, no interpolation."""
+    start = i
+    j = i + 2
+    while j < n and src[j] != quote:
+        j += 1
+    if j >= n:
+        raise ValueError(msg("msg_badstr"))
+    return Tok("str", src[i + 2:j], start), j + 1
+
+
 def lex_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
     """Decode a quoted string; `$name` / `${expr}` produce an `istr` token."""
     start = i
@@ -219,6 +230,12 @@ def lex_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
                 j = i + 1
                 while j < n and (src[j].isalnum() or src[j] == "_"):
                     j += 1
+                while (j + 1 < n and src[j] == "."
+                       and (src[j + 1].isalpha() or src[j + 1] == "_")):
+                    k = j + 1
+                    while k < n and (src[k].isalnum() or src[k] == "_"):
+                        k += 1
+                    j = k
                 flush()
                 parts.append(("expr", src[i + 1:j]))
                 i = j
@@ -250,6 +267,10 @@ def lex(src: str) -> List[Tok]:
             continue
         if c in "'\"":
             tok, i = lex_string(src, i, n, c)
+            toks.append(tok)
+            continue
+        if c == "r" and i + 1 < n and src[i + 1] in "'\"":
+            tok, i = lex_raw_string(src, i, n, src[i + 1])
             toks.append(tok)
             continue
         if c.isdigit():
