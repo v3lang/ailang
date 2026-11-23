@@ -69,6 +69,10 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   和 `in`，`[]string` 的 `.push()`，以及 `read_file` / `write_file` / `append_file`
   的字符串参数都按目标类型调用 `.str()`；`sem` 的 map key / push 检查改用同一
   兼容规则。C-only 回归的运行目录改为临时目录，避免文件内建用例在仓库留下产物。
+- **map 输出稳定排序**：`v_to_str` 与 `v_print_value` 共用 `v_map_sorted`，先按
+  键的字符串表示排序，同键再按值、哈希槽兜底；`println(map)` / `str(map)` 不再依赖
+  插入顺序或哈希槽顺序。`for-in` 遍历仍是无序的哈希序，测试补了多键字符串 map 与
+  多键结构体值 map。
 - **容器内自动 `.str()`**：生成 `v_struct_str_dispatch(sid, Value)`，通过运行期
   `g_struct_str` 钩子供 `v_to_str` / `v_print_value` 查询。数组、map 和嵌套结构体
   字段中的结构体现在递归输出 `S{...}`，显式 `str()` 保持优先；`v_to_str` 的 map
@@ -99,7 +103,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Linux 侧在 `89bbdab` 基础上验证新改动：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 23/23，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   自动 `.str()` 的隐式字符串上下文、容器内结构体格式化、静态 `string` 目标转换、
-  map 键/`.push()`/内建字符串参数转换在 Linux 与 Windows 上输出一致。
+  map 键/`.push()`/内建字符串参数转换，以及 map 格式化稳定排序在 Linux 与 Windows
+  上输出一致。
 - Windows `tcc.exe` 放在本地 `third\tcc`，GCC 放在 `third\pygcc`，二进制不入库；
   C 后端是默认 beta 路径，IR 第一版已落地，P2 的类型检查、CFG/SSA、内联与
   循环不变量外提仍待完成。

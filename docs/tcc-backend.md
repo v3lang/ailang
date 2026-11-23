@@ -47,7 +47,8 @@
 - 标量按 `int/i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/bool` 的标签做窄化转换。
 - 字符串是 `char*`，数组是 `Arr { len, cap, data }`。
 - map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
-  容量为 2 的幂，字符串键按 `strcmp` 比较。遍历顺序不保证。
+  容量为 2 的幂，字符串键按 `strcmp` 比较。遍历顺序不保证；格式化输出
+  （`println` / `str`）会按键排序，见运行期 map 分支。
 - 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
@@ -173,7 +174,8 @@ for i, x in s {
 语义约定：
 
 - `map` 键先支持 `string` / 整数 / `bool`；缺失键返回该 map 首次写入值类型的零值，
-  空 map 默认 `int` 零值。遍历顺序不保证，遍历期间不要修改 map。
+  空 map 默认 `int` 零值。遍历顺序不保证，遍历期间不要修改 map；`println` / `str`
+  的 map 输出按键排序，结果与哈希槽顺序无关。
 - 切片是副本；字符串切片按 UTF-8 字节下标，越界是运行期错误。
 - `for-in`：单变量在数组/字符串给元素，在 map 给键；双变量在数组/字符串给
   `(index, value)`，在 map 给 `(key, value)`。

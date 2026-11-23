@@ -137,6 +137,9 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   `v_print_value` 通过 `g_struct_str` 钩子调用它，因此数组、map 和嵌套字段中的结构体
   也输出 `S{...}`，而不再回退 `<struct>`。显式 `str()` 内部转换自身类型时强制自动
   helper，避免无限递归。
+- **map 格式化**：`v_to_str` 与 `v_print_value` 的 map 分支共用 `v_map_sorted`，
+  只收集 `used` 槽位，按键的字符串表示排序，同键再按值、槽位兜底。因此 `println`
+  和 `str()` 的 map 输出是确定的，而 `for-in` 遍历仍直接走哈希槽，顺序不保证。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以

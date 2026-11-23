@@ -89,7 +89,7 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `.push()`、`read_file`/`write_file`/`append_file` 的字符串参数也按目标类型转换。输出
   `S{field: value, ...}`，嵌套结构体优先调用其显式 `str()`。数组、map 和结构体字段里的
   容器通过运行期 `sid → formatter` 分派表递归格式化，例如 `[P:Ann, S{...}]`、
-  `{k: P:Ann}`。隐式转换只使用
+  `{k: P:Ann}`；map 输出按渲染后的键排序，结果稳定。隐式转换只使用
   值接收者、零参数且返回 `string` 的显式 `str()`，其他签名回退自动 helper；在显式
   `str()` 内把自身结构体转成字符串时也强制走自动 helper，避免递归。
   `.new()` 有显式版本时调用显式方法，否则生成字段全为零值的新实例；`.del()` 要求
@@ -111,7 +111,8 @@ for i, x in s {
 ```
 
 语义约定写在 [docs/status.md](docs/status.md)：切片是副本；map 遍历顺序不保证，
-遍历期间不要修改 map；缺失 map 键返回该 map 首次写入值类型的零值。
+遍历期间不要修改 map；但 `println` / `str` 的 map 输出按键排序，是确定的。
+缺失 map 键返回该 map 首次写入值类型的零值。
 
 ## 平台支持
 
