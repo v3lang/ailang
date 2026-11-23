@@ -47,8 +47,8 @@
 - 标量按 `int/i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/bool` 的标签做窄化转换。
 - 字符串是 `char*`，数组是 `Arr { len, cap, data }`。
 - map 是独立标签 `T_MAP=4`，`Map { len, cap, entries, default_tag }`；开放寻址、
-  容量为 2 的幂，字符串键按 `strcmp` 比较。遍历顺序不保证；格式化输出
-  （`println` / `str`）会按键排序，见运行期 map 分支。
+  容量为 2 的幂，字符串键按 `strcmp` 比较。格式化输出（`println` / `str`）与
+  `for-in` 遍历都按键的确定顺序，见运行期 map 分支。
 - 切片是数组/字符串的副本；`for-in` 在运行期按 tag 分派数组、map、字符串。
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map）。
@@ -174,8 +174,8 @@ for i, x in s {
 语义约定：
 
 - `map` 键先支持 `string` / 整数 / `bool`；缺失键返回该 map 首次写入值类型的零值，
-  空 map 默认 `int` 零值。遍历顺序不保证，遍历期间不要修改 map；`println` / `str`
-  的 map 输出按键排序，结果与哈希槽顺序无关。
+  空 map 默认 `int` 零值。`println` / `str` 与 `for-in` 都按确定键序：数值键按数值，
+  其余按键的字符串表示，再按值、槽位兜底。遍历期间仍不要修改 map。
 - 切片是副本；字符串切片按 UTF-8 字节下标，越界是运行期错误。
 - `for-in`：单变量在数组/字符串给元素，在 map 给键；双变量在数组/字符串给
   `(index, value)`，在 map 给 `(key, value)`。
@@ -304,7 +304,7 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
 2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器与方法是 C-only**：`map`、切片、`for-in`、结构体方法没有回填旧端；map
-   不支持 `delete`/`keys()`/`values()`，遍历顺序不保证；切片是副本而不是共享视图，
+   不支持 `delete`/`keys()`/`values()`，格式化与遍历按确定键序；切片是副本而不是共享视图，
    字符串按字节下标。方法首版不支持 `&S` 指针接收者、同名多签名重载、方法表达式、
    接口方法和可见性，`push`/`len` 方法名与内建成员语法冲突。自动 `.del()` 只做字段
    清零，不是析构函数；自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。
@@ -330,7 +330,7 @@ Linux 与 Windows、TCC 与 GCC 下均为 7/7。
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
 3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
    循环不变量外提；TCC 仍做最后的代码生成。
-4. **C-only 能力继续收口**：先补 `delete`、`keys()`/`values()`、map 排序视图与更细的 map 键类型；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
+4. **C-only 能力继续收口**：先补 `delete`、`keys()`/`values()` 与更细的 map 键类型；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
 7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。
