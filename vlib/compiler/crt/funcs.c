@@ -35,6 +35,13 @@ typedef struct Opt {
     const char *err;
 } Opt;
 
+typedef Value (*VFnPtr)(Value, Value *, long long);
+
+typedef struct VFn {
+    VFnPtr fn;
+    Value recv;
+} VFn;
+
 static long long g_argc;
 static char **g_argv;
 static const char *g_source_path;
@@ -86,6 +93,20 @@ static Value v_obj(long long tag, void *p) {
     v.tag = tag;
     v.u.p = p;
     return v;
+}
+
+static Value v_fn_new(VFnPtr fn, Value recv) {
+    VFn *f = (VFn *)malloc(sizeof(VFn));
+    if (!f) v_die(VMSG_OOM);
+    f->fn = fn;
+    f->recv = recv;
+    return v_obj(20, f);
+}
+
+static Value v_fn_call(Value fn, Value *args, long long argc) {
+    VFn *f = (VFn *)fn.u.p;
+    if (!f || !f->fn) return v_void();
+    return f->fn(f->recv, args, argc);
 }
 
 static Value v_error(Value msg) {
@@ -440,6 +461,7 @@ static MapSortItem *v_map_sorted(Map *m, long long *count) {
 static Value v_to_str(Value v) {
     if (v.tag == 1) return v;
     if (v.tag == 2) return v_str(v.u.i ? "true" : "false");
+    if (v.tag == 20) return v_str("<fn>");
     if (v.tag == 18 || v.tag == 19) return v_str(v_float_text(v.u.f));
     if (v.tag == 0 || (v.tag >= 10 && v.tag <= 17)) {
         char buf[64];

@@ -1,0 +1,58 @@
+{
+  "cc": {
+    "tcc": {
+      "compile": {
+        "transpile_s": 0.2035,
+        "c_bytes": 18231
+      },
+      "fib": {
+        "run_s": 1.3446,
+        "c_bytes": 1907,
+        "exe_bytes": 44544
+      },
+      "strings": {
+        "run_s": 0.1375,
+        "c_bytes": 1951,
+        "exe_bytes": 44032
+      },
+      "arrays": {
+        "run_s": 0.0853,
+        "c_bytes": 3219,
+        "exe_bytes": 45568
+      },
+      "maps": {
+        "run_s": 0.0671,
+        "c_bytes": 2315,
+        "exe_bytes": 45056
+      }
+    },
+    "gcc": {
+      "compile": {
+        "transpile_s": 0.1925,
+        "c_bytes": 18231
+      },
+      "fib": {
+        "run_s": 0.0628,
+        "c_bytes": 1907,
+        "exe_bytes": 94155
+      },
+      "strings": {
+        "run_s": 0.1109,
+        "c_bytes": 1951,
+        "exe_bytes": 93607
+      },
+      "arrays": {
+        "run_s": 0.0592,
+        "c_bytes": 3219,
+        "exe_bytes": 95009
+      },
+      "maps": {
+        "run_s": 0.0632,
+        "c_bytes": 2315,
+        "exe_bytes": 97023
+      }
+    }
+  },
+  "generated_at": "2026-11-24",
+  "note": "Single Linux/Windows snapshot; timings are not portable."
+}

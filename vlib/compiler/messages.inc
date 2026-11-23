@@ -18,6 +18,8 @@
 .globl err_prefix
 err_prefix:        .asciz "v0.0.1: error: "
 .equ err_prefix_len, . - err_prefix - 1
+.globl vc_warning
+vc_warning:        .asciz "vc: warning: "
 .globl nl
 nl:                .asciz "\n"
 .equ nl_len, . - nl - 1
@@ -115,6 +117,8 @@ msg_sem_missing_return: .asciz "missing return in function returning {type}"
 msg_sem_enum_method: .asciz "enum {enum} has no method `{name}`"
 .globl msg_sem_private_method
 msg_sem_private_method: .asciz "method `{name}` of {struct} is private to module {module}"
+.globl msg_sem_method_value_mut
+msg_sem_method_value_mut: .asciz "cannot take a method value from mutable receiver method `{name}`"
 .globl msg_sem_enum_op
 msg_sem_enum_op:    .asciz "operator `{op}` is not supported for enum {enum}"
 .globl msg_match_empty
@@ -439,6 +443,11 @@ msg_aot_fixed_len: .asciz "fixed array length must be positive"
 msg_sem_not_lvalue: .asciz "assignment target is not a variable, field or index"
 .globl msg_aot_method_c_only
 msg_aot_method_c_only: .asciz "struct methods are C-only; use the C backend"
+
+.globl msg_warn_unused_var
+msg_warn_unused_var: .asciz "unused variable `{name}`"
+.globl msg_warn_unused_import
+msg_warn_unused_import: .asciz "unused import `{name}`"
 
 /* ---- command-line usage (program name differs on Windows) ------------ */
 .globl msg_usage_unix

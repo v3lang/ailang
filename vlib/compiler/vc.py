@@ -58,6 +58,31 @@ def msg_suffix(key: str, value: object) -> str:
     """Compose a shared prefix with a runtime value, e.g. 'undefined variable: x'."""
     return msg(key) + msg("colon") + str(value)
 
+
+def format_position(pos: Optional[Tuple[str, int]],
+                    sources: Optional[Dict[str, str]] = None) -> str:
+    if not pos:
+        return ""
+    source_path, offset = pos
+    text = (sources or {}).get(source_path, "")
+    if not text:
+        try:
+            text = Path(source_path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    line = text.count("\n", 0, offset) + 1
+    col = offset - text.rfind("\n", 0, offset)
+    return f"{source_path}:{line}:{col}: "
+
+
+def format_diagnostic(exc: BaseException) -> str:
+    """Return a `file:line:col: ` prefix when the exception carries a position."""
+    pos = getattr(exc, "pos", None)
+    if not pos:
+        return ""
+    return format_position(pos, {pos[0]: getattr(exc, "source_text", "")})
+
+
 FRAME_SLOTS = 64        # locals per function
 TEMP_SLOTS = 64         # expression temporaries per frame
 FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
@@ -257,7 +282,7 @@ def lex_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
     return Tok("str", text, start), i
 
 
-def lex(src: str) -> List[Tok]:
+def lex(src: str, source_path: str = "") -> List[Tok]:
     toks: List[Tok] = []
     i = 0
     n = len(src)
@@ -271,11 +296,21 @@ def lex(src: str) -> List[Tok]:
                 i += 1
             continue
         if c in "'\"":
-            tok, i = lex_string(src, i, n, c)
+            try:
+                tok, i = lex_string(src, i, n, c)
+            except ValueError as exc:
+                if not hasattr(exc, "pos"):
+                    exc.pos = (source_path, i)
+                raise
             toks.append(tok)
             continue
         if c == "r" and i + 1 < n and src[i + 1] in "'\"":
-            tok, i = lex_raw_string(src, i, n, src[i + 1])
+            try:
+                tok, i = lex_raw_string(src, i, n, src[i + 1])
+            except ValueError as exc:
+                if not hasattr(exc, "pos"):
+                    exc.pos = (source_path, i)
+                raise
             toks.append(tok)
             continue
         if c.isdigit():
@@ -315,9 +350,16 @@ def lex(src: str) -> List[Tok]:
 # AST nodes are tuples: (kind, ...)
 
 class Parser:
-    def __init__(self, toks: List[Tok]) -> None:
+    def __init__(self, toks: List[Tok], source_path: str = "") -> None:
         self.toks = toks
         self.pos = 0
+        self.source_path = source_path
+        # id(node) -> (file, byte offset); declaration positions are keyed by
+        # name because parsers can be merged across modules.
+        self.spans: Dict[int, Tuple[str, int]] = {}
+        self.decl_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
+        self.func_spans: Dict[str, Tuple[str, int]] = {}
+        self.method_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
         self.structs: Dict[str, List[Tuple[str, str]]] = {}
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
         self.func_returns: Dict[str, str] = {}
@@ -325,6 +367,8 @@ class Parser:
         self.module = "main"
         self.imports: List[Tuple[str, str]] = []
         self.import_aliases: Dict[str, str] = {}
+        self.import_spans: Dict[str, Tuple[str, int]] = {}
+        self.used_imports: set = set()
         self.pub_funcs: set = set()
         self.pub_structs: set = set()
         self.pub_methods: set = set()
@@ -353,6 +397,11 @@ class Parser:
     def take_p(self, val: str) -> None:
         self.take("p", val)
 
+    def mark_at(self, node: list, pos: int) -> list:
+        """Remember the source offset where an AST node started."""
+        self.spans[id(node)] = (self.source_path, pos)
+        return node
+
     # program -----------------------------------------------------
     def parse_module_name(self) -> str:
         parts = [str(self.take("id").val)]
@@ -366,6 +415,7 @@ class Parser:
             self.pos += 1
             self.module = self.parse_module_name()
         while self.at("kw", "import"):
+            start = self.cur().pos
             self.pos += 1
             module = self.parse_module_name()
             alias = module.rsplit(".", 1)[-1]
@@ -376,6 +426,7 @@ class Parser:
                 raise ValueError(msg("msg_module_dup_alias", name=alias))
             self.imports.append((module, alias))
             self.import_aliases[alias] = module
+            self.import_spans[alias] = (self.source_path, start)
 
     def parse_const_item(self) -> Tuple[str, list]:
         name = str(self.take("id").val)
@@ -458,41 +509,61 @@ class Parser:
 
     def parse_program(self) -> Dict[str, Tuple[List[str], list]]:
         funcs: Dict[str, Tuple[List[str], list]] = {}
+        try:
+            return self._parse_program(funcs)
+        except ValueError as exc:
+            if not hasattr(exc, "pos"):
+                exc.pos = (self.source_path, self.cur().pos)
+            raise
+
+    def _parse_program(self, funcs: Dict[str, Tuple[List[str], list]]) -> Dict[str, Tuple[List[str], list]]:
         self.parse_module_header()
         while not self.at("eof"):
+            decl_pos = self.cur().pos
             public = False
             if self.at("kw", "pub"):
                 self.pos += 1
                 public = True
             if self.at("kw", "struct"):
                 self.parse_struct_decl()
+                name = next(reversed(self.structs))
+                self.decl_spans[("struct", name)] = (self.source_path, decl_pos)
                 if public:
-                    self.pub_structs.add(next(reversed(self.structs)))
+                    self.pub_structs.add(name)
                 continue
             if self.at("kw", "const"):
                 before = set(self.const_exprs)
                 self.parse_const_decl()
+                for name in set(self.const_exprs) - before:
+                    self.decl_spans[("const", name)] = (self.source_path, decl_pos)
                 if public:
                     self.pub_consts.update(set(self.const_exprs) - before)
                 continue
             if self.at("kw", "enum"):
                 self.parse_enum_decl()
+                name = next(reversed(self.enums))
+                self.decl_spans[("enum", name)] = (self.source_path, decl_pos)
                 if public:
-                    self.pub_enums.add(next(reversed(self.enums)))
+                    self.pub_enums.add(name)
                 continue
             if self.at("kw", "type"):
                 before = set(self.type_aliases)
                 self.parse_type_decl()
+                for name in set(self.type_aliases) - before:
+                    self.decl_spans[("type", name)] = (self.source_path, decl_pos)
                 if public:
                     self.pub_types.update(set(self.type_aliases) - before)
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
                 self.parse_method_decl(public)
+                key = next(reversed(self.methods))
+                self.method_spans[key] = (self.source_path, decl_pos)
                 if public:
-                    self.pub_methods.add(next(reversed(self.methods)))
+                    self.pub_methods.add(key)
                 continue
             name = str(self.take("id").val)
+            self.func_spans[name] = (self.source_path, decl_pos)
             params, param_types = self.parse_params()
             rettype = ""
             if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
@@ -572,6 +643,8 @@ class Parser:
             while self.at("p", ".") and self.pos + 1 < len(self.toks) and self.toks[self.pos + 1].kind == "id":
                 self.pos += 1
                 name += "." + str(self.take("id").val)
+            if name.split(".", 1)[0] in self.import_aliases:
+                self.used_imports.add(name.split(".", 1)[0])
             if name == "map" and self.at("p", "["):
                 self.pos += 1
                 key = self.parse_type()
@@ -653,6 +726,10 @@ class Parser:
         return low
 
     def parse_stmt(self) -> list:
+        start = self.cur().pos
+        return self.mark_at(self._parse_stmt(), start)
+
+    def _parse_stmt(self) -> list:
         if self.at("p", "{"):
             return ("block", self.parse_block())
         if self.at("kw", "if"):
@@ -982,7 +1059,7 @@ class Parser:
                 if part_kind == "lit":
                     nodes.append(("str", str(text)))
                     continue
-                sub = Parser(lex(str(text)))
+                sub = Parser(lex(str(text), self.source_path), self.source_path)
                 sub.structs = self.structs
                 sub.func_params = self.func_params
                 sub.func_returns = self.func_returns
@@ -996,6 +1073,7 @@ class Parser:
                 if not sub.at("eof"):
                     raise ValueError(msg("msg_aot_expected", expected="end of interpolation",
                                          got=repr(sub.cur().val)))
+                self.used_imports.update(sub.used_imports)
                 nodes.append(node)
             return ("istr", nodes)
         if tok.kind == "kw" and tok.val in ("true", "false"):
@@ -1047,6 +1125,8 @@ class Parser:
         if tok.kind == "id":
             self.pos += 1
             name = str(tok.val)
+            if name in self.import_aliases:
+                self.used_imports.add(name)
             if (name in self.enums and self.pos + 1 < len(self.toks)
                     and self.toks[self.pos].kind == "p"
                     and self.toks[self.pos].val == "."

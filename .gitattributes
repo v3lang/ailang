@@ -1,0 +1,5 @@
+# Shell, Python and CI files must stay LF so Linux runners can execute them.
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

@@ -1,9 +1,9 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.2.0，2026-11-23。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.1，2026-11-24。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。方法值/方法表达式、未使用变量/导入告警与 span 行列登记为
-known-diff，留待解冻批次。
+`c-only` 语法。方法值、诊断 span、未使用告警与基准测试已落地；接口方法、
+同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -20,6 +20,8 @@ known-diff，留待解冻批次。
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值 / `mut` / `&S` 接收者、可见性、自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
+| 方法值 `f := p.method`（值接收者复制、`&S` 共享、签名检查） | 否 | 是 | 否 | 否 | `c-only` |
+| 诊断 `file:line:col`、未使用局部变量/导入告警 | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
@@ -354,19 +356,26 @@ fn main() {
 }
 ```
 
-- 声明形式为 `fn (p S) name(args) Ret { ... }` 和 `fn (mut p S) name(args) { ... }`；
-  接收者写在 `fn` 后的括号里；方法按 `(结构体, 方法名)` 独立存储，不与顶层函数重名冲突。
+- 声明形式为 `fn (p S) name(args) Ret { ... }`、`fn (mut p S) ...` 和
+  `fn (p &S) ...`；接收者写在 `fn` 后的括号里；方法按 `(结构体, 方法名)` 独立存储，
+  不与顶层函数重名冲突。
 - 值接收者在方法内不可变；调用时传结构体副本，方法体不能改调用方的字段。副本是
   浅拷贝，数组/map 字段仍与调用方共享。
 - `mut` 接收者直接操作原结构体，调用点必须是可赋值的变量、字段或下标，且根变量
   必须为 `mut`；不能对字面量或方法返回值调用 `mut` 方法。
+- `&S` 指针接收者不复制接收者，可修改共享结构体；`p.value()` 与 `p.bump()` 均可
+  作用于 `mut p`。
 - 方法调用写作 `p.name(args)`，可链式使用返回值：`p.scaled(2).sum()`。接收者可以是
   变量、结构体字段、数组/切片元素或 map 值。
+- 方法值写作 `f := p.name`。值接收者在绑定时复制，之后修改 `p` 不影响 `f`；
+  `&S` 接收者绑定原对象，后续修改可见。`f(args)` 按方法签名检查参数和返回类型；
+  `mut` 接收者的方法值会报 `cannot take a method value from mutable receiver method`。
+- `pub fn (p S)` 可跨模块调用；非 `pub` 方法只能在声明模块内调用，跨模块报
+  `method ... is private to module ...`。
 - 方法可以调用同结构体的其他方法，也可以调用顶层函数。
-- 首版限制：不支持 `&S` 指针接收者、同名多签名重载、方法表达式、接口方法、方法可见性；
-  方法名 `push` / `len` 与现有内建成员语法冲突，暂不可用。赋值目标不是变量/字段/
-  下标（如 `p.scaled(2).x = 9`）会报错。自动 `str/new/del` 可被同名显式方法覆盖，
-  但不是多签名重载。
+- 限制：不支持同名多签名重载与接口方法；方法名 `push` / `len` 与现有内建成员语法
+  冲突，暂不可用。赋值目标不是变量/字段/下标（如 `p.scaled(2).x = 9`）会报错。
+  自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
@@ -444,6 +453,10 @@ fn main() {
   `vtcc.py -o` 会把该头文件复制到生成 C 的目录。
 - `run_c_only_tests.py` 在跑用例前检查目录键是否存在、是否残留内联文案、
   `VMSG_*` 是否全部有定义。
+- 诊断统一带 `file:line:col:` 前缀：语句级错误用语句起始位置，声明错误用声明位置，
+  模块加载失败回退到入口文件第 1 行。
+- 未使用局部变量与未使用导入输出 `vc: warning: ...`；函数参数、方法接收者和
+  `or` 的 `err` 不告警。`.out` 用例可在同名 `.warn` 中固定期望告警子串。
 
 ## 测试
 
@@ -452,10 +465,12 @@ fn main() {
 | `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 139 | 37 个成功用例各跑优化开关；65 个诊断用例；Linux/Windows 的 TCC/gcc 均 139/139 |
-| `make test-modules` | 39 | 12 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 39/39 |
+| `make test-c-only` | 146 | 40 个成功用例各跑优化开关；66 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC 均 146/146（Windows GCC 因宿主内存未完成） |
+| `make test-modules` | 43 | 14 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC 均 43/43（Windows GCC 因宿主内存未完成） |
 
-当前总回归：`173 + 23 + 7 + 139 + 39 = 381` 项；仓库共 202 个 `.v` 用例。
+当前总回归：`173 + 23 + 7 + 146 + 43 = 392` 项；`tests/` 下共 216 个 `.v` 文件。
+基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
+记录一次 Windows TCC/GCC 快照。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
 `declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放

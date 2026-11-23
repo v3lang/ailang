@@ -1,0 +1,5 @@
+module util
+
+pub fn twice(x int) int {
+	return x * 2
+}

@@ -1,0 +1,49 @@
+version: '1.0'
+name: ci
+displayName: vlang CI
+
+triggers:
+  push:
+    branches:
+      precise:
+        - main
+    tags:
+      prefix:
+        - v
+  pr:
+    branches:
+      precise:
+        - main
+
+stages:
+  - name: linux_gcc
+    displayName: Linux GCC
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@gcc
+        name: build_test_gcc
+        displayName: Build and test (GCC 8.4)
+        gccVersion: '8.4'
+        commands:
+          - CC_KIND=gcc bash scripts/ci_linux.sh
+
+  - name: linux_tcc
+    displayName: Linux TCC
+    strategy: naturally
+    trigger: auto
+    steps:
+      - step: build@gcc
+        name: build_test_tcc
+        displayName: Build TCC 0.9.27 and test
+        gccVersion: '8.4'
+        commands:
+          - |
+            set -e
+            # TinyCC 0.9.27's bcheck.c uses __malloc_hook, removed in glibc 2.34;
+            # omit bcheck from libtcc1.a on modern build hosts.
+            curl -fsSL https://download.savannah.gnu.org/releases/tinycc/tcc-0.9.27.tar.bz2 -o /tmp/tcc.tar.bz2
+            rm -rf /tmp/tcc-0.9.27 /tmp/tcc-install
+            tar -C /tmp -xjf /tmp/tcc.tar.bz2
+            (cd /tmp/tcc-0.9.27 && ./configure --prefix=/tmp/tcc-install --disable-static && make -j2 BCHECK_O= && make install BCHECK_O=)
+            TCC=/tmp/tcc-install/bin/tcc CC_KIND=tcc bash scripts/ci_linux.sh

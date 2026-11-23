@@ -1,4 +1,4 @@
-# vlang — V 语言最小实现（v0.2.0，C/TCC 默认）
+# vlang — V 语言最小实现（v0.2.1，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -6,8 +6,9 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.2.0**（P1 语言核心与模块收口）。解释器仍是 tree-walking：
-读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接复用同一 AST。
+当前开发版本为 **v0.2.1**（质量收口：CI、诊断 span、告警、方法值、基准）。
+解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
+复用同一 AST。
 
 解释器二进制只用 `write / read / open / close / exit` 五个系统调用，
 没有 `printf`、没有 `malloc`、没有 `crt0`，入口是 `_start`，用 `ld` 直接链接。
@@ -31,6 +32,14 @@ make                  # 等价，另外提供 make test / make run / make tokens
 ```
 
 产物：`bin/v001`（约 50 KB 的静态 ELF，历史产物名）——这是**解释器**，运行时需要 `.v` 源文件。
+
+## CI
+
+`.github/workflows/ci.yml` 在 Ubuntu 22.04 上用 `tcc` 与 `gcc` 两个矩阵项执行
+`scripts/ci_linux.sh`；`.gitee/workflows/ci.yml` 是独立的 Gitee Go 流水线，包含
+GCC 8.4 与 TCC 0.9.27 两条 stage，TCC 从源码构建（现代 glibc 下省略 `bcheck`）。
+脚本依次构建解释器、跑共享语言与平台回归、`test-tcc`、`test-ir`、C-only、模块
+回归，并校验基准脚本可导入。本地可用 `CC_KIND=tcc bash scripts/ci_linux.sh` 复现。
 
 ## 编译可执行文件（默认：C / TCC）
 
@@ -65,7 +74,7 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 `-O0` 约 1257 ms，w64devkit GCC 15.2 `-O2` 约 95 ms（约 14×），产物 46 KB。
 编译细节和验证矩阵见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
-## C-only 语言阶段（v0.2.0）
+## C-only 语言阶段（v0.2.1）
 
 当前先把语言核心放在 C/TCC 后端做参考实现，解释器、Legacy 汇编 AOT 和 `vgen`
 暂时冻结。已落地的最小类型层与容器能力：
@@ -116,8 +125,14 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 - 结构体方法：`fn (p S) name(...)` 值接收者、`fn (mut p S) name(...)` 修改原结构体、
   `fn (p &S) name(...)` 指针接收者（不复制接收者，可修改共享结构体）；支持 `p.name(args)`、
   链式调用、字段/数组元素/map 值接收者。方法可见性按模块检查：非 `pub` 方法只能在本
-  模块调用，跨模块调用报 `private to module`。同名多签名重载、方法值/方法表达式与接口
-  方法仍未实现；自动 `str/new/del` 可被同名显式方法覆盖。
+  模块调用，跨模块调用报 `private to module`。方法值 `f := p.name` 生成绑定接收者的
+  可调用值：值接收者在绑定时复制，`&S` 接收者共享原对象；调用 `f(args)` 按方法签名
+  检查参数与返回类型，`println(f)` 输出 `<fn>`。`mut` 接收者的方法值会报错，避免写出
+  无法反映修改的假绑定。同名多签名重载与接口方法仍未实现；自动 `str/new/del` 可被同名
+  显式方法覆盖。
+- 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
+  入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
+  `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
 - 自动结构体方法：每个 `struct` 无需声明即可使用 `.str()`、`.new()`、`.del()`；显式同名
   方法优先。`.str()` 在需要字符串的位置自动生效：`println/print/eprintln` 的结构体参数、
   `str(p)` / `string(p)`、带字符串操作数的 `+`、声明为 `string` 的函数/方法实参、返回
@@ -200,10 +215,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 90/90；模块 38/38 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 146/146；模块 43/43 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 90/90、模块 38/38 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 146/146、模块 43/43（TCC；GCC 因宿主内存未完成） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -296,9 +311,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 139/139，模块专项 39/39（均为 TCC 与 GCC）。`make test` 仍为 173/173。
-限制（无 GC、模块仅 C/TCC 首版、方法值/方法表达式与部分诊断元数据待补）和 P2
-对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
+专项 146/146，模块专项 43/43（Linux TCC/GCC 与 Windows TCC；Windows GCC 因宿主
+内存未完成）。`make test` 仍为 173/173。
+限制（无 GC、模块仅 C/TCC 首版、无同名重载/接口方法、方法值仅支持非 `mut` 接收者）
+和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -402,7 +418,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 139/139、模块 39/39。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 146/146、模块 43/43。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -417,8 +433,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 139 项（37 个成功用例 × 优化开关 + 65 个诊断用例；先检查诊断目录）
-make test-modules # 模块 39 项（12 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
+make test-c-only # C-only 146 项（40 个成功用例 × 优化开关 + 66 个诊断/告警用例；先检查诊断目录）
+make test-modules # 模块 43 项（14 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -437,12 +453,15 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 139 passed；37 个成功用例 × 优化开关 + 65 个诊断用例
+# 146 passed；40 个成功用例 × 优化开关 + 66 个诊断/告警用例
 
 python tests\run_module_tests.py
-# 39 passed；12 个成功用例 × 优化开关 + 15 个模块诊断
+# 43 passed；14 个成功用例 × 优化开关 + 15 个模块诊断
 python tests\run_module_tests.py --cc gcc
-# 39 passed；w64devkit GCC 15.2
+# 43 passed；w64devkit GCC 15.2
+
+python tests\run_benchmarks.py
+# TCC 与 GCC 的编译耗时、fib/字符串/数组/map 运行时间、产物体积
 ```
 
 解释器 20 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /

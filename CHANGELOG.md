@@ -2,10 +2,42 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.0（P1 语言核心与模块收口）；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.1（质量收口：CI、诊断
+位置、告警、方法值、基准）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
+
+## [0.2.1] - 2026-11-24
+
+### Added
+
+- **Linux CI**：新增 `scripts/ci_linux.sh`、GitHub Actions `.github/workflows/ci.yml`
+  （Ubuntu 22.04，`tcc` / `gcc` 矩阵）与 Gitee Go `.gitee/workflows/ci.yml`
+  （独立 `build@gcc` 的 GCC 8.4 与 TCC 0.9.27 两条流水线）。流程覆盖
+  `make clean all`、`make test`、`make test-tcc`、`make test-ir`、C-only 与模块
+  回归，并校验基准脚本；`.gitattributes` 强制脚本与 CI 配置使用 LF。
+- **诊断位置**：解析器记录语句/声明起始偏移，语义检查与模块加载统一输出
+  `file:line:col: vc: error: ...`。生成 C 前的类型/字段/导入错误也带位置，跨模块
+  错误回退到入口文件。
+- **未使用告警**：局部变量与导入未使用时输出 `vc: warning: ...`；函数参数、方法
+  接收者和 `or` 的 `err` 不告警。新增 `unused_local`、`warn_unused_import` 夹具，
+  测试运行器支持 `.warn` / `expect.warn`。
+- **方法值**：`f := p.method` 生成绑定接收者的运行期函数值（`T_FN` +
+  `VFn{fn, recv}`）。值接收者在绑定时复制，`&S` 接收者共享对象；`f(args)` 按方法
+  签名检查，`str(f)` 输出 `<fn>`；`mut` 接收者方法值报
+  `cannot take a method value from mutable receiver method`。方法值状态按作用域
+  保存，块内同名变量不会污染外层绑定。新增单文件、作用域与跨模块夹具。
+- **基准测试**：新增 `tests/run_benchmarks.py` 与 `tests/benchmarks/`（fib、字符串、
+  数组、map、100 函数编译压力），记录编译耗时、运行中位数、C/可执行文件体积；
+  `baseline.json` 保存一次 Windows TCC/GCC 快照，支持 `--update-baseline` 和回归提示。
+  Makefile 增加 `bench` / `bench-gcc`。
+
+### Changed
+
+- C-only 回归达到 146 项，模块回归 43 项；Linux TCC/GCC 与 Windows TCC 均通过，
+  Windows GCC 因宿主可用虚拟内存不足本轮未完成。
+- README、`docs/status.md` 与方法/诊断章节同步到 v0.2.1。
 
 ## [0.2.0] - 2026-11-23
 

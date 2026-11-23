@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者与可见性）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 139/139、模块 39/39**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 均验证 C 回归 23/23、IR 专项 7/7、C-only 146/146、模块 43/43，Windows w64devkit GCC 15.2 的 C/IR 已通过，C-only 与模块因宿主内存本轮未完成**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -382,21 +382,26 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 139/139（含字符串插值、11 个字符串
-方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套容器）；模块专项四工具链均为 39/39（12 个成功用例 × 优化开关 + 15 个诊断）。
+TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4 与 Windows
+TinyCC 0.9.27 上均为 146/146（含字符串插值、11 个字符串方法及
+`const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套容器、方法值与
+诊断位置）；模块专项在三者上均为 43/43（14 个成功用例 × 优化开关 + 15 个诊断）。
+Windows w64devkit GCC 15.2 的 C 回归与 IR 专项已通过，C-only 与模块回归因宿主
+可用虚拟内存不足本轮未完成。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
 ## 已知限制
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
-2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容与返回路径；没有完整推导、泛型、接口、sum type；未使用变量/导入告警与 span 行列尚未实现，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
+2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容与返回路径，并输出 `file:line:col` 诊断和未使用局部变量/导入告警；没有完整推导、泛型、接口、sum type，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器、方法、字符串与模块扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
    插值/方法、模块导入没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
    确定键序；切片是副本而不是共享视图，字符串按字节下标。字符串方法同样按字节：
    大小写只转换 ASCII，`substr`/`split` 不按 Unicode 字符切分。方法已支持 `&S`
-   指针接收者与 `pub` 可见性，仍不支持同名多签名重载、方法值/方法表达式和接口方法，
-   `push`/`len` 方法名与内建成员语法冲突。自动 `.del()` 只做字段清零，不是析构函数；
+   指针接收者、`pub` 可见性与非 `mut` 接收者的方法值（`f := p.method`），仍不支持
+   同名多签名重载、接口方法和 `mut` 接收者方法值；`push`/`len` 方法名与内建成员
+   语法冲突。自动 `.del()` 只做字段清零，不是析构函数；
    自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段、
    `v.mod` 依赖字段与增量编译。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。

@@ -148,6 +148,10 @@ class Symbol:
     name: str
     type: str
     mutable: bool
+    pos: Optional[Tuple[str, int]] = None
+    used: bool = False
+    warn: bool = True
+    fn_method: Optional[Tuple[str, str]] = None
 
 
 class Analyzer:
@@ -161,6 +165,13 @@ class Analyzer:
         const_exprs: Optional[Dict[str, list]] = None,
         type_aliases: Optional[Dict[str, str]] = None,
         enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
+        spans: Optional[Dict[int, Tuple[str, int]]] = None,
+        sources: Optional[Dict[str, str]] = None,
+        func_spans: Optional[Dict[str, Tuple[str, int]]] = None,
+        method_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
+        decl_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
+        imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
+        used_imports: Optional[set] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
@@ -187,9 +198,32 @@ class Analyzer:
         self.in_const = ""
         self.in_defer = False
         self.current_module = "main"
+        self.spans = spans or {}
+        self.sources = sources or {}
+        self.func_spans = func_spans or {}
+        self.method_spans = method_spans or {}
+        self.decl_spans = decl_spans or {}
+        self.current_pos: Optional[Tuple[str, int]] = None
+        self.func_pos: Optional[Tuple[str, int]] = None
+        self.imports = imports or []
+        self.used_imports = used_imports or set()
+        self.warnings: List[Tuple[Optional[Tuple[str, int]], str]] = []
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
+
+    def at(self, span: Optional[Tuple[str, int]]) -> None:
+        if span:
+            self.current_pos = span
+
+    def attached(self, exc: ValueError) -> ValueError:
+        if not hasattr(exc, "pos") and self.current_pos:
+            exc.pos = self.current_pos
+            exc.source_text = self.sources.get(self.current_pos[0], "")
+        return exc
+
+    def warn(self, pos: Optional[Tuple[str, int]], key: str, **kwargs: object) -> None:
+        self.warnings.append((pos, _catalog(key, **kwargs)))
 
     # scope helpers -------------------------------------------------
     def push(self) -> None:
@@ -202,17 +236,28 @@ class Analyzer:
         for scope in reversed(self.scopes):
             sym = scope.get(name)
             if sym is not None:
+                sym.used = True
                 return sym
         if name in self.const_types:
             return Symbol(name, self.const_types[name], False)
         return None
 
-    def declare(self, name: str, stype: str, mutable: bool) -> None:
+    def declare(self, name: str, stype: str, mutable: bool,
+                pos: Optional[Tuple[str, int]] = None,
+                warn: bool = True,
+                fn_method: Optional[Tuple[str, str]] = None) -> None:
         if not self.scopes:
             self.push()
         if name in self.scopes[-1]:
             raise ValueError(_msg("msg_sem_redecl", name=name))
-        self.scopes[-1][name] = Symbol(name, stype, mutable)
+        self.scopes[-1][name] = Symbol(name, stype, mutable, pos or self.current_pos,
+                                       False, warn, fn_method)
+
+    def pop(self) -> None:
+        scope = self.scopes.pop()
+        for sym in scope.values():
+            if sym.warn and not sym.used and not sym.name.startswith("_"):
+                self.warn(sym.pos, "msg_warn_unused_var", name=sym.name)
 
     def require(self, name: str) -> Symbol:
         sym = self.lookup(name)
@@ -222,20 +267,34 @@ class Analyzer:
 
     # entry ---------------------------------------------------------
     def check(self) -> None:
+        try:
+            self._check()
+        except ValueError as exc:
+            raise self.attached(exc)
+
+    def _check(self) -> None:
+        for module, alias, span in self.imports:
+            if (span[0], alias) not in self.used_imports:
+                self.warn(span, "msg_warn_unused_import", name=module)
         self.check_aliases()
         self.check_consts()
         for name, fields in self.structs.items():
+            self.at(self.decl_spans.get(("struct", name)))
             for fname, ftype in fields:
                 self.norm(ftype)
         for name, sig in self.sigs.items():
+            self.at(self.func_spans.get(name))
             for pname, ptype in sig.params:
                 self.norm(ptype)
         for method in self.methods.values():
+            self.at(self.method_spans.get((method.struct, method.name)))
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
             for pname, ptype in method.param_types:
                 self.norm(ptype)
         for name, (_params, body) in self.funcs.items():
+            self.at(self.func_spans.get(name))
+            self.func_pos = self.current_pos
             sig = self.sigs[name]
             self.ret_type = sig.ret
             self.current_module = name.rsplit(".", 1)[0] if "." in name else "main"
@@ -243,11 +302,13 @@ class Analyzer:
             self.scopes = []
             self.push()
             for pname, ptype in sig.params:
-                self.declare(pname, ptype, False)
+                self.declare(pname, ptype, False, self.current_pos, warn=False)
             self.stmts(body)
             self.require_return(body, sig.ret)
             self.pop()
         for method in self.methods.values():
+            self.at(self.method_spans.get((method.struct, method.name)))
+            self.func_pos = self.current_pos
             self.ret_type = self.norm(method.ret)
             self.current_module = method.module or (
                 method.struct.rsplit(".", 1)[0] if "." in method.struct else "main")
@@ -255,9 +316,11 @@ class Analyzer:
             self.scopes = []
             self.push()
             self.declare(method.recv, self.norm(method.struct),
-                         method.mutable or method.pointer)
+                         method.mutable or method.pointer, self.current_pos,
+                         warn=False)
             for pname, ptype in method.param_types:
-                self.declare(pname, self.norm(ptype), False)
+                self.declare(pname, self.norm(ptype), False,
+                             self.current_pos, warn=False)
             self.stmts(method.body)
             self.require_return(method.body, self.ret_type)
             self.pop()
@@ -282,6 +345,7 @@ class Analyzer:
 
     def check_aliases(self) -> None:
         for name, target in self.aliases.items():
+            self.at(self.decl_spans.get(("type", name)))
             resolved = self.norm(name)
             if not self._type_exists(resolved):
                 raise ValueError(_msg("msg_type_unknown", alias=name, name=target))
@@ -316,6 +380,7 @@ class Analyzer:
         if not self.const_exprs:
             return
         for name, expr in self.const_exprs.items():
+            self.at(self.decl_spans.get(("const", name)))
             vars_: List[str] = []
             self._const_vars(expr, vars_)
             if vars_:
@@ -535,12 +600,22 @@ class Analyzer:
             raise ValueError(_msg("msg_match_else", type=stype or "unknown"))
         return result
 
+    def method_value_key(self, expr: object) -> Optional[Tuple[str, str]]:
+        """Return (struct, method) when `expr` is a bound method value."""
+        if not isinstance(expr, tuple) or expr[0] != "field":
+            return None
+        parent = self.norm(self.expr_type(expr[1]))
+        changed = (parent, str(expr[2]))
+        return changed if changed in self.methods else None
+
     def stmt(self, st: Stmt) -> None:
+        self.at(self.spans.get(id(st), self.func_pos))
         kind = st[0]
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), st[2], bool(st[3])
+            fn_key = self.method_value_key(expr)
             stype = self.expr_type(expr)
-            self.declare(name, stype, mutable)
+            self.declare(name, stype, mutable, fn_method=fn_key)
             return
         if kind == "assign":
             # `x = value` without `:=` declares an immutable name in vlang.
@@ -807,7 +882,7 @@ class Analyzer:
                                       type=inner or "unknown"))
             stmts = node[2]
             self.push()
-            self.declare("err", "string", False)
+            self.declare("err", "string", False, self.current_pos, warn=False)
             self.stmts(stmts)
             self.pop()
             if stmts and stmts[-1][0] == "expr":
@@ -1014,6 +1089,17 @@ class Analyzer:
                 return ""
             fields = dict(self.structs.get(parent, []))
             if field not in fields:
+                method = self.methods.get((parent, field))
+                if method is not None:
+                    if (method.module and method.module != self.current_module
+                            and not method.public):
+                        raise ValueError(_msg("msg_sem_private_method",
+                                              struct=parent, name=field,
+                                              module=method.module))
+                    if method.mutable:
+                        raise ValueError(_msg("msg_sem_method_value_mut",
+                                              name=field))
+                    return "fn"
                 raise ValueError(_msg("msg_sem_no_field", parent=parent, field=field))
             return fields[field]
         if kind == "push":
@@ -1160,6 +1246,12 @@ class Analyzer:
                     raise ValueError(_msg("msg_sem_arg_type", name="error",
                                           expected="string", actual=atype))
             return ret
+        sym = self.lookup(name)
+        if sym is not None and sym.type == "fn" and sym.fn_method is not None:
+            rtype, method_name = sym.fn_method
+            method = self.methods[(rtype, method_name)]
+            self.check_method_args(rtype, method_name, method, args)
+            return self.norm(method.ret)
         sig = self.sigs.get(name)
         if sig is None:
             raise ValueError(_msg("msg_sem_unknown_fn", name=name))
@@ -1183,8 +1275,17 @@ def check_program(
     const_exprs: Optional[Dict[str, list]] = None,
     type_aliases: Optional[Dict[str, str]] = None,
     enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
-) -> Dict[str, str]:
+    spans: Optional[Dict[int, Tuple[str, int]]] = None,
+    sources: Optional[Dict[str, str]] = None,
+    func_spans: Optional[Dict[str, Tuple[str, int]]] = None,
+    method_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
+    decl_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
+    imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
+    used_imports: Optional[set] = None,
+) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
-                        const_exprs, type_aliases, enums)
+                        const_exprs, type_aliases, enums,
+                        spans, sources, func_spans, method_spans, decl_spans,
+                        imports, used_imports)
     analyzer.check()
-    return analyzer.const_types
+    return analyzer.const_types, analyzer.warnings

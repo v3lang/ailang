@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from vc import (TYPE_TAGS, MethodDecl, Parser, array_elem_type,
-                fixed_array_parts, lex, msg, resolve_type, split_map_type)
+                fixed_array_parts, format_diagnostic, format_position, lex,
+                msg, resolve_type, split_map_type)
 import sem
 import viropt
 import modules
@@ -39,6 +40,7 @@ T_OPT = 5
 T_ERR = 6
 T_F32 = 18
 T_F64 = 19
+T_FN = 20
 T_OBJ = 100
 T_ENUM_BASE = 200
 T_VOID = -1
@@ -86,6 +88,7 @@ class CGen:
         self.indent = 0
         self.scopes: List[Dict[str, bool]] = [{}]
         self.var_types: Dict[str, str] = dict(self.const_types)
+        self.fn_methods: List[Dict[str, Tuple[str, str]]] = [{}]
         self.loop_stack: List[Tuple[str, str]] = []
         self.uid = 0
         self.label_id = 0
@@ -121,9 +124,17 @@ class CGen:
 
     def push_scope(self) -> None:
         self.scopes.append({})
+        self.fn_methods.append({})
 
     def pop_scope(self) -> None:
         self.scopes.pop()
+        self.fn_methods.pop()
+
+    def lookup_fn_method(self, name: str) -> Optional[Tuple[str, str]]:
+        for scope in reversed(self.fn_methods):
+            if name in scope:
+                return scope[name]
+        return None
 
     def declare(self, name: str, mutable: bool, stype: str = "") -> None:
         if name in self.scopes[-1]:
@@ -235,6 +246,8 @@ class CGen:
                 for fname, ftype in self.struct_defs[parent]:
                     if fname == node[2]:
                         return ftype
+            if (parent, str(node[2])) in self.methods:
+                return "fn"
             return ""
         if kind == "methodcall":
             name = str(node[2])
@@ -273,6 +286,9 @@ class CGen:
             return ""
         if kind == "call":
             name = str(node[1])
+            fn_method = self.lookup_fn_method(name)
+            if fn_method is not None:
+                return self.methods[fn_method].ret
             if name in self.func_returns:
                 return self.func_returns[name]
             return {"str": "string", "string": "string", "int": "int", "bool": "bool",
@@ -583,6 +599,13 @@ class CGen:
                 ftype = ft
                 break
         if not ftype:
+            method = self.methods.get((parent, str(node[2])))
+            if method is not None:
+                sid = self.struct_ids[parent]
+                recv = self.expr(node[1])
+                if not method.pointer:
+                    recv = f"v_copy_{sid}({recv})"
+                return f"v_fn_new({self.c_bind(method)}, {recv})"
             self.err(msg("msg_aot_unknown_field", field=node[2], parent=parent))
         tag = self.field_tag(ftype)
         sid = self.struct_ids[parent]
@@ -693,6 +716,10 @@ class CGen:
         sid = self.struct_ids[method.struct]
         return f"fn_m_{sid}_{method.name}"
 
+    def c_bind(self, method: MethodDecl) -> str:
+        sid = self.struct_ids[method.struct]
+        return f"v_bind_{sid}_{method.name}"
+
     def call(self, node: list) -> str:
         name = str(node[1])
         # Side-effecting expressions such as `or {}` / `?` emit C statements
@@ -747,6 +774,12 @@ class CGen:
             return f"v_write_file({args[0]}, {args[1]}, 1)"
         if name == "sdump":
             return "v_void()"
+        fn_method = self.lookup_fn_method(name)
+        if fn_method is not None:
+            method = self.methods[fn_method]
+            args = self.args_for(method.param_types, node[2])
+            vals = ", ".join(args) if args else ""
+            return f"v_fn_call({self.c_name(name)}, (Value[]){{{vals}}}, {len(args)})"
         if name in self.funcs:
             args = self.args_for(self.func_param_types.get(name, []), node[2])
             return f"{self.c_func(name)}({', '.join(args)})"
@@ -768,11 +801,26 @@ class CGen:
             self.stmt(st)
         self.pop_scope()
 
+    def method_value_key(self, node: list) -> Optional[Tuple[str, str]]:
+        if node[0] != "field":
+            return None
+        parent = self.norm(self.type_of(node[1]))
+        field = str(node[2])
+        if any(fname == field for fname, _ in self.struct_defs.get(parent, [])):
+            return None
+        key = (parent, field)
+        return key if key in self.methods else None
+
     def stmt(self, st: list) -> None:
         kind = st[0]
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), self.expr(st[2]), bool(st[3])
             self.declare(name, mutable, self.type_of(st[2]))
+            key = self.method_value_key(st[2])
+            if key is not None:
+                self.fn_methods[-1][name] = key
+            else:
+                self.fn_methods[-1].pop(name, None)
             self.emit(f"Value {self.c_name(name)} = {expr};")
             return
         if kind == "assign":
@@ -1164,6 +1212,22 @@ class CGen:
         self.struct_str_dispatch_code()
         self.enum_str_dispatch_code()
 
+    def bound_methods_code(self) -> None:
+        """Emit uniform adapters so a bound method value has a stable signature."""
+        for method in self.methods.values():
+            if method.mutable:
+                continue
+            arity = len(method.params)
+            self.emit(f"static Value {self.c_bind(method)}(Value recv, Value *args, long long argc) {{")
+            self.indent += 1
+            self.emit(f"if (argc != {arity}) return v_void();")
+            if not arity:
+                self.emit("(void)args;")
+            values = ["recv"] + [f"args[{i}]" for i in range(arity)]
+            self.emit(f"return {self.c_method(method)}({', '.join(values)});")
+            self.indent -= 1
+            self.emit("}")
+
     def enum_str_dispatch_code(self) -> None:
         self.emit("static Value v_enum_str_dispatch(long long eid, Value v) {")
         self.indent += 1
@@ -1401,12 +1465,19 @@ class CGen:
         for name, (params, _) in self.funcs.items():
             sig = ", ".join("Value" for _ in params) if params else "void"
             self.emit(f"Value {self.c_func(name)}({sig});")
+        # Bound-method adapters are defined after the method bodies but main
+        # (an ordinary function) may reference them first.
+        for method in self.methods.values():
+            if not method.mutable:
+                self.emit(f"static Value {self.c_bind(method)}(Value, Value *, long long);")
         # Functions
         for name, (params, body) in self.funcs.items():
             self.function(name, params, body)
         # Methods
         for method in self.methods.values():
             self.method_function(method)
+        # Bound-method adapters need the method bodies declared above.
+        self.bound_methods_code()
         # main wrapper
         self.emit("int main(int argc, char **argv) {")
         self.indent += 1
@@ -1446,9 +1517,17 @@ def normalize_methods(methods: Dict[Tuple[str, str], MethodDecl],
 
 
 def generate(src: str, source_path: str = "", optimize: bool = True,
-             stats: Optional[viropt.Stats] = None) -> str:
+             stats: Optional[viropt.Stats] = None,
+             warnings: Optional[List[Tuple[Optional[Tuple[str, int]], str]]] = None,
+             ) -> str:
+    source_name = source_path or "<input>"
     if source_path and Path(source_path).is_file():
-        loaded = modules.load(source_path)
+        try:
+            loaded = modules.load(source_path)
+        except ValueError as exc:
+            if not hasattr(exc, "pos"):
+                exc.pos = (source_path, 0)
+            raise
         funcs = loaded.funcs
         structs = loaded.structs
         func_params = loaded.func_params
@@ -1457,8 +1536,15 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         const_exprs = loaded.const_exprs
         type_aliases = loaded.type_aliases
         enums = loaded.enums
+        spans = loaded.spans
+        sources = loaded.sources
+        func_spans = loaded.func_spans
+        method_spans = loaded.method_spans
+        decl_spans = loaded.decl_spans
+        imports = loaded.imports
+        used_imports = loaded.used_imports
     else:
-        parser = Parser(lex(src))
+        parser = Parser(lex(src, source_name), source_name)
         funcs = parser.parse_program()
         structs = parser.structs
         func_params = parser.func_params
@@ -1467,11 +1553,26 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         const_exprs = parser.const_exprs
         type_aliases = parser.type_aliases
         enums = parser.enums
+        spans = parser.spans
+        sources = {source_name: src}
+        func_spans = parser.func_spans
+        method_spans = parser.method_spans
+        decl_spans = parser.decl_spans
+        imports = [
+            (module, alias, parser.import_spans.get(alias, (source_name, 0)))
+            for module, alias in parser.imports
+        ]
+        used_imports = {(source_name, alias) for alias in parser.used_imports}
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
     methods = normalize_methods(methods, type_aliases)
-    const_types = sem.check_program(funcs, structs, func_params, func_returns,
-                                    methods, const_exprs, type_aliases, enums)
+    const_types, collected = sem.check_program(
+        funcs, structs, func_params, func_returns,
+        methods, const_exprs, type_aliases, enums,
+        spans, sources, func_spans, method_spans,
+        decl_spans, imports, used_imports)
+    if warnings is not None:
+        warnings.extend(collected)
     if optimize:
         funcs = viropt.optimize_functions(funcs, stats)
         methods = viropt.optimize_methods(methods, stats)
@@ -1512,7 +1613,12 @@ def main() -> int:
         with open(src_path, "r", encoding="utf-8") as f:
             src = f.read()
         stats = viropt.Stats()
-        code = generate(src, src_path, optimize=optimize, stats=stats)
+        collected: List[Tuple[Optional[Tuple[str, int]], str]] = []
+        code = generate(src, src_path, optimize=optimize, stats=stats,
+                        warnings=collected)
+        for pos, text in collected:
+            print(format_position(pos) + msg("vc_warning") + text,
+                  file=sys.stderr)
         if show_stats:
             print(f"vtcc: ir {stats}", file=sys.stderr)
         if check:
@@ -1528,7 +1634,7 @@ def main() -> int:
         else:
             sys.stdout.write(code)
     except (ValueError, OSError) as exc:
-        print(msg("vc_prefix") + str(exc), file=sys.stderr)
+        print(format_diagnostic(exc) + msg("vc_prefix") + str(exc), file=sys.stderr)
         return 2
     return 0
 

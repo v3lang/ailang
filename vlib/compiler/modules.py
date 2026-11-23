@@ -41,6 +41,13 @@ class LoadedProgram:
     const_exprs: Dict[str, list] = field(default_factory=dict)
     type_aliases: Dict[str, str] = field(default_factory=dict)
     enums: Dict[str, List[Tuple[str, int]]] = field(default_factory=dict)
+    spans: Dict[int, Tuple[str, int]] = field(default_factory=dict)
+    sources: Dict[str, str] = field(default_factory=dict)
+    func_spans: Dict[str, Tuple[str, int]] = field(default_factory=dict)
+    method_spans: Dict[Tuple[str, str], Tuple[str, int]] = field(default_factory=dict)
+    decl_spans: Dict[Tuple[str, str], Tuple[str, int]] = field(default_factory=dict)
+    imports: List[Tuple[str, str, Tuple[str, int]]] = field(default_factory=list)
+    used_imports: set = field(default_factory=set)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -103,6 +110,7 @@ class Loader:
         self.status: Dict[str, str] = {}
         self.stack: List[str] = []
         self.parse_cache: Dict[Path, ParsedFile] = {}
+        self.sources: Dict[str, str] = {}
 
     # ---------------------------------------------------------------- discovery
     def _module_files(self, name: str) -> List[Path]:
@@ -136,7 +144,8 @@ class Loader:
         if cached is not None:
             return cached
         src = path.read_text(encoding="utf-8")
-        parser = vc.Parser(vc.lex(src))
+        self.sources[str(path)] = src
+        parser = vc.Parser(vc.lex(src, str(path)), str(path))
         funcs = parser.parse_program()
         parsed = ParsedFile(path, parser, funcs)
         self.parse_cache[path] = parsed
@@ -234,6 +243,12 @@ class Loader:
         consts_all: Dict[str, list] = {}
         aliases_all: Dict[str, str] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
+        spans_all: Dict[int, Tuple[str, int]] = {}
+        func_spans_all: Dict[str, Tuple[str, int]] = {}
+        method_spans_all: Dict[Tuple[str, str], Tuple[str, int]] = {}
+        decl_spans_all: Dict[Tuple[str, str], Tuple[str, int]] = {}
+        imports_all: List[Tuple[str, str, Tuple[str, int]]] = []
+        used_imports_all: set = set()
 
         for module, info in self.modules.items():
             local_funcs = module_names[module]
@@ -242,35 +257,56 @@ class Loader:
             local_types = module_types[module]
             local_consts = module_consts[module]
             for parsed in info.files:
+                for imported, alias in parsed.parser.imports:
+                    span = parsed.parser.import_spans.get(
+                        alias, (str(parsed.path), 0))
+                    imports_all.append((imported, alias, span))
+                used_imports_all.update(
+                    (str(parsed.path), alias)
+                    for alias in parsed.parser.used_imports
+                )
                 resolver = Resolver(module, parsed.parser.import_aliases,
                                     local_funcs, local_structs, local_enums,
                                     local_types, local_consts, exports,
                                     export_structs, export_enums, export_types,
                                     export_consts, module_structs, module_enums,
-                                    module_types, module_consts)
+                                    module_types, module_consts,
+                                    parsed.parser.spans, spans_all)
                 for cname, cexpr in parsed.parser.const_exprs.items():
                     qname = self._qualify(module, cname)
                     if qname in consts_all:
                         raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
                                                 module=module))
                     consts_all[qname] = resolver.expr(cexpr)
+                    span = parsed.parser.decl_spans.get(("const", cname))
+                    if span:
+                        decl_spans_all[("const", qname)] = span
                 for tname, target in parsed.parser.type_aliases.items():
                     qname = self._qualify(module, tname)
                     if qname in aliases_all:
                         raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
                                                 module=module))
                     aliases_all[qname] = resolver.type_name(target)
+                    span = parsed.parser.decl_spans.get(("type", tname))
+                    if span:
+                        decl_spans_all[("type", qname)] = span
                 for ename, members in parsed.parser.enums.items():
                     qname = self._qualify(module, ename)
                     if qname in enums_all:
                         raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
                                                 module=module))
                     enums_all[qname] = members
+                    span = parsed.parser.decl_spans.get(("enum", ename))
+                    if span:
+                        decl_spans_all[("enum", qname)] = span
                 for name, (params, body) in parsed.funcs.items():
                     qname = self._qualify(module, name)
                     if qname in funcs_all:
                         raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
                                                 module=module))
+                    span = parsed.parser.func_spans.get(name)
+                    if span:
+                        func_spans_all[qname] = span
                     typed = parsed.parser.func_params.get(name, [(p, "") for p in params])
                     params_all[qname] = [
                         (pname, resolver.type_name(ptype)) for pname, ptype in typed
@@ -287,6 +323,9 @@ class Loader:
                     structs_all[qname] = [
                         (fname, resolver.type_name(ftype)) for fname, ftype in fields
                     ]
+                    span = parsed.parser.decl_spans.get(("struct", sname))
+                    if span:
+                        decl_spans_all[("struct", qname)] = span
                 for key, method in parsed.parser.methods.items():
                     stype, mname = key
                     qstruct = resolver.type_name(stype)
@@ -295,6 +334,10 @@ class Loader:
                         raise ValueError(vc.msg("msg_module_dup_decl",
                                                 name=f"{qstruct}.{mname}",
                                                 module=module))
+                    span = parsed.parser.method_spans.get(key)
+                    if span:
+                        method_spans_all[qkey] = span
+                        decl_spans_all[("method", f"{qstruct}.{mname}")] = span
                     params_all[f"{qstruct}.{mname}"] = [
                         (pname, resolver.type_name(ptype))
                         for pname, ptype in method.param_types
@@ -312,7 +355,9 @@ class Loader:
         return LoadedProgram(funcs_all, structs_all, params_all, returns_all,
                              methods_all, self.modules["main"].files[0].parser.module,
                              sorted(self.modules), consts_all, aliases_all,
-                             enums_all)
+                             enums_all, spans_all, dict(self.sources),
+                             func_spans_all, method_spans_all, decl_spans_all,
+                             imports_all, used_imports_all)
 
 
 class Resolver:
@@ -328,7 +373,9 @@ class Resolver:
                  all_structs: Dict[str, Set[str]],
                  all_enums: Dict[str, Set[str]],
                  all_types: Dict[str, Set[str]],
-                 all_consts: Dict[str, Set[str]]) -> None:
+                 all_consts: Dict[str, Set[str]],
+                 spans_in: Optional[Dict[int, Tuple[str, int]]] = None,
+                 spans_out: Optional[Dict[int, Tuple[str, int]]] = None) -> None:
         self.module = module
         self.aliases = aliases
         self.local_funcs = local_funcs
@@ -345,6 +392,8 @@ class Resolver:
         self.all_enums = all_enums
         self.all_types = all_types
         self.all_consts = all_consts
+        self.spans_in = spans_in or {}
+        self.spans_out = spans_out if spans_out is not None else {}
 
     def qualified_name(self, module: str, name: str) -> str:
         return name if module == "main" else f"{module}.{name}"
@@ -417,6 +466,22 @@ class Resolver:
         return name
 
     def expr(self, node: object) -> object:
+        """Resolve names while carrying the parser's source span forward."""
+        try:
+            result = self._expr(node)
+        except ValueError as exc:
+            if not hasattr(exc, "pos") and isinstance(node, tuple):
+                span = self.spans_in.get(id(node))
+                if span:
+                    exc.pos = span
+            raise
+        if isinstance(node, tuple) and isinstance(result, tuple):
+            span = self.spans_in.get(id(node))
+            if span:
+                self.spans_out[id(result)] = span
+        return result
+
+    def _expr(self, node: object) -> object:
         if isinstance(node, list):
             return [self.expr(item) for item in node]
         if not isinstance(node, tuple):

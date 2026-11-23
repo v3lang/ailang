@@ -1,8 +1,8 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.0` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者与可见性）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod` 阶段（2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 139 项 + 模块 39 项）
+> 基线：vlang `v0.2.1` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-24，173 项 + C 23 项 + IR 7 项 + C-only 146 项 + 模块 43 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
-> 文档状态：规划稿 + 可勾选检查清单，2026-11-23
+> 文档状态：规划稿 + 可勾选检查清单，2026-11-24
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 > 当前执行口径：**只推进 C/TCC 后端；解释器、Legacy AOT、`vgen` 冻结在共享子集**。清单中的“四端一致”项在解冻前只按 C-only 验收，解冻后补跑另外三端。
 
@@ -16,7 +16,7 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.2.0 + C/TCC
+### 2.1 当前基线 v0.2.1 + C/TCC
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 139 + 模块 39 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 146 + 模块 43；GitHub/Gitee CI 矩阵 | 单元/集成/E2E、长跑、模糊、性能门禁、更广 CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -315,18 +315,18 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 | 维度 | 完整语言所需 | 当前状态 | 首个版本 |
 |---|---|---|---|
-| 词法/语法 | 注释、原始字符串、字符串插值、`$if`、attributes、`asm`、`unsafe`、span | 基础 token/AST；C-only 已有 `$name`/`$obj.field`/`${expr}`/转义/原始字符串；无 `$if`、attributes、span | v0.2–v0.3 |
+| 词法/语法 | 注释、原始字符串、字符串插值、`$if`、attributes、`asm`、`unsafe`、span | 基础 token/AST；C-only 已有 `$name`/`$obj.field`/`${expr}`/转义/原始字符串与 `file:line:col`；无 `$if`、attributes | v0.2–v0.3 |
 | 声明/模块 | `module`、`import`、`pub`、`v.mod`、`const`、`type`、`enum` | 模块与 `const`/`type`/`enum` C-only 首版；前向别名、enum 基类型未实现 | v0.2 |
 | 类型系统 | 推导、函数类型、泛型、接口、sum type、`?T`/`!T`、可见性 | 基础标注 + C-only 符号表 | v0.2–v0.3 |
 | 表达式 | `match`、`if` 表达式、`is/as`、闭包、`or`、`?`/`!`、插值 | 算术/比较/逻辑/下标/调用；`<<`/`>>` 与字符串插值已补；`match` 表达式仅 C-only | v0.2–v0.3 |
 | 语句/控制流 | `defer`、`assert`、标签跳转、完整 `for` 形态 | 三种 `for`、`break/continue/return`；C-only `defer`（函数体顶层）/`assert` | v0.2 |
 | 容器/迭代 | 动态/固定数组、map、切片、排序、嵌套容器、range | 已有动态/固定数组、map、切片、`for-in`、`sort`/`sorted`、嵌套 map/数组组合 | v0.2 |
-| 函数/方法 | 多返回值、默认参数、可变参数、`&S` 接收者、重载、方法值 | 固定参数、值/`mut` 接收者、自动 `str/new/del` | v0.2–v0.3 |
+| 函数/方法 | 多返回值、默认参数、可变参数、`&S` 接收者、重载、方法值 | 固定参数、值/`mut`/`&S` 接收者、自动 `str/new/del`、方法值（非 `mut`）、可见性 | v0.2–v0.3 |
 | 运行时/内存 | GC 或 ownership、arena、panic/栈展开、线程、原子、C FFI | bump/不回收；无 GC、线程、FFI | v0.3–v0.4 |
 | 标准库/生态 | `os/time/strings/arrays/maps/json2/net/http/tls/crypto/log/flag`、SQLite | 仅少量内建 IO；无模块化标准库 | v0.4–v0.5 |
 | 工具链/质量 | `v` CLI、`fmt/vet/doc/test`、LSP、调试、包管理、conformance、soak | `vcc` 驱动、四套回归、消息目录 | v0.6–v1.0 |
 
-## 5.2 当前版本（v0.2.0）已验收
+## 5.2 当前版本（v0.2.1）已验收
 
 以下项已经落地并有回归/文档证据；新增能力继续往本清单追加，不覆盖历史。
 
@@ -345,12 +345,15 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] `map` 视图：`.delete()`、`.keys()`、`.values()`
 - [x] 嵌套容器：`[]map[K]V`、`map[K][]V`、`[N]map[K]V`、`map[K]map[K]V`、`map[K]V{...}` 字面量
 - [x] 结构体：字段、嵌套、结构体数组字段、字面量、字段读写
-- [x] 结构体方法：值接收者、`mut` 接收者、链式调用、字段/数组元素/map 值接收者
+- [x] 结构体方法：值接收者、`mut` 接收者、`&S` 指针接收者、可见性、链式调用、方法值
 - [x] 自动结构体方法：`.str()`、`.new()`、`.del()`，显式同名优先
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
+- [x] 诊断位置：语法/语义/模块错误统一 `file:line:col`；未使用局部变量/导入告警
+- [x] Linux CI：GitHub Actions `tcc`/`gcc` 矩阵与 Gitee Go `build@gcc`
+- [x] 基准脚本：编译耗时、fib/字符串/数组/map、C/可执行体积与 `baseline.json`
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 139、模块 39
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 146、模块 43
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
@@ -358,7 +361,8 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 `05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`、
 `16d1a50` 原始字符串与 `$obj.field`、`4a86946` `defer`/`assert`、
 `bec48d6` 嵌套容器/类型化 map 字面量；
-Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 139/139，模块均为 39/39。
+Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；Windows GCC
+的 C 回归与 IR 已通过，C-only 与模块因宿主内存本轮未完成。
 
 ## 5.3 版本检查清单
 
@@ -382,6 +386,16 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 139/139，模块均为 39/39
 - [x] 新增 ≥ 200 个语言用例，总回归 ≥ 370（202 个 `.v` 用例；173 + 23 + 7 + 139 + 39 = 381）
 - [x] 解释器/AOT/`vgen` 继续冻结，P1 语法登记 `known-diff`（方法值/方法表达式、未使用变量/导入告警、span 行列）
 - [x] 更新 `docs/v-basic.md`、`docs/types.md`、`docs/status.md`（`const`/`type`/`enum` 与模块声明）
+
+### v0.2.1 — 质量收口（CI / 诊断 / 告警 / 方法值 / 基准）
+
+- [x] Linux CI：`scripts/ci_linux.sh`、GitHub Actions TCC/GCC 矩阵、Gitee Go `build@gcc`
+- [x] 诊断带文件/行/列：语法、语义、模块加载错误统一 `file:line:col:`
+- [x] 未使用局部变量与导入告警；参数、接收者、`err` 不告警
+- [x] 方法值 `f := p.method`：值复制、`&S` 共享、签名检查；`mut` 接收者报错
+- [x] C-only 146/146、模块 43/43（Linux TCC/GCC 与 Windows TCC；Windows GCC 待补）
+- [x] 基准脚本与 `baseline.json`：编译耗时、fib/字符串/数组/map、C/可执行体积
+- [x] README、CHANGELOG、status、tcc-backend 与 roadmap 同步到 v0.2.1
 
 ### v0.3.0 — 类型系统与 hosted 后端（P2）
 

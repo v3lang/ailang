@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Linux CI entry point.  Keeps local runs and hosted CI on the same commands.
+#
+#   CC_KIND=tcc bash scripts/ci_linux.sh
+#   CC_KIND=gcc bash scripts/ci_linux.sh
+#
+# Requirements: binutils (as/ld), make, python3, gcc, and tcc for CC_KIND=tcc.
+set -euo pipefail
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+# Git preserves the executable bit, but ZIP/tar transfers from Windows may not.
+chmod +x vcc.sh build.sh build_win.sh build_bsd.sh build_macos.sh \
+    scripts/ci_linux.sh tests/*.sh vlib/compiler/vcc-asm.sh
+
+CC_KIND=${CC_KIND:-tcc}
+case "$CC_KIND" in
+    tcc) CC=${TCC:-$(command -v tcc || true)} ;;
+    gcc) CC=${GCC:-$(command -v gcc || true)} ;;
+    *)
+        echo "error: CC_KIND must be tcc or gcc" >&2
+        exit 2
+        ;;
+esac
+
+if [ -z "$CC" ] || ! command -v "$CC" >/dev/null 2>&1; then
+    echo "error: compiler for CC_KIND=$CC_KIND not found" >&2
+    exit 2
+fi
+
+echo "== toolchain =="
+if [ "$CC_KIND" = "tcc" ]; then
+    "$CC" -v 2>&1 | head -n 1
+else
+    "$CC" --version 2>&1 | head -n 1
+fi
+python3 --version
+
+echo "== build interpreter =="
+make clean all
+
+echo "== shared language / platform suite =="
+make test
+
+echo "== C/TCC, IR, C-only, modules ($CC_KIND) =="
+TCC="$CC" make test-tcc
+TCC="$CC" make test-ir
+python3 tests/run_c_only_tests.py --cc "$CC_KIND"
+python3 tests/run_module_tests.py --cc "$CC_KIND"
+python3 -m py_compile tests/run_benchmarks.py
+
+echo "== CI OK: $CC_KIND =="

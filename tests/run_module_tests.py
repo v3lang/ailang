@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -93,6 +94,10 @@ def main() -> int:
                     print(f"FAIL(error message) {case.name}: want {want!r}")
                     print(f"      got: {(p.stderr + p.stdout).strip()!r}")
                     failures += 1
+                elif not re.search(r":\d+:\d+:", p.stderr + p.stdout):
+                    print(f"FAIL(error location) {case.name}: missing file:line:col")
+                    print(f"      got: {(p.stderr + p.stdout).strip()!r}")
+                    failures += 1
                 continue
             want_path = case / "expect.out"
             if not want_path.is_file():
@@ -100,6 +105,9 @@ def main() -> int:
                 failures += 1
                 continue
             want = want_path.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip("\n")
+            warn_path = case / "expect.warn"
+            warnings = ([line for line in warn_path.read_text(encoding="utf-8").splitlines()
+                         if line.strip()] if warn_path.is_file() else [])
             for optimize in (True, False):
                 checks += 1
                 tag = "opt" if optimize else "nopt"
@@ -113,6 +121,14 @@ def main() -> int:
                     print(f"FAIL(generate, {tag}) {case.name}: {p.stderr.strip() or p.stdout.strip()}")
                     failures += 1
                     continue
+                gen_err = p.stderr
+                if warnings:
+                    missing = [line for line in warnings if line not in gen_err]
+                    if missing:
+                        print(f"FAIL(warning, {tag}) {case.name}: missing {missing!r}")
+                        print(f"      got: {gen_err.strip()!r}")
+                        failures += 1
+                        continue
                 p = run([cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)], env=cc_env)
                 if p.returncode != 0:
                     print(f"FAIL(compile, {tag}) {case.name}: {p.stderr.strip()}")
