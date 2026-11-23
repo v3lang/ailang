@@ -354,7 +354,8 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
 证据：`d7b0166` map 键序、`06c48d1` map 删除/视图、`338d5f9` 数组批次、
-`05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`；
+`05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`、
+`16d1a50` 原始字符串与 `$obj.field`；
 Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 72/72，模块均为 38/38。
 
 ## 5.3 版本检查清单
@@ -369,7 +370,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 72/72，模块均为 38/38�
 - [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 72/72、模块 38/38）
 - [x] `match`：表达式/语句、穷尽检查、枚举分支（C-only，`df5327f`，C-only 72/72、模块 38/38）
 - [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
-- [ ] 原始字符串、`$obj.field` 插值简写
+- [x] 原始字符串、`$obj.field` 插值简写（C/TCC，`16d1a50`，`tests/c_only/strings.v`）
 - [ ] `defer`、`assert`
 - [ ] `?T` / `!T` / `or {}` / `?` / `!` 传播
 - [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列

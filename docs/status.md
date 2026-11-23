@@ -14,7 +14,7 @@
 | 作用域符号表、函数/字段/条件检查 | 否 | 是 | 否 | 否 | `c-only` |
 | `map` 字面量、读写、`.len`、`in` | 否 | 是 | 否 | 否 | `c-only` |
 | `[]T{}` / `[N]T{}`、`<<` 追加、`sort`/`sorted`、整数移位 | 否 | 是 | 否 | 否 | `c-only` |
-| 字符串插值 `$name` / `${expr}`、11 个字符串方法 | 否 | 是 | 否 | 否 | `c-only` |
+| 字符串插值 `$name` / `$obj.field` / `${expr}`、原始字符串、11 个字符串方法 | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
@@ -90,13 +90,14 @@ m := 16 >> 2
   元素限数值、`string`、`bool`；排序不承诺稳定。
 - 固定数组暂时不能赋给 `[]T` 变量/字段/参数；两者只在各自类型内兼容。
 
-### 字符串插值与方法
+### 字符串插值、原始字符串与方法
 
 ```v
 name := 'world'
 println('hello $name')
 println('sum=${3 + 4}')
 println('price: \$5')
+println(r'raw\n$name')
 
 s := '  Hello World  '
 println(s.trim_space().to_upper())
@@ -104,9 +105,12 @@ println(s.contains('World'))
 println('a-b-c'.split('-'))
 ```
 
-- 插值：`$name` 插变量，`${expr}` 插完整表达式，`\$` 输出字面 `$`；未转义 `$` 后
-  不跟标识符或 `{` 时按字面处理。插值结果类型是 `string`，非字符串子表达式按目标
-  类型自动 `.str()`。`$obj.field` / `$arr[i]` 简写尚未实现，请用 `${obj.field}`。
+- 插值：`$name` 插变量，`$obj.field` 插字段/限定名链（如 `$p.x`、`$math.Color.red`），
+  `${expr}` 插完整表达式，`\$` 输出字面 `$`；未转义 `$` 后不跟标识符或 `{` 时按
+  字面处理。插值结果类型是 `string`，非字符串子表达式按目标类型自动 `.str()`。
+  `$arr[i]` 下标简写尚未实现，请用 `${arr[i]}`。
+- 原始字符串：`r'...'` / `r"..."` 不做转义和插值，内容原样保留；由共享 lexer 识别，
+  C/TCC 已验收，解释器/Legacy AOT/`vgen` 未单独验收。
 - 方法：`contains(string) bool`、`starts_with(string) bool`、`ends_with(string) bool`、
   `to_upper() string`、`to_lower() string`、`trim_space() string`、
   `replace(old, new) string`、`repeat(int) string`、`split(string) []string`、
@@ -397,7 +401,7 @@ C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 ma
 值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
 显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖，
 `arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
-`strings.v` 覆盖 `$name`/`${expr}`/`\$` 与 11 个字符串方法的成功路径和边界；
+`strings.v` 覆盖 `$name`/`$obj.field`/`${expr}`/`\$`、原始字符串与 11 个字符串方法的成功路径和边界；
 `decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
 `decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
 `decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
