@@ -1,0 +1,1 @@
+sem: match: pattern `Color.red` is not valid for `int`

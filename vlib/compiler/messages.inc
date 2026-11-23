@@ -113,6 +113,24 @@ msg_enum_value:     .asciz "enum value `{enum}.{name}` must be an integer"
 msg_sem_enum_method: .asciz "enum {enum} has no method `{name}`"
 .globl msg_sem_enum_op
 msg_sem_enum_op:    .asciz "operator `{op}` is not supported for enum {enum}"
+.globl msg_match_empty
+msg_match_empty:    .asciz "match has no branches"
+.globl msg_match_pattern
+msg_match_pattern:  .asciz "match: pattern `{pattern}` is not valid for `{type}`"
+.globl msg_match_dup
+msg_match_dup:      .asciz "match: duplicate pattern `{pattern}`"
+.globl msg_match_enum_missing
+msg_match_enum_missing: .asciz "match: enum `{enum}` is not exhaustive; missing `{member}`"
+.globl msg_match_else
+msg_match_else:     .asciz "match expression requires `else` for `{type}`"
+.globl msg_match_else_pos
+msg_match_else_pos: .asciz "match: `else` must be the last branch"
+.globl msg_match_branch_type
+msg_match_branch_type: .asciz "match: branch type `{actual}` is not compatible with `{expected}`"
+.globl msg_match_expr_body
+msg_match_expr_body: .asciz "match expression branch must contain a single expression"
+.globl msg_match_expr_subject
+msg_match_expr_subject: .asciz "match expression subject must be a variable, field, index, literal or enum value"
 
 /* ---- evaluator / runtime -------------------------------------------- */
 .globl msg_undef_var

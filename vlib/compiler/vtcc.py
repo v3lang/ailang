@@ -204,6 +204,14 @@ class CGen:
             if fixed_array_parts(base) is not None:
                 return "[]" + array_elem_type(base)
             return base
+        if kind == "match":
+            for branch in node[2]:
+                body = branch[2]
+                if body and body[0][0] == "expr":
+                    btype = self.type_of(body[0][1])
+                    if btype:
+                        return btype
+            return ""
         if kind == "field":
             parent = self.norm(self.type_of(node[1]))
             if parent in self.struct_defs:
@@ -309,6 +317,8 @@ class CGen:
                 self.err(msg("msg_c_unknown_enum_member", enum=enum, name=member))
             tag = T_ENUM_BASE + self.enum_ids[enum]
             return f"v_enum({tag}, {int(values[member])})"
+        if kind == "match":
+            return self.match_expr(node)
         if kind == "array":
             return self.array_value(array_elem_type(self.type_of(node)), node[1])
         if kind == "typedarray":
@@ -405,6 +415,58 @@ class CGen:
         if kind == "call":
             return self.call(node)
         self.err(msg("msg_c_unsupported_expr", kind=kind))
+
+    def match_pattern_cond(self, value: str, pattern: list) -> str:
+        if pattern[0] == "range":
+            low = self.expr(pattern[1])
+            high = self.expr(pattern[2])
+            return f"v_bool(v_truth(v_ge({value}, {low})) && v_truth(v_le({value}, {high})))"
+        return f"v_eq({value}, {self.expr(pattern)})"
+
+    def match_condition(self, value: str, patterns: list) -> str:
+        parts = [self.match_pattern_cond(value, p) for p in patterns]
+        out = parts[0]
+        for part in parts[1:]:
+            out = f"v_bool(v_truth({out}) || v_truth({part}))"
+        return out
+
+    def match_expr(self, node: list) -> str:
+        subject_expr = self.expr(node[1])
+        temp = self.label("match_val")
+        self.emit(f"Value {temp} = v_void();")
+        first = True
+        for branch in node[2]:
+            patterns = branch[1]
+            if patterns is None:
+                self.emit("else {")
+            else:
+                cond = self.match_condition(subject_expr, patterns)
+                self.emit(("if" if first else "else if") + f" (v_truth({cond})) {{")
+                first = False
+            self.indent += 1
+            self.emit(f"{temp} = {self.expr(branch[2][0][1])};")
+            self.indent -= 1
+            self.emit("}")
+        return temp
+
+    def match_stmt(self, st: list) -> None:
+        value = self.label("match_subj")
+        self.push_scope()
+        self.emit(f"Value {value} = {self.expr(st[1])};")
+        first = True
+        for branch in st[2]:
+            patterns = branch[1]
+            if patterns is None:
+                self.emit("else {")
+            else:
+                cond = self.match_condition(value, patterns)
+                self.emit(("if" if first else "else if") + f" (v_truth({cond})) {{")
+                first = False
+            self.indent += 1
+            self.block(branch[2])
+            self.indent -= 1
+            self.emit("}")
+        self.pop_scope()
 
     def array_value(self, elem: str, items: list) -> str:
         if not items:
@@ -663,6 +725,9 @@ class CGen:
                 self.stmt(st[3])
                 self.indent -= 1
                 self.emit("}")
+            return
+        if kind == "matchstmt":
+            self.match_stmt(st)
             return
         if kind == "for":
             self.for_stmt(st)

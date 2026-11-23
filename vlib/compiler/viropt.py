@@ -466,6 +466,16 @@ class StmtOpt:
             body = self.block(st[3])
             self.env = {}
             return ("forin", list(st[1]), iterable, body)
+        if kind == "matchstmt":
+            subject = self.expr(st[1])
+            branches = []
+            for branch in st[2]:
+                # Any branch may assign outer variables; no fact survives a
+                # match, and each branch starts from an empty environment.
+                self.env = {}
+                branches.append(("branch", branch[1], self.block(branch[2])))
+                self.env = {}
+            return ("matchstmt", subject, branches)
         if kind == "return":
             return ("return", self.expr(st[1]) if st[1] is not None else None)
         if kind in ("break", "cont"):

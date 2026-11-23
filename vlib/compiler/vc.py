@@ -64,11 +64,11 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 
 # ---------------------------------------------------------------- lexer
 
-MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
+MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "in", "module", "import", "pub", "as",
-    "const", "enum", "type",
+    "const", "enum", "type", "match",
 }
 
 
@@ -587,6 +587,32 @@ class Parser:
         self.take_p("}")
         return stmts
 
+    def parse_match(self, as_stmt: bool) -> list:
+        self.pos += 1  # match
+        subject = self.parse_expr()
+        self.take_p("{")
+        branches: List[tuple] = []
+        while not self.at("p", "}"):
+            if self.at("kw", "else"):
+                self.pos += 1
+                branches.append(("branch", None, self.parse_block()))
+                continue
+            patterns = [self.parse_match_pattern()]
+            while self.at("p", ","):
+                self.pos += 1
+                patterns.append(self.parse_match_pattern())
+            branches.append(("branch", patterns, self.parse_block()))
+        self.take_p("}")
+        return ("matchstmt" if as_stmt else "match", subject, branches)
+
+    def parse_match_pattern(self) -> list:
+        low = self.parse_or()
+        if self.at("p", "...") or self.at("p", ".."):
+            self.pos += 1
+            high = self.parse_or()
+            return ("range", low, high)
+        return low
+
     def parse_stmt(self) -> list:
         if self.at("p", "{"):
             return ("block", self.parse_block())
@@ -599,9 +625,10 @@ class Parser:
                 self.pos += 1
                 other = self.parse_stmt() if self.at("kw", "if") else ("block", self.parse_block())
             return ("if", cond, then, other)
+        if self.at("kw", "match"):
+            return self.parse_match(True)
         if self.at("kw", "for"):
-            self.pos += 1
-            # C-only: for x in xs / for i, x in xs
+            self.pos += 1            # C-only: for x in xs / for i, x in xs
             if self.at("id"):
                 save = self.pos
                 names = [str(self.take("id").val)]
@@ -854,6 +881,8 @@ class Parser:
 
     def parse_primary(self) -> list:
         tok = self.cur()
+        if tok.kind == "kw" and tok.val == "match":
+            return self.parse_match(False)
         if tok.kind == "int":
             self.pos += 1
             if (self.pos + 1 < len(self.toks) and self.toks[self.pos].kind == "p"

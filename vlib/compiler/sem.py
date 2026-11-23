@@ -326,6 +326,148 @@ class Analyzer:
         return _compatible(expected, actual)
 
     # statements ----------------------------------------------------
+    def _match_literal(self, node: Node) -> Optional[object]:
+        if not isinstance(node, tuple) or not node:
+            return None
+        kind = node[0]
+        if kind == "int":
+            return ("int", int(node[1]))
+        if kind == "float":
+            return ("float", node[1], node[2], node[3])
+        if kind == "str":
+            return ("str", str(node[1]))
+        if kind == "bool":
+            return ("bool", bool(node[1]))
+        if kind == "enumval":
+            return ("enum", str(node[1]), str(node[2]))
+        if kind == "un" and str(node[1]) == "-":
+            inner = self._match_literal(node[2])
+            if inner is not None and inner[0] in ("int", "float"):
+                if inner[0] == "int":
+                    return ("int", -int(inner[1]))
+                return ("float", -int(inner[1]), int(inner[2]), int(inner[3]))
+        return None
+
+    def _pattern_text(self, node: Node) -> str:
+        if node[0] == "range":
+            return f"{self._pattern_text(node[1])}...{self._pattern_text(node[2])}"
+        if node[0] == "enumval":
+            return f"{node[1]}.{node[2]}"
+        if node[0] == "str":
+            return repr(node[1])
+        if node[0] == "bool":
+            return "true" if node[1] else "false"
+        if node[0] == "un":
+            return "-" + self._pattern_text(node[2])
+        return str(node[1])
+
+    def _pattern_key(self, node: Node) -> Optional[object]:
+        if node[0] == "range":
+            low, high = self._match_literal(node[1]), self._match_literal(node[2])
+            if low is None or high is None:
+                return None
+            return ("range", low, high)
+        literal = self._match_literal(node)
+        if literal is None:
+            return None
+        if literal[0] == "float":
+            return ("float", float(f"{literal[1]}.{str(literal[2]).rjust(literal[3], '0')}"))
+        return literal
+
+    def _has_call(self, node: object) -> bool:
+        if isinstance(node, list):
+            return any(self._has_call(item) for item in node)
+        if not isinstance(node, tuple):
+            return False
+        if node[0] in ("call", "methodcall"):
+            return True
+        return any(self._has_call(item) for item in node[1:])
+
+    def _check_match_pattern(self, pattern: Node, stype: str) -> None:
+        if pattern[0] == "range":
+            if _known(stype) and stype not in INTEGERS:
+                raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+            for bound in pattern[1:]:
+                btype = self.expr_type(bound)
+                if btype not in INTEGERS or self._match_literal(bound) is None:
+                    raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+            return
+        if pattern[0] == "enumval":
+            enum = self.norm(str(pattern[1]))
+            if enum not in self.enums:
+                raise ValueError(_msg("msg_sem_unknown_enum", name=enum))
+            if _known(stype) and stype != enum:
+                raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+            return
+        ptype = self.expr_type(pattern)
+        ptype = self.norm(ptype)
+        if not _known(stype):
+            return
+        if stype in self.enums:
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if stype == "string" and ptype != "string":
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if stype == "bool" and ptype != "bool":
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if stype in INTEGERS and ptype not in INTEGERS:
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if stype in FLOATS and ptype not in FLOATS:
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if stype not in NUMERIC and stype not in ("string", "bool"):
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+        if self._match_literal(pattern) is None:
+            raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
+
+    def check_match(self, subject: Node, branches: list, is_expr: bool) -> str:
+        if not branches:
+            raise ValueError(_msg("msg_match_empty"))
+        if is_expr and self._has_call(subject):
+            raise ValueError(_msg("msg_match_expr_subject"))
+        stype = self.norm(self.expr_type(subject))
+        seen: Dict[object, str] = {}
+        covered: set = set()
+        has_else = False
+        result = ""
+        for index, branch in enumerate(branches):
+            patterns = branch[1]
+            if patterns is None:
+                if index != len(branches) - 1:
+                    raise ValueError(_msg("msg_match_else_pos"))
+                has_else = True
+            else:
+                if has_else:
+                    raise ValueError(_msg("msg_match_else_pos"))
+                for pattern in patterns:
+                    self._check_match_pattern(pattern, stype)
+                    key = self._pattern_key(pattern)
+                    if key is not None:
+                        text = self._pattern_text(pattern)
+                        if key in seen:
+                            raise ValueError(_msg("msg_match_dup", pattern=text))
+                        seen[key] = text
+                    if stype in self.enums and pattern[0] == "enumval":
+                        covered.add(str(pattern[2]))
+            self.push()
+            if is_expr:
+                body = branch[2]
+                if len(body) != 1 or body[0][0] != "expr":
+                    raise ValueError(_msg("msg_match_expr_body"))
+                btype = self.norm(self.expr_type(body[0][1]))
+                if not result:
+                    result = btype
+                elif not self.compatible(result, btype):
+                    raise ValueError(_msg("msg_match_branch_type", actual=btype, expected=result))
+            else:
+                self.stmts(branch[2])
+            self.pop()
+        if stype in self.enums:
+            missing = [member for member, _value in self.enums[stype] if member not in covered]
+            if missing and not has_else:
+                raise ValueError(_msg("msg_match_enum_missing", enum=stype, member=missing[0]))
+        elif is_expr and not has_else:
+            raise ValueError(_msg("msg_match_else", type=stype or "unknown"))
+        return result
+
     def stmt(self, st: Stmt) -> None:
         kind = st[0]
         if kind == "vardecl":
@@ -369,6 +511,9 @@ class Analyzer:
             return
         if kind == "block":
             self.block(st[1])
+            return
+        if kind == "matchstmt":
+            self.check_match(st[1], st[2], False)
             return
         if kind == "if":
             ctype = self.expr_type(st[1])
@@ -529,6 +674,8 @@ class Analyzer:
         if not isinstance(node, tuple) or not node:
             return ""
         kind = node[0]
+        if kind == "match":
+            return self.check_match(node[1], node[2], True)
         if kind == "int":
             return "int"
         if kind == "bool":
