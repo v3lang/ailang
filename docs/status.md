@@ -21,6 +21,7 @@
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
+| `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
@@ -185,6 +186,34 @@ label := match color {
   函数调用作主体会报 `subject must be a variable...`。语句主体会先存入局部临时值。
 - 生成策略：语句用 `if/else if` 链（主体只求值一次），表达式在同一作用域生成临时
   `Value` 与分支赋值，避免 TCC 在 `Value` 聚合类型上使用 C 三目运算的 ABI 缺口。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### `defer` 与 `assert`
+
+```v
+fn greet(name string) string {
+	defer { println('cleanup ' + name) }
+	defer { println('second') }
+	println('body ' + name)
+	return 'ret ' + name
+}
+
+assert 2 > 1
+assert ok, 'state must be valid'
+```
+
+- `defer` 只允许写在函数体顶层，可接块 `{ ... }` 或单条语句。函数返回前按后进先出
+  顺序执行；显式 `return` 的返回值先求值存入临时值，再跑 defer，最后返回，因此
+  defer 中的赋值不会改变已求值的返回值。函数自然结束时也会执行 defer。
+- 嵌套块（`if`/`for`/另一个 `defer` 内）中的 `defer` 报
+  `defer is only allowed directly in a function body`；defer 内写
+  `return`/`break`/`continue` 会报 `... is not allowed inside defer`，消息中的关键字
+  按实际控制流替换。首版不支持块级作用域 defer 与按条件注册。
+- `assert cond` 的条件必须是 `bool`（未知类型放行），`assert cond, message` 的消息
+  必须是 `string`；条件与消息分别在编译期检查。
+- 失败路径由 C 运行时 `v_assert_fail` 处理：有消息输出
+  `vlang: assert failed: <message>`，无消息输出 `vlang: assert failed`，退出码 2。
+  失败不会执行 defer；源文件/行号定位尚未实现。
 - 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### 模块与导入
@@ -393,7 +422,7 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 72 | 10 个成功用例各跑优化开关；52 个诊断用例；Linux/Windows 的 TCC/gcc 均 72/72 |
+| `make test-c-only` | 78 | 11 个成功用例各跑优化开关；56 个诊断用例；Linux/Windows 的 TCC/gcc 均 78/78 |
 | `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
@@ -405,7 +434,8 @@ C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 ma
 `decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
 `decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
 `decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
-别名的 struct 方法；`diag_*.v/.err` 锁定语义诊断文本。
+别名的 struct 方法；`defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
+结束与显式 return 路径，以及 assert 成功路径；`diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动

@@ -252,6 +252,26 @@ entry.v
 - **IR**：语句分支分别优化，并在 match 前后清空常量环境；任何分支都可能修改外部
   变量，因此不从 match 传播常量。
 
+### `defer` 与 `assert` 表示
+
+- **AST**：`defer` 为 `("defer", body)`，body 总是语句列表；块形式直接取
+  `parse_block()`，单语句形式用 `[parse_stmt()]`。`assert` 为
+  `("assert", cond, message)`，无消息时 message 为 `None`。
+- **解析**：两者进入 `KEYWORDS`；`defer` 后若遇 `{` 走块解析，否则按单条语句解析。
+  `assert` 的条件走表达式解析，逗号后可选消息表达式。
+- **语义**：`defer` 要求当前作用域深度为 1 且不在另一个 defer 内，借此把首版语义
+  限定为“函数体顶层、返回前 LIFO 执行”；进入 defer 体时置 `in_defer`，其中
+  `return`/`break`/`continue` 报错。`assert` 条件须为 `bool`（未知类型放行），消息
+  须兼容 `string`。
+- **C 生成**：`func_defers` 暂存 defer body，不立即生成；函数体末尾和显式 `return`
+  前调用 `emit_defers()` 倒序生成独立 C 块。带返回值的 return 先把结果存入
+  `v_ret_<uid>`，跑完 defer 再返回该临时值，保证返回值在 defer 前已求值。`assert`
+  生成 `if (!v_truth(cond)) v_assert_fail(msg);`，无消息传 `v_str("")`。
+- **IR**：defer 前后清空常量环境，避免 defer 对变量的写入被向外传播；assert 的条件
+  与消息正常优化，但节点本身不删除。
+- **运行期**：`crt/funcs.c` 的 `v_assert_fail` 输出 `vlang: assert failed`（有消息加
+  `: <msg>`），退出码 2；失败路径不执行 defer。
+
 ## 7.1 Legacy 汇编 AOT 后端（vc.py）
 
 `vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态可执行文件；运行时复用

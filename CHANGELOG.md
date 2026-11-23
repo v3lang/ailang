@@ -82,6 +82,14 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   长度与禁止扩容、移位整数操作数、排序元素类型与接收者可变性；`vc` 的类型起始探测
   改为递归，避免把 `m[1][0] = x` 误判为固定数组声明。C-only 回归升至 35 项
   （5 个成功用例 × 优化开关 + 25 个诊断用例）。
+- **C-only `defer` / `assert`**：Parser 新增 `defer`（块或单语句）与
+  `assert cond[, message]`；`sem` 把 defer 限制在函数体顶层、禁止嵌套块和
+  defer 内控制流，并检查 assert 条件为 `bool`、消息为 `string`。CGen 用
+  `func_defers` 延迟生成，函数返回前倒序执行；显式 return 先把返回值存入
+  `v_ret_<uid>` 再跑 defer，确保返回值先求值。运行时新增 `v_assert_fail`
+  与 `VMSG_ASSERT_FAILED`，失败输出 `vlang: assert failed[: message]` 并退出 2；
+  IR 在 defer 前后清空常量环境。新增 `defer_assert.v` 与 4 个诊断，
+  C-only 回归升至 78 项（11 个成功用例 × 优化开关 + 56 个诊断用例）。
 - **原始字符串与 `$obj.field` 插值简写**：新增 `r'...'` / `r"..."`，不做转义和
   插值；`$name` 后可跟 `.field` 链（如 `$p.x`、`$math.Color.red`），`$arr[i]` 仍需
   `${...}`。`tests/c_only/strings.v` 已覆盖原始字符串保留 `\n`/`$` 字面与字段链输出。

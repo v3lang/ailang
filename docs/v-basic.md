@@ -2,7 +2,7 @@
 
 这份文档描述 `vlang` 真正支持的那部分 V 语法。未列出的部分（泛型、接口、`or {}`、
 `?`/`!T`、闭包……）一律不支持，写了会报错。模块、`const`/`type`/`enum` 与
-`match` 只在 C/TCC 后端可用，并在第 1.1–1.3 节单独标注。
+`match`、`defer`/`assert` 只在 C/TCC 后端可用，并在第 1.1–1.4 节单独标注。
 
 文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、C/TCC、Legacy AOT、`vgen` 对同一写法必须一致。
 
@@ -96,6 +96,30 @@ name := match color {
 - 表达式主体限变量、字段/下标、字面量或 enum 值，避免重复求值；语句主体只求值一次。
 - 重复模式、`else` 不在末尾、分支类型不一致、表达式分支多条语句都会报错。
 - 这是 C-only 语法；共享子集没有 `match`。
+
+### 1.4 `defer` 与 `assert`（C/TCC 后端）
+
+```v
+fn greet(name string) string {
+	defer { println('cleanup ' + name) }
+	defer { println('second') }
+	println('body ' + name)
+	return 'ret ' + name
+}
+
+fn main() {
+	println(greet('v'))
+	assert 2 > 1
+	assert true, 'never printed'
+}
+```
+
+- `defer` 只能直接写在函数体顶层，可接 `{ ... }` 或单条语句；函数返回前按后进先出
+  执行。显式 `return` 的返回值先求值再跑 defer，所以 defer 改局部变量不影响返回值。
+- `defer` 放进 `if`/`for`/另一个 defer 会报错；defer 内禁止 `return`/`break`/`continue`。
+- `assert cond` 的条件必须是 `bool`，可选消息必须是 `string`；失败时输出
+  `vlang: assert failed`（有消息时带 `: <message>`）并以退出码 2 结束。
+- 这是 C-only 语法；共享子集没有 `defer`/`assert`。
 
 ## 2. 函数
 
@@ -433,12 +457,14 @@ fn first_byte(s string) int {
 
 这是 vlang 共享子集（解释器 / Legacy AOT / `vgen`）当前支持的最小切片，刻意保留的差异；
 C/TCC 后端另有 `map`、切片、`for-in`、结构体方法、字符串插值（含 `$obj.field`
-简写）与字符串方法、`const`/`type`/`enum` 与模块，见 [docs/status.md](status.md)。
+简写）与字符串方法、`const`/`type`/`enum`、`match`、`defer`/`assert` 与模块，
+见 [docs/status.md](status.md)。
 
 - 共享子集没有映射、枚举、常量、类型别名、接口、泛型、模块、`import`；数组与结构体只有上面列出的最小能力。
 - 整数类型只有 `i8/i16/i32/i64/u8/u16/u32/u64` 与 `int` 的基本转换和算术；浮点只有 `f32/f64`，没有超越/科学函数，也没有 `x i8 = 1` 这类带初值的静态类型标注（无初值的 `x i8` 已支持）。
 - 共享子集没有字符串方法（`.len` 是唯一属性），没有 `strconv`、`os`、`time` 等标准库。
-- 共享子集没有 `?`/`!`、`or {}`、`defer`、`unsafe`、闭包、方法；`match` 仅 C/TCC。
+- 共享子集没有 `?`/`!`、`or {}`、`unsafe`、闭包、方法；`match`、`defer`/`assert`
+  仅 C/TCC。
 - 共享子集的结构体没有位置初始化、方法；不能作为函数参数或返回值。
 - 共享子集的数组没有类型化字面量、`<<`、切片；`for x in arr` 仍未实现。
 - Windows 路径请用 `/`（如 `D:/vlang/out.txt`）或 `\\`。字符串里的 `\t`、`\n`
