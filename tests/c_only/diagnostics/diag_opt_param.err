@@ -1,1 +1,1 @@
-vc: error: sem: optional parameters are not supported
+vc: error: sem: cannot return ?int from int function

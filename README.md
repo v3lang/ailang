@@ -1,4 +1,4 @@
-# vlang — V 语言最小实现（v0.1.9-dev，C/TCC 默认）
+# vlang — V 语言最小实现（v0.2.0，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -6,7 +6,7 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.1.9-dev**（基于 v0.1.8）。解释器仍是 tree-walking：
+当前开发版本为 **v0.2.0**（P1 语言核心与模块收口）。解释器仍是 tree-walking：
 读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接复用同一 AST。
 
 解释器二进制只用 `write / read / open / close / exit` 五个系统调用，
@@ -65,7 +65,7 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 `-O0` 约 1257 ms，w64devkit GCC 15.2 `-O2` 约 95 ms（约 14×），产物 46 KB。
 编译细节和验证矩阵见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
-## C-only 语言阶段（v0.1.9-dev）
+## C-only 语言阶段（v0.2.0）
 
 当前先把语言核心放在 C/TCC 后端做参考实现，解释器、Legacy 汇编 AOT 和 `vgen`
 暂时冻结。已落地的最小类型层与容器能力：
@@ -87,9 +87,11 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   defer 内，嵌套块中的 defer 会报错。
 - `assert cond` / `assert cond, 'message'`：条件必须是 `bool`，消息必须是 `string`；
   失败时输出 `vlang: assert failed[: message]` 并以退出码 2 结束。
-- 可选返回类型：`fn f() ?int` / `fn f() !int`；`return error('msg')` 构造失败，
-  `expr?` / `expr!` 把失败传给调用者，`expr or { fallback }` 就地回退（首版回退块
-  只接受单个表达式）。可选参数、可选结构体字段、`err` 绑定与多语句 `or` 块尚未实现。
+- 可选类型：`?T` / `!T` 可用于返回类型、函数/方法参数、结构体字段、局部变量和
+  容器元素。`return error('msg')` 构造失败，`expr?` / `expr!` 把失败传给调用者；
+  `expr or { ... }` 支持单表达式、多语句与 `err` 绑定，`or { return ... }` 可从
+  外层函数提前返回。可选参数和字段接受同基类型值并自动包装，读取时仍需 `or` / `?`
+  解包；零值用空错误串表示 none。
 - 字符串方法：`.contains()`、`.starts_with()`、`.ends_with()`、`.to_upper()`、
   `.to_lower()`、`.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、
   `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
@@ -111,10 +113,11 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 - 切片：`a[start..end]`、`a[..end]`、`a[start..]`；字符串与数组均按副本返回。
 - `for-in`：`for x in arr`、`for i, x in arr`、`for k in m`、`for k, v in m`、
   `for c in 'abc'`。
-- 结构体方法：`fn (p S) name(...)` 值接收者、`fn (mut p S) name(...)` 修改原结构体；
-  支持 `p.name(args)`、链式调用、字段/数组元素/map 值接收者。首版不做 `&S` 指针
-  接收者、同名多签名重载、方法表达式、接口方法和可见性；自动 `str/new/del` 可被同名
-  显式方法覆盖。
+- 结构体方法：`fn (p S) name(...)` 值接收者、`fn (mut p S) name(...)` 修改原结构体、
+  `fn (p &S) name(...)` 指针接收者（不复制接收者，可修改共享结构体）；支持 `p.name(args)`、
+  链式调用、字段/数组元素/map 值接收者。方法可见性按模块检查：非 `pub` 方法只能在本
+  模块调用，跨模块调用报 `private to module`。同名多签名重载、方法值/方法表达式与接口
+  方法仍未实现；自动 `str/new/del` 可被同名显式方法覆盖。
 - 自动结构体方法：每个 `struct` 无需声明即可使用 `.str()`、`.new()`、`.del()`；显式同名
   方法优先。`.str()` 在需要字符串的位置自动生效：`println/print/eprintln` 的结构体参数、
   `str(p)` / `string(p)`、带字符串操作数的 `+`、声明为 `string` 的函数/方法实参、返回
@@ -293,9 +296,9 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项（含 `match`、`defer`/`assert`、可选返回、嵌套容器）90/90，模块专项 38/38（均为 TCC 与 GCC）。限制（无 GC、模块仅
-C/TCC 首版、类型检查弱、`sdump` 空操作）和 P2 对齐见
-[docs/tcc-backend.md](docs/tcc-backend.md)。
+专项 139/139，模块专项 39/39（均为 TCC 与 GCC）。`make test` 仍为 173/173。
+限制（无 GC、模块仅 C/TCC 首版、方法值/方法表达式与部分诊断元数据待补）和 P2
+对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -399,7 +402,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 90/90、模块 38/38。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 139/139、模块 39/39。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -414,8 +417,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 90 项（13 个成功用例 × 优化开关 + 64 个诊断用例；先检查诊断目录）
-make test-modules # 模块 38 项（12 个成功用例 × 优化开关 + 14 个加载/可见性诊断）
+make test-c-only # C-only 139 项（37 个成功用例 × 优化开关 + 65 个诊断用例；先检查诊断目录）
+make test-modules # 模块 39 项（12 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -434,12 +437,12 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 90 passed；13 个成功用例 × 优化开关 + 64 个诊断用例
+# 139 passed；37 个成功用例 × 优化开关 + 65 个诊断用例
 
 python tests\run_module_tests.py
-# 38 passed；12 个成功用例 × 优化开关 + 14 个模块诊断
+# 39 passed；12 个成功用例 × 优化开关 + 15 个模块诊断
 python tests\run_module_tests.py --cc gcc
-# 38 passed；w64devkit GCC 15.2
+# 39 passed；w64devkit GCC 15.2
 ```
 
 解释器 20 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /

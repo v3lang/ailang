@@ -109,8 +109,12 @@ msg_enum_member_dup: .asciz "duplicate enum member `{enum}.{name}`"
 msg_enum_no_member: .asciz "enum `{enum}` has no member `{name}`"
 .globl msg_enum_value
 msg_enum_value:     .asciz "enum value `{enum}.{name}` must be an integer"
+.globl msg_sem_missing_return
+msg_sem_missing_return: .asciz "missing return in function returning {type}"
 .globl msg_sem_enum_method
 msg_sem_enum_method: .asciz "enum {enum} has no method `{name}`"
+.globl msg_sem_private_method
+msg_sem_private_method: .asciz "method `{name}` of {struct} is private to module {module}"
 .globl msg_sem_enum_op
 msg_sem_enum_op:    .asciz "operator `{op}` is not supported for enum {enum}"
 .globl msg_match_empty

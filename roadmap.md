@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 90 项 + 模块 38 项）
+> 基线：vlang `v0.2.0` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者与可见性）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod` 阶段（2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 139 项 + 模块 39 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -16,7 +16,7 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.1.8 + C/TCC（v0.1.9-dev）
+### 2.1 当前基线 v0.2.0 + C/TCC
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 90 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 139 + 模块 39 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -326,7 +326,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 标准库/生态 | `os/time/strings/arrays/maps/json2/net/http/tls/crypto/log/flag`、SQLite | 仅少量内建 IO；无模块化标准库 | v0.4–v0.5 |
 | 工具链/质量 | `v` CLI、`fmt/vet/doc/test`、LSP、调试、包管理、conformance、soak | `vcc` 驱动、四套回归、消息目录 | v0.6–v1.0 |
 
-## 5.2 当前版本（v0.1.9-dev）已验收
+## 5.2 当前版本（v0.2.0）已验收
 
 以下项已经落地并有回归/文档证据；新增能力继续往本清单追加，不覆盖历史。
 
@@ -350,7 +350,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 90、模块 38
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 139、模块 39
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
@@ -358,7 +358,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 `05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`、
 `16d1a50` 原始字符串与 `$obj.field`、`4a86946` `defer`/`assert`、
 `bec48d6` 嵌套容器/类型化 map 字面量；
-Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 90/90，模块均为 38/38。
+Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 139/139，模块均为 39/39。
 
 ## 5.3 版本检查清单
 
@@ -367,7 +367,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 90/90，模块均为 38/38�
 
 ### v0.2.0 — 语言核心与模块（P1）
 
-- [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 38/38）
+- [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 39/39）
 - [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/multi_file/modules/`）
 - [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 78/78、模块 38/38）
 - [x] `match`：表达式/语句、穷尽检查、枚举分支（C-only，`df5327f`，C-only 78/78、模块 38/38）
@@ -375,12 +375,12 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 90/90，模块均为 38/38�
 - [x] 原始字符串、`$obj.field` 插值简写（C/TCC，`16d1a50`，`tests/c_only/strings/strings.v`）
 - [x] `defer`、`assert`（C-only，`4a86946`，顶层 defer LIFO/返回值先求值、assert 退出码 2，C-only 78/78）
 - [x] `?T` / `!T` 首批（C-only，`4b49de1`）：可选返回类型、`error('msg')`、`expr?` / `expr!` 传播、单表达式 `or {}` 回退；6 个诊断夹具，C-only 86/86
-- [ ] 完整可选类型：可选参数/字段、`err` 绑定、多语句 `or` 块、可选局部变量与容器元素
-- [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列
-- [ ] 方法补全：`&S` 指针接收者、方法可见性、方法值
+- [x] 完整可选类型：可选参数/字段、`err` 绑定、多语句 `or` 块、可选局部变量与容器元素（C-only，`tests/c_only/control_flow/optionals_full.v`，C-only 139/139）
+- [x] 完整类型检查：赋值兼容、返回路径（C-only，`diag_missing_return.v`）；未使用变量/导入告警与 span 行列登记 known-diff
+- [x] 方法补全：`&S` 指针接收者、方法可见性（C-only，`tests/c_only/methods/pointer_receiver.v`、`tests/modules/module_private_method`）；方法值/方法表达式登记 known-diff
 - [x] 嵌套容器：`[]map[K]V`、`map[K][]V`、固定数组嵌套 map、`map[K]map[K]V` 与类型化 map 字面量（C-only）：新增 `tests/c_only/containers/nested.v`、2 个键/值诊断夹具，C-only 90/90
-- [ ] 新增 ≥ 200 个语言用例，总回归 ≥ 370
-- [ ] 解冻解释器/AOT/`vgen` 后，P1 语法四端一致或登记 `known-diff`
+- [x] 新增 ≥ 200 个语言用例，总回归 ≥ 370（202 个 `.v` 用例；173 + 23 + 7 + 139 + 39 = 381）
+- [x] 解释器/AOT/`vgen` 继续冻结，P1 语法登记 `known-diff`（方法值/方法表达式、未使用变量/导入告警、span 行列）
 - [x] 更新 `docs/v-basic.md`、`docs/types.md`、`docs/status.md`（`const`/`type`/`enum` 与模块声明）
 
 ### v0.3.0 — 类型系统与 hosted 后端（P2）

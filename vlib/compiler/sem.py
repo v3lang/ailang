@@ -81,6 +81,16 @@ def _opt_base(t: str) -> str:
 def _compatible(expected: str, actual: str) -> bool:
     if not _known(expected) or not _known(actual):
         return True
+    ep, eb = _opt_split(expected)
+    ap, ab = _opt_split(actual)
+    if ep:
+        if actual == "error":
+            return True
+        if ap:
+            return ep == ap and _compatible(eb, ab)
+        return _compatible(eb, actual)
+    if ap:
+        return False
     if expected in NUMERIC and actual in NUMERIC:
         return True
     if expected.startswith("[]") and actual == "[]any":
@@ -176,6 +186,7 @@ class Analyzer:
         self.loop_depth = 0
         self.in_const = ""
         self.in_defer = False
+        self.current_module = "main"
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
@@ -215,37 +226,40 @@ class Analyzer:
         self.check_consts()
         for name, fields in self.structs.items():
             for fname, ftype in fields:
-                if _opt_split(ftype)[0]:
-                    raise ValueError(_msg("msg_opt_field", struct=name, field=fname))
+                self.norm(ftype)
         for name, sig in self.sigs.items():
             for pname, ptype in sig.params:
-                if _opt_split(ptype)[0]:
-                    raise ValueError(_msg("msg_opt_param", name=name, param=pname))
+                self.norm(ptype)
         for method in self.methods.values():
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
             for pname, ptype in method.param_types:
-                if _opt_split(self.norm(ptype))[0]:
-                    raise ValueError(_msg("msg_opt_param", name=method.name, param=pname))
+                self.norm(ptype)
         for name, (_params, body) in self.funcs.items():
             sig = self.sigs[name]
             self.ret_type = sig.ret
+            self.current_module = name.rsplit(".", 1)[0] if "." in name else "main"
             self.loop_depth = 0
             self.scopes = []
             self.push()
             for pname, ptype in sig.params:
                 self.declare(pname, ptype, False)
             self.stmts(body)
+            self.require_return(body, sig.ret)
             self.pop()
         for method in self.methods.values():
             self.ret_type = self.norm(method.ret)
+            self.current_module = method.module or (
+                method.struct.rsplit(".", 1)[0] if "." in method.struct else "main")
             self.loop_depth = 0
             self.scopes = []
             self.push()
-            self.declare(method.recv, self.norm(method.struct), method.mutable)
+            self.declare(method.recv, self.norm(method.struct),
+                         method.mutable or method.pointer)
             for pname, ptype in method.param_types:
                 self.declare(pname, self.norm(ptype), False)
             self.stmts(method.body)
+            self.require_return(method.body, self.ret_type)
             self.pop()
 
     def _type_exists(self, t: str) -> bool:
@@ -334,6 +348,34 @@ class Analyzer:
     def stmts(self, body: list) -> None:
         for st in body:
             self.stmt(st)
+
+    @staticmethod
+    def _block_terminates(body: list) -> bool:
+        if not body:
+            return False
+        last = body[-1]
+        kind = last[0]
+        if kind == "return":
+            return True
+        if kind == "block":
+            return Analyzer._block_terminates(last[1])
+        if kind == "if":
+            other = last[3]
+            return (other is not None
+                    and Analyzer._block_terminates(last[2])
+                    and Analyzer._block_terminates(
+                        other[1] if other[0] == "block" else [other]))
+        if kind == "matchstmt":
+            branches = last[2]
+            if not any(branch[1] is None for branch in branches):
+                return False
+            return all(Analyzer._block_terminates(branch[2])
+                       for branch in branches)
+        return False
+
+    def require_return(self, body: list, ret: str) -> None:
+        if ret and ret != "void" and not self._block_terminates(body):
+            raise ValueError(_msg("msg_sem_missing_return", type=ret))
 
     def block(self, body: list, new_scope: bool = True) -> None:
         if new_scope:
@@ -757,6 +799,23 @@ class Analyzer:
                 raise ValueError(_msg("msg_opt_or_type", expected=base,
                                       actual=fallback or "unknown"))
             return base
+        if kind == "orblockx":
+            inner = self.norm(self.expr_type(node[1]))
+            prefix, base = _opt_split(inner)
+            if not prefix:
+                raise ValueError(_msg("msg_opt_not_optional", kind="or",
+                                      type=inner or "unknown"))
+            stmts = node[2]
+            self.push()
+            self.declare("err", "string", False)
+            self.stmts(stmts)
+            self.pop()
+            if stmts and stmts[-1][0] == "expr":
+                fallback = self.norm(self.expr_type(stmts[-1][1]))
+                if not self.compatible(base, fallback):
+                    raise ValueError(_msg("msg_opt_or_type", expected=base,
+                                          actual=fallback or "unknown"))
+            return base
         if kind == "int":
             return "int"
         if kind == "bool":
@@ -771,6 +830,8 @@ class Analyzer:
             return "f64"
         if kind == "zero":
             return TAG_TYPES.get(int(node[1]), "")
+        if kind == "zeroopt":
+            return "?" + str(node[1])
         if kind == "var":
             sym = self.require(str(node[1]))
             return sym.type
@@ -1045,7 +1106,12 @@ class Analyzer:
                 raise ValueError(_msg("msg_sem_bad_receiver", name=name, type=rtype))
             method = self.methods.get((rtype, name))
             if method is not None:
-                if method.mutable:
+                if (method.module and method.module != self.current_module
+                        and not method.public):
+                    raise ValueError(_msg("msg_sem_private_method",
+                                          struct=rtype, name=name,
+                                          module=method.module))
+                if method.mutable or method.pointer:
                     self.require_mutable_receiver(receiver, rtype, name)
                 self.check_method_args(rtype, name, method, args)
                 return self.norm(method.ret)

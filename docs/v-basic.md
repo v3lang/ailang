@@ -1,8 +1,8 @@
-# V 语言语法（vlang 当前开发版 v0.1.9-dev）
+# V 语言语法（vlang 当前开发版 v0.2.0）
 
 这份文档描述 `vlang` 真正支持的那部分 V 语法。未列出的部分（泛型、接口、完整
 `?T`/`!T` 可选类型、闭包……）一律不支持，写了会报错。模块、`const`/`type`/`enum` 与
-`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回只在 C/TCC 后端可用，并在第
+`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型只在 C/TCC 后端可用，并在第
 1.1–1.5 节单独标注。
 
 文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、C/TCC、Legacy AOT、`vgen` 对同一写法必须一致。
@@ -122,7 +122,7 @@ fn main() {
   `vlang: assert failed`（有消息时带 `: <message>`）并以退出码 2 结束。
 - 这是 C-only 语法；共享子集没有 `defer`/`assert`。
 
-### 1.5 可选返回类型 `?T` / `!T`（C/TCC 后端）
+### 1.5 完整可选类型 `?T` / `!T`（C/TCC 后端）
 
 ```v
 fn positive(n int) ?int {
@@ -144,15 +144,18 @@ fn main() {
 }
 ```
 
-- `?T` / `!T` 目前只能用于函数或方法的返回类型；参数与结构体字段出现可选类型会报错。
+- `?T` / `!T` 可用于返回类型、函数/方法参数、结构体字段、局部变量和容器元素
+  （`[]?T`、`map[K]?T`）。实参、字段写入和字面量元素接受同基类型值并自动包装；
+  读取可选字段/元素后仍需 `or` 或 `?` 解包。
 - `error('message')` 构造错误值，只能 `return` 给可选函数；在普通函数中返回错误会报错。
 - `expr?` 要求 `expr` 是 `?T`，`expr!` 要求 `expr` 是 `!T`，并且当前函数返回前缀
   必须匹配；失败时直接把整个可选值 `return` 给调用者，成功时得到基类型值。
-- `expr or { fallback }` 在表达式内处理失败；首版 `fallback` 只能是单个表达式，类型
-  必须与可选基类型兼容，不能绑定 `err`。
-- 可选函数自然结束且没有返回值时返回 `missing return in optional function` 错误。
-- 运行期 `?T` 与 `!T` 使用同一个 `Opt` 表示；这是 C-only 语法，共享子集没有
-  `?`/`!`、`or {}`。
+- `expr or { ... }` 支持单表达式、多语句块和 `err` 绑定；`or { println(err); 0 }`
+  可用，`or { return error('...') }` 可从外层函数提前返回。
+- 非 `void` 函数/方法在所有路径都必须返回，否则报
+  `missing return in function returning ...`。
+- 可选零值用空错误串表示 none；`?T` 与 `!T` 运行期共用 `Opt` 表示。这是 C-only
+  语法，共享子集没有 `?`/`!`、`or {}`。
 
 ### 1.6 嵌套容器（C/TCC 后端）
 

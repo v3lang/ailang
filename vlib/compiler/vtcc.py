@@ -146,6 +146,8 @@ class CGen:
 
     def field_tag(self, ftype: str) -> int:
         ftype = self.norm(ftype)
+        if ftype.startswith("?") or ftype.startswith("!"):
+            return T_OPT
         if ftype.startswith("[]") or fixed_array_parts(ftype) is not None:
             return T_ARR
         if ftype.startswith("map["):
@@ -160,6 +162,8 @@ class CGen:
 
     def zero_for(self, ftype: str) -> str:
         ftype = self.norm(ftype)
+        if ftype.startswith("?") or ftype.startswith("!"):
+            return 'v_opt_err(v_str(""))'
         fixed = fixed_array_parts(ftype)
         if fixed is not None:
             length, elem = fixed
@@ -195,6 +199,8 @@ class CGen:
             return self.norm(str(node[1]))
         if kind == "typedarray":
             return self.norm(str(node[1]))
+        if kind == "zeroopt":
+            return "?" + str(node[1])
         if kind == "fixedarray":
             return f"[{int(node[1])}]{node[2]}"
         if kind == "array":
@@ -315,6 +321,34 @@ class CGen:
             self.indent -= 1
             self.emit("}")
             return value
+        if kind == "orblockx":
+            opt = self.expr(node[1])
+            temp = self.label("opt_val")
+            value = self.label("opt_item")
+            self.emit(f"Value {temp} = {opt};")
+            self.emit(f"Value {value} = v_void();")
+            self.emit(f"if (((Opt *)({temp}).u.p)->ok) {{")
+            self.indent += 1
+            self.emit(f"{value} = ((Opt *)({temp}).u.p)->val;")
+            self.indent -= 1
+            self.emit("} else {")
+            self.indent += 1
+            self.push_scope()
+            self.declare("err", False, "string")
+            self.emit(f"Value {self.c_name('err')} = v_str((char *)((Opt *)({temp}).u.p)->err);")
+            stmts = node[2]
+            for item in stmts[:-1]:
+                self.stmt(item)
+            if stmts:
+                last = stmts[-1]
+                if last[0] == "expr":
+                    self.emit(f"{value} = {self.expr(last[1])};")
+                else:
+                    self.stmt(last)
+            self.pop_scope()
+            self.indent -= 1
+            self.emit("}")
+            return value
         if kind == "int":
             return f"v_int({int(node[1])})"
         if kind == "bool":
@@ -338,6 +372,8 @@ class CGen:
             return f"v_float({text})"
         if kind == "zero":
             return f"v_zero({int(node[1])})"
+        if kind == "zeroopt":
+            return 'v_opt_err(v_str(""))'
         if kind == "var":
             name = str(node[1])
             self.lookup(name)
@@ -581,7 +617,7 @@ class CGen:
             if method is not None:
                 args = self.args_for(method.param_types, node[3])
                 recv = f"v_new_{sid}()"
-                if not method.mutable:
+                if not method.mutable and not method.pointer:
                     recv = f"v_copy_{sid}({recv})"
                 return f"{self.c_method(method)}({', '.join([recv] + args)})"
             return f"v_new_{sid}()"
@@ -596,7 +632,7 @@ class CGen:
         if method is not None:
             recv = self.expr(receiver)
             args = self.args_for(method.param_types, node[3])
-            if not method.mutable:
+            if not method.mutable and not method.pointer:
                 sid = self.struct_ids[rtype]
                 recv = f"v_copy_{sid}({recv})"
             return f"{self.c_method(method)}({', '.join([recv] + args)})"
@@ -1191,6 +1227,14 @@ class CGen:
         return f"v_opt_ok({self.value_for(self.current_ret[1:], node)})"
 
     def value_for(self, ftype: str, node: list) -> str:
+        ftype = self.norm(ftype)
+        if ftype.startswith("?") or ftype.startswith("!"):
+            actual = self.type_of(node)
+            if actual == "error":
+                return f"v_opt_err({self.expr(node)})"
+            if actual[:1] in ("?", "!"):
+                return self.expr(node)
+            return f"v_opt_ok({self.value_for(ftype[1:], node)})"
         # Static string targets accept a struct operand and format it through
         # the same explicit-or-auto `.str()` selection used by print/str.
         if ftype == "string" and self.type_of(node) in self.struct_defs:
@@ -1271,6 +1315,7 @@ class CGen:
         self.emit("case 2: return v_bool(0);")
         self.emit("case 3: return v_arr_new();")
         self.emit("case 4: return v_map_new();")
+        self.emit('case 5: return v_opt_err(v_str(""));')
         for tag in range(10, 18):
             self.emit(f"case {tag}: return v_int(0);")
         self.emit("case 18: return v_float_tag(0.0, 18);")
@@ -1395,6 +1440,7 @@ def normalize_methods(methods: Dict[Tuple[str, str], MethodDecl],
             actual, name, method.recv, method.mutable, method.params,
             [(p, resolve_type(t, aliases)) for p, t in method.param_types],
             resolve_type(method.ret, aliases), method.body,
+            method.pointer, method.public, method.module,
         )
     return out
 

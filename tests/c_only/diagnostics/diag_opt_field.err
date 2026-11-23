@@ -1,1 +1,1 @@
-vc: error: sem: optional struct fields are not supported
+vc: error: sem: cannot return ?int from int function

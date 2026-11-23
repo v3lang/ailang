@@ -356,6 +356,11 @@ class StmtOpt:
     def __init__(self, stats: Stats) -> None:
         self.stats = stats
         self.env: Dict[str, Node] = {}
+        # Variables declared from a non-literal expression (notably `?T` zero
+        # values) must never be constant-propagated after a later literal
+        # assignment: codegen still has to wrap the value for their declared
+        # type.
+        self.unknown: set = set()
 
     def expr(self, node: Node) -> Node:
         ir = ExprIR(self.env, self.stats)
@@ -374,6 +379,9 @@ class StmtOpt:
         return None
 
     def _remember(self, name: str, value: Node) -> None:
+        if name in self.unknown:
+            self._forget(name)
+            return
         if _literal(value) is not None:
             self.env[name] = value
         else:
@@ -399,6 +407,10 @@ class StmtOpt:
         if kind == "vardecl":
             name = str(st[1])
             value = self.expr(st[2])
+            if _literal(value) is None:
+                self.unknown.add(name)
+            else:
+                self.unknown.discard(name)
             self._remember(name, value)
             return ("vardecl", name, value, bool(st[3]))
         if kind == "assign":

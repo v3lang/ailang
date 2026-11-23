@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 可选返回首批、嵌套容器与类型化 map 字面量；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 90/90、模块 38/38**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者与可见性）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 139/139、模块 39/39**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -382,29 +382,29 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 90/90（含字符串插值、11 个字符串
-方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、可选返回、嵌套容器）；模块专项四工具链均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）。
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 139/139（含字符串插值、11 个字符串
+方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套容器）；模块专项四工具链均为 39/39（12 个成功用例 × 优化开关 + 15 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
 ## 已知限制
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
-2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件和容器下标/赋值，但没有完整推导、泛型、接口、sum type 和可见性；未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
+2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容与返回路径；没有完整推导、泛型、接口、sum type；未使用变量/导入告警与 span 行列尚未实现，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器、方法、字符串与模块扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
    插值/方法、模块导入没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
    确定键序；切片是副本而不是共享视图，字符串按字节下标。字符串方法同样按字节：
-   大小写只转换 ASCII，`substr`/`split` 不按 Unicode 字符切分。方法首版不支持
-   `&S` 指针接收者、同名多签名重载、方法表达式、接口方法和可见性，`push`/`len`
-   方法名与内建成员语法冲突。自动 `.del()` 只做字段清零，不是析构函数；自动
-   `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段/方法、
+   大小写只转换 ASCII，`substr`/`split` 不按 Unicode 字符切分。方法已支持 `&S`
+   指针接收者与 `pub` 可见性，仍不支持同名多签名重载、方法值/方法表达式和接口方法，
+   `push`/`len` 方法名与内建成员语法冲突。自动 `.del()` 只做字段清零，不是析构函数；
+   自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段、
    `v.mod` 依赖字段与增量编译。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的
    `VMSG_*` 输出；编译期错误走 `messages.inc`。消息数量仍比解释器少。
 7. **模块只覆盖 C/TCC 首版**：支持模块查找根、`module`/`import`/`pub`/`v.mod`、
-   别名、循环检测与限定名改写，并导出 `pub const/type/enum`；尚无 `pub` 字段/方法、
+   别名、循环检测与限定名改写，并导出 `pub const/type/enum` 与 `pub` 方法；尚无 `pub` 字段、
    `v.mod` 依赖/锁文件、增量编译和跨模块常量折叠。解释器、AOT、`vgen` 不跟随模块语法。
 8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows

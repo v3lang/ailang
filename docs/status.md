@@ -1,8 +1,9 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.1.9-dev，2026-11-23。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.0，2026-11-23。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。
+`c-only` 语法。方法值/方法表达式、未使用变量/导入告警与 span 行列登记为
+known-diff，留待解冻批次。
 
 ## 能力矩阵
 
@@ -18,12 +19,12 @@
 | 字符串插值 `$name` / `$obj.field` / `${expr}`、原始字符串、11 个字符串方法 | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
-| 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
+| 结构体方法（值 / `mut` / `&S` 接收者、可见性、自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
-| `?T` / `!T` 可选返回首批、`error`、传播与单表达式 `or` | 否 | 是 | 否 | 否 | `c-only` |
+| `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`） | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型、接口、sum type | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
@@ -451,8 +452,10 @@ fn main() {
 | `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 90 | 13 个成功用例各跑优化开关；64 个诊断用例；Linux/Windows 的 TCC/gcc 均 90/90 |
-| `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
+| `make test-c-only` | 139 | 37 个成功用例各跑优化开关；65 个诊断用例；Linux/Windows 的 TCC/gcc 均 139/139 |
+| `make test-modules` | 39 | 12 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 39/39 |
+
+当前总回归：`173 + 23 + 7 + 139 + 39 = 381` 项；仓库共 202 个 `.v` 用例。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
 `declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放

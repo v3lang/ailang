@@ -1,6 +1,7 @@
 fn f(x ?int) int {
-	return 1
+	return x
 }
 
 fn main() {
+	println(f(1))
 }

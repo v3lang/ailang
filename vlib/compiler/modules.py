@@ -305,6 +305,9 @@ class Loader:
                         [(p, resolver.type_name(t)) for p, t in method.param_types],
                         resolver.type_name(method.ret),
                         resolver.expr(method.body),
+                        method.pointer,
+                        method.public,
+                        module,
                     )
         return LoadedProgram(funcs_all, structs_all, params_all, returns_all,
                              methods_all, self.modules["main"].files[0].parser.module,

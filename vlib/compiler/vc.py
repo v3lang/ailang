@@ -90,6 +90,9 @@ class MethodDecl:
     param_types: List[Tuple[str, str]]
     ret: str
     body: list
+    pointer: bool = False
+    public: bool = False
+    module: str = "main"
 
 
 TYPE_TAGS = {
@@ -485,7 +488,7 @@ class Parser:
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
-                self.parse_method_decl()
+                self.parse_method_decl(public)
                 if public:
                     self.pub_methods.add(next(reversed(self.methods)))
                 continue
@@ -518,14 +521,21 @@ class Parser:
         self.take_p(")")
         return params, param_types
 
-    def parse_method_decl(self) -> None:
+    def parse_method_decl(self, public: bool = False) -> None:
         """Parse `fn (p S) name(...) Ret { ... }` (C-only)."""
         self.take_p("(")
         mutable = False
+        pointer = False
         if self.at("kw", "mut"):
             self.pos += 1
             mutable = True
+        if self.at("p", "&"):
+            self.pos += 1
+            pointer = True
         recv = str(self.take("id").val)
+        if self.at("p", "&"):
+            self.pos += 1
+            pointer = True
         stype = self.parse_type()
         self.take_p(")")
         name = str(self.take("id").val)
@@ -538,7 +548,8 @@ class Parser:
         if key in self.methods:
             raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
         self.methods[key] = MethodDecl(
-            stype, name, recv, mutable, params, param_types, rettype, body
+            stype, name, recv, mutable, params, param_types, rettype, body,
+            pointer, public, self.module
         )
 
     def parse_type(self) -> str:
@@ -574,6 +585,8 @@ class Parser:
         resolved = resolve_type(ptype, self.type_aliases)
         if resolved != ptype:
             return self.zero_expr(resolved)
+        if ptype.startswith("?") or ptype.startswith("!"):
+            return ("zeroopt", ptype[1:])
         if ptype.startswith("[]"):
             return ("typedarray", ptype, [])
         fixed = fixed_array_parts(ptype)
@@ -741,6 +754,8 @@ class Parser:
                            and self.toks[j].val == "." and self.toks[j + 1].kind == "id"):
                         j += 2
                     return j > pos + 1
+            if tok.kind == "p" and tok.val in ("?", "!"):
+                return type_at(pos + 1)
             if tok.kind == "p" and tok.val == "[":
                 if pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]":
                     return type_at(pos + 2)
@@ -864,10 +879,11 @@ class Parser:
                 node = ("propagate", node, str(self.take("p").val))
             elif self.at("kw", "or"):
                 self.pos += 1
-                self.take_p("{")
-                fallback = self.parse_expr()
-                self.take_p("}")
-                node = ("orblock", node, fallback)
+                stmts = self.parse_block()
+                if len(stmts) == 1 and stmts[0][0] == "expr":
+                    node = ("orblock", node, stmts[0][1])
+                else:
+                    node = ("orblockx", node, stmts)
             elif self.at("p", "."):
                 self.pos += 1
                 name = str(self.take("id").val)
