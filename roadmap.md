@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 60 项 + 模块 36 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 72 项 + 模块 38 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -25,7 +25,7 @@
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 60 项 + 模块 36 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 72 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 60 + 模块 36 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 72 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -349,13 +349,13 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 60、模块 36
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 72、模块 38
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
 证据：`d7b0166` map 键序、`06c48d1` map 删除/视图、`338d5f9` 数组批次、
-`05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明；
-Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 60/60，模块均为 36/36。
+`05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`；
+Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 72/72，模块均为 38/38。
 
 ## 5.3 版本检查清单
 
@@ -364,10 +364,10 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 60/60，模块均为 36/36�
 
 ### v0.2.0 — 语言核心与模块（P1）
 
-- [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 36/36）
+- [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 38/38）
 - [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/modules/`）
-- [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 60/60、模块 36/36）
-- [ ] `match`：表达式/语句、穷尽检查、枚举分支
+- [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 72/72、模块 38/38）
+- [x] `match`：表达式/语句、穷尽检查、枚举分支（C-only，`df5327f`，C-only 72/72、模块 38/38）
 - [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
 - [ ] 原始字符串、`$obj.field` 插值简写
 - [ ] `defer`、`assert`

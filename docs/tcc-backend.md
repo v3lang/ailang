@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 60/60、模块 36/36**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 72/72、模块 38/38**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -243,6 +243,11 @@ for i, x in s {
   `200 + enum_id` 标签区，`v_enum` 保存成员整数，`g_enum_str` 分派成员名；打印、
   `str`、容器元素与 map 数值键均输出成员名，零值取首成员，只允许同类型比较和
   `.str()`。前向别名、enum 基类型、重复数值检查与 enum/整数互转尚未实现。
+- `match`：Parser 识别 `match` 语句/表达式、逗号多值与 `...`/`..` 区间；`sem.check_match`
+  校验模式类型、重复模式、`else` 位置、enum 穷尽性、表达式分支单表达式与结果类型。
+  语句主体先存局部 `Value`，再生成 `if/else if` 链；表达式生成局部 `Value` 与分支
+  赋值，避免 TCC 对 `Value` 聚合类型的三目运算 ABI 缺口。表达式主体限变量、字段/
+  下标、字面量或 enum 值，防止重复求值；常量变量/绑定模式/struct 解构/guard 尚未实现。
 - 模块：每个文件可声明 `module foo`；`import foo` 默认别名 `foo`，`import foo.bar`
   默认别名 `bar`，`as` 可覆盖。查找根为项目根/入口目录下的 `<module>/*.v` 或
   `modules/<module>/*.v`，也支持单文件 `<module>.v`；`v.mod` 最近祖先目录为项目根，
@@ -359,8 +364,8 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 60/60（含字符串插值、11 个字符串
-方法及 `const`/`type`/`enum`）；模块专项四工具链均为 36/36（11 个成功用例 × 优化开关 + 14 个诊断）。
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 72/72（含字符串插值、11 个字符串
+方法及 `const`/`type`/`enum`/`match`）；模块专项四工具链均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
@@ -390,6 +395,9 @@ TCC 与 GCC 下均为 7/7；C-only 四工具链均为 60/60（含字符串插值
    语法仍需随用例扩展继续验证。
 10. **IR 是保守第一版**：只有表达式三地址 IR + 语句级常量环境，没有 CFG/SSA、
     完整 DCE、内联、循环不变量外提；不推断非字面量类型，也不改写 `x + 0`。
+11. **`match` 是首版**：模式只支持字面量、enum 成员、整数闭区间与多值；不支持
+    常量变量、绑定模式、struct 解构、guard 和范围重叠检测。表达式主体禁止调用，
+    表达式分支只能写单个表达式；非 enum 表达式必须写 `else`。
 
 ## 下一步
 
@@ -400,7 +408,7 @@ TCC 与 GCC 下均为 7/7；C-only 四工具链均为 60/60（含字符串插值
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
 3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
    循环不变量外提；TCC 仍做最后的代码生成。
-4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；声明侧补前向别名、enum 基类型与重复数值检查；模块补 `pub` 字段/方法与 `v.mod` 依赖；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
+4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；声明侧补前向别名、enum 基类型与重复数值检查；`match` 补常量变量/绑定模式、struct 解构与 guard；模块补 `pub` 字段/方法与 `v.mod` 依赖；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
 7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。

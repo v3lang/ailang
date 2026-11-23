@@ -187,10 +187,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 60/60；模块 36/36 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 72/72；模块 38/38 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 60/60、模块 36/36 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 72/72、模块 38/38 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -282,9 +282,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 ```
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
-解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；模块
-专项 36/36（TCC 与 GCC）。限制（无 GC、模块仅 C/TCC 首版、类型检查弱、`sdump`
-空操作）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
+解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
+专项（含 `match`）72/72，模块专项 38/38（均为 TCC 与 GCC）。限制（无 GC、模块仅
+C/TCC 首版、类型检查弱、`sdump` 空操作）和 P2 对齐见
+[docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -294,6 +295,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 | 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
 | 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
+| 分支 | `match x { 1, 2 { } 3...5 { } else { } }`；语句与表达式两种形式，enum 分支可省略 `else` 但必须穷尽 |
 | 循环 | `for cond { }`（while 形式）、`for init; cond; post { }` |
 | 跳转 | `break`、`continue`、`return expr` |
 | 内建 | `println(...)`（空格分隔）、`print(...)`、`eprintln(s)`、`str(x)`、`exit(code)`、`argc()`、`arg(n)`、`s.len`、类型转换 `i8()/i16()/i32()/i64()/u8()/u16()/u32()/u64()/f32()/f64()/int()/byte()/rune()/bool()/string()` |
@@ -319,6 +321,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 | `bin/aot/*` | 上面各示例的 AOT 版本，可直接脱离源文件运行 |
 | `examples/exit42.v` | `exit(42)` 进程状态码 |
 | `examples/declarations/main.v` | `const` 分组、`type` 别名、`enum` 打印/`str`/`int` 与零值 |
+| `examples/match_basics/main.v` | `match` 语句/表达式、多值与范围、enum 穷尽分支 |
 | `examples/advanced/for_c.v` | 三段式 `for`、`break` / `continue`、嵌套循环 |
 | `examples/advanced/multi_index.v` | 多维数组读写与 `a[i][j] = v` |
 | `examples/advanced/args.v` | `argc()` / `arg(n)` 的统一参数语义 |
@@ -381,7 +384,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 60/60、模块 36/36。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 72/72、模块 38/38。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -396,8 +399,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 60 项（9 个成功用例 × 优化开关 + 42 个诊断用例；先检查诊断目录）
-make test-modules # 模块 36 项（11 个成功用例 × 优化开关 + 14 个加载/可见性诊断）
+make test-c-only # C-only 72 项（10 个成功用例 × 优化开关 + 52 个诊断用例；先检查诊断目录）
+make test-modules # 模块 38 项（12 个成功用例 × 优化开关 + 14 个加载/可见性诊断）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -416,7 +419,7 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 60 passed；9 个成功用例 × 优化开关 + 42 个诊断用例
+# 72 passed；10 个成功用例 × 优化开关 + 52 个诊断用例
 
 python tests\run_module_tests.py
 # 36 passed；11 个成功用例 × 优化开关 + 14 个模块诊断

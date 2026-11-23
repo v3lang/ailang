@@ -232,6 +232,23 @@ entry.v
 - **解析顺序**：Parser 顺序解析，`is_type_start` 依赖已登记的 `type_aliases` /
   `enums`，因此别名必须在使用前声明；前向别名列入后续批次。
 
+### `match` 表示
+
+- **AST**：语句为 `("matchstmt", subject, branches)`，表达式为
+  `("match", subject, branches)`；分支为 `("branch", patterns, body)`，`else` 的
+  `patterns` 为 `None`，范围模式为 `("range", low, high)`。
+- **解析**：`match` 进入 `KEYWORDS`；模式先用一元/逻辑表达式解析，再识别
+  `...`/`..` 闭区间。`match` 同时可作为 primary 表达式，所以可出现在赋值、返回与
+  实参中。
+- **语义**：`sem.check_match()` 校验模式类型、重复模式、`else` 位置、enum 穷尽和
+  表达式分支单表达式/结果类型。enum 主体按成员名集合判覆盖；非 enum 表达式必须有
+  `else`。表达式主体禁止函数调用/方法调用等可能重复求值的节点。
+- **生成**：语句先求值到局部 `Value`，再生成 `if/else if` 链；表达式生成局部
+  `Value` 与分支赋值，返回该局部名。两者都避免在 `Value` 聚合类型上使用 C 三目
+  运算，绕开 TinyCC 0.9.27 的聚合返回值 ABI 缺口。
+- **IR**：语句分支分别优化，并在 match 前后清空常量环境；任何分支都可能修改外部
+  变量，因此不从 match 传播常量。
+
 ## 7.1 Legacy 汇编 AOT 后端（vc.py）
 
 `vlib/compiler/vc.py` 把同一套语法降成 GAS 汇编，输出静态可执行文件；运行时复用

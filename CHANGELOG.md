@@ -90,6 +90,12 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   字符串方法按字节处理：ASCII 大小写、空分隔符逐字节切分、`substr` 夹取边界、
   `replace` 全替换、`index` 未找到返回 `-1`、`repeat` 非正次数返回空串。新增 3 个
   字符串方法诊断，C-only 回归升至 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例）。
+- **C-only `match` 语句与表达式**：Parser 新增 `match` 关键字、逗号多值、enum 成员与
+  `...`/`..` 闭区间分支；语句可写任意语句块，表达式每个分支限单个表达式。`sem`
+  校验主体/模式类型、重复模式、`else` 位置、enum 穷尽性、表达式必带 `else`、分支
+  结果类型与表达式主体不得含调用。CGen 语句先求值到局部 `Value` 再生成 `if/else if`
+  链，表达式生成局部 `Value` 与分支赋值，避免 TCC 在 `Value` 聚合类型上使用三目
+  运算的 ABI 缺口；IR 分支分别优化并在 match 前后清空常量环境。新增 10 个诊断。
 - **C-only 声明 `const` / `type` / `enum`**：Parser 新增顶层 `const`（单条与括号成组）、
   `type Name = Existing` 与 `enum Name { ... }`；`KEYWORDS`、`pub` 导出集合、
   字符串插值子 Parser 同步继承。`sem` 新增别名规范化 `norm()`、别名存在性/循环检查、
@@ -152,13 +158,13 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 60/60
-  （9 个成功用例 × 优化开关 + 42 个诊断用例）；优化开/关输出一致。
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 72/72
+  （10 个成功用例 × 优化开关 + 52 个诊断用例）；优化开/关输出一致。
 - 模块专项在 Windows TCC 0.9.27 / w64devkit GCC 15.2、Linux TCC 0.9.28rc /
-  gcc 11.4 下均为 36/36（11 个成功用例 × 优化开关 + 14 个诊断）；`examples/modules`
+  gcc 11.4 下均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）；`examples/modules`
   在 Windows 与 Linux 均产出 `hello, V` / `12`。
 - Linux 侧同步本批后复验：`make test` 172/172、`make test-tcc` 23/23、
-  `make test-ir` 7/7，C-only 60/60（TCC 0.9.28rc / gcc 11.4），模块 36/36
+  `make test-ir` 7/7，C-only 72/72（TCC 0.9.28rc / gcc 11.4），模块 38/38
   （TCC / gcc），成功与诊断用例输出与 Windows 一致。
 - Linux 侧在 `df58614` 上验证字符串批次：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 40/40，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；

@@ -20,7 +20,8 @@
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
-| `match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
+| `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
+| 泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -151,6 +152,36 @@ const (
   enum 只支持同类型比较（`== != < <= > >=`），算术/移位报
   `operator ... is not supported for enum`；其他方法只允许 `.str()`。当前不支持
   `as u8` 基类型、重复数值检查和 enum 与整数隐式互转。
+
+### `match` 语句与表达式
+
+```v
+match n {
+	0 { println('zero') }
+	1, 2 { println('small') }
+	3...5 { println('middle') }
+	else { println('other') }
+}
+
+label := match color {
+	Color.red { 'red' }
+	Color.green { 'green' }
+	Color.blue { 'blue' }
+}
+```
+
+- 语句形式可包含任意语句块；表达式形式每个分支必须是**单个表达式**，结果类型必须
+  兼容。表达式分支需要 `else`，除非主体是 enum 且所有成员都被覆盖。
+- 分支模式支持整数/浮点/字符串/布尔字面量、enum 成员、`a...b` 闭区间、逗号多值；
+  常量变量、绑定模式、struct 解构和 guard 尚未实现。
+- enum 主体必须穷尽全部成员或写 `else`，缺失时报 `enum ... is not exhaustive`；
+  非 enum 表达式缺 `else` 报 `match expression requires else`。重复模式、`else`
+  不在末尾、分支类型不一致、表达式分支含多条语句均有独立诊断。
+- 表达式主体为避免重复求值，限制为变量、字段/下标、字面量或 enum 值；临时值和
+  函数调用作主体会报 `subject must be a variable...`。语句主体会先存入局部临时值。
+- 生成策略：语句用 `if/else if` 链（主体只求值一次），表达式在同一作用域生成临时
+  `Value` 与分支赋值，避免 TCC 在 `Value` 聚合类型上使用 C 三目运算的 ABI 缺口。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### 模块与导入
 
@@ -358,8 +389,8 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 60 | 9 个成功用例各跑优化开关；42 个诊断用例；Linux/Windows 的 TCC/gcc 均 60/60 |
-| `make test-modules` | 36 | 11 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 36/36 |
+| `make test-c-only` | 72 | 10 个成功用例各跑优化开关；52 个诊断用例；Linux/Windows 的 TCC/gcc 均 72/72 |
+| `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
 `delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
