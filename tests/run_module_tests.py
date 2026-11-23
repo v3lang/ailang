@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,7 @@ def find_tcc() -> str | None:
     local = ROOT / "third" / "tcc" / ("tcc.exe" if IS_WINDOWS else "tcc")
     if local.is_file():
         return str(local)
-    return None
+    return shutil.which("tcc")
 
 
 def find_gcc() -> str | None:
@@ -46,7 +47,7 @@ def find_gcc() -> str | None:
     )
     if local.is_file():
         return str(local)
-    return None
+    return shutil.which("gcc")
 
 
 def run(cmd: list[str], cwd: Path | None = None,
