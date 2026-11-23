@@ -1,0 +1,5 @@
+module point
+
+pub fn value() int {
+	return 2
+}

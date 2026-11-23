@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-tcc test-ir test-c-only run tokens aot vgen win bsd macos
+.PHONY: all clean test test-tcc test-ir test-c-only test-modules run tokens aot vgen win bsd macos
 
 all: $(BIN)
 
@@ -44,6 +44,9 @@ test-ir: $(BIN)
 
 test-c-only: $(BIN)
 	python3 ./tests/run_c_only_tests.py
+
+test-modules: $(BIN)
+	python3 ./tests/run_module_tests.py
 
 win: $(BIN)
 	./build_win.sh

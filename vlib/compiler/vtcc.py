@@ -27,6 +27,7 @@ from vc import (TYPE_TAGS, MethodDecl, Parser, array_elem_type,
                 fixed_array_parts, lex, msg)
 import sem
 import viropt
+import modules
 
 # Value tags are shared with the interpreter/AOT backend.
 T_INT = 0
@@ -87,13 +88,13 @@ class CGen:
         raise ValueError(text)
 
     def c_name(self, name: str) -> str:
-        return "v_" + name
+        return "v_" + name.replace(".", "__")
 
     def c_field(self, name: str) -> str:
         return "f_" + name
 
     def c_func(self, name: str) -> str:
-        return "fn_" + name
+        return "fn_" + name.replace(".", "__")
 
     def push_scope(self) -> None:
         self.scopes.append({})
@@ -716,6 +717,8 @@ class CGen:
         names: List[str] = list(st[1])
         iterable = st[2]
         body = st[3]
+        iter_type = self.type_of(iterable)
+        elem_type = array_elem_type(iter_type)
         self.emit("{")
         self.indent += 1
         self.push_scope()
@@ -729,8 +732,11 @@ class CGen:
         self.indent += 1
         self.emit(f"Arr *{arr} = (Arr *){it}.u.p;")
         self.push_scope()
-        for name in names:
-            self.declare(name, False)
+        if len(names) == 1:
+            self.declare(names[0], False, elem_type)
+        else:
+            self.declare(names[0], False, "int")
+            self.declare(names[1], False, elem_type)
         cont = self.label("forin_arr_cont")
         self.loop_stack.append(("break", cont))
         self.emit(f"for (long long {raw} = 0; {raw} < {arr}->len; {raw}++) {{")
@@ -1087,19 +1093,28 @@ class CGen:
 
 def generate(src: str, source_path: str = "", optimize: bool = True,
              stats: Optional[viropt.Stats] = None) -> str:
-    parser = Parser(lex(src))
-    funcs = parser.parse_program()
+    if source_path and Path(source_path).is_file():
+        loaded = modules.load(source_path)
+        funcs = loaded.funcs
+        structs = loaded.structs
+        func_params = loaded.func_params
+        func_returns = loaded.func_returns
+        methods = loaded.methods
+    else:
+        parser = Parser(lex(src))
+        funcs = parser.parse_program()
+        structs = parser.structs
+        func_params = parser.func_params
+        func_returns = parser.func_returns
+        methods = parser.methods
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
-    sem.check_program(funcs, parser.structs, parser.func_params,
-                      parser.func_returns, parser.methods)
+    sem.check_program(funcs, structs, func_params, func_returns, methods)
     if optimize:
         funcs = viropt.optimize_functions(funcs, stats)
-        methods = viropt.optimize_methods(parser.methods, stats)
-    else:
-        methods = parser.methods
-    return CGen(funcs, parser.structs, source_path, methods,
-                parser.func_params, parser.func_returns).program()
+        methods = viropt.optimize_methods(methods, stats)
+    return CGen(funcs, structs, source_path, methods,
+                func_params, func_returns).program()
 
 
 def main() -> int:

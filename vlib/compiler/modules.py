@@ -1,0 +1,371 @@
+"""C-only module loader and name resolver.
+
+The parser still produces one AST per source file.  This module discovers the
+import graph, parses every file, qualifies declarations by module, rewrites
+references, and hands the merged program to sem/CGen.  The legacy interpreter,
+AOT and `vgen` intentionally do not use this path.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+import vc
+
+
+@dataclass
+class ParsedFile:
+    path: Path
+    parser: vc.Parser
+    funcs: Dict[str, Tuple[List[str], list]]
+
+
+@dataclass
+class ModuleInfo:
+    name: str
+    files: List[ParsedFile] = field(default_factory=list)
+
+
+@dataclass
+class LoadedProgram:
+    funcs: Dict[str, Tuple[List[str], list]]
+    structs: Dict[str, List[Tuple[str, str]]]
+    func_params: Dict[str, List[Tuple[str, str]]]
+    func_returns: Dict[str, str]
+    methods: Dict[Tuple[str, str], vc.MethodDecl]
+    module: str
+    modules: List[str]
+
+
+def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
+    if not t.startswith("map[") or not t.endswith("]"):
+        return None
+    depth = 0
+    for i, ch in enumerate(t):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                if i + 1 >= len(t):
+                    return None
+                return t[4:i], t[i + 1:]
+    return None
+
+
+def _static_type_text(node: object) -> str:
+    """Return `Point` or `foo.Point` for a type-qualified call receiver."""
+    while isinstance(node, tuple):
+        if node[0] == "var":
+            return str(node[1])
+        if node[0] == "field":
+            base = _static_type_text(node[1])
+            if base:
+                return base + "." + str(node[2])
+            return ""
+        return ""
+    return ""
+
+
+def _find_project_root(entry: Path) -> Tuple[Path, bool]:
+    for parent in (entry.parent, *entry.parent.parents):
+        vmod = parent / "v.mod"
+        if vmod.is_file():
+            return parent, True
+    return entry.parent, False
+
+
+def _check_vmod(root: Path) -> None:
+    vmod = root / "v.mod"
+    if not vmod.is_file():
+        return
+    text = vmod.read_text(encoding="utf-8")
+    match = re.search(r"name\s*:\s*['\"]([^'\"]*)['\"]", text)
+    if match is None:
+        raise ValueError(vc.msg("msg_module_vmod"))
+    if not match.group(1).strip():
+        raise ValueError(vc.msg("msg_module_vmod_name"))
+
+
+class Loader:
+    def __init__(self, entry_path: str) -> None:
+        self.entry_arg = entry_path
+        self.entry = Path(entry_path).resolve()
+        self.root, self.has_vmod = _find_project_root(self.entry)
+        self.module_root = self.root / "modules"
+        self.modules: Dict[str, ModuleInfo] = {}
+        self.status: Dict[str, str] = {}
+        self.stack: List[str] = []
+        self.parse_cache: Dict[Path, ParsedFile] = {}
+
+    # ---------------------------------------------------------------- discovery
+    def _module_files(self, name: str) -> List[Path]:
+        rel = Path(*name.split("."))
+        candidates = [
+            self.root / rel,
+            self.module_root / rel,
+            self.entry.parent / rel,
+            self.entry.parent / "modules" / rel,
+        ]
+        seen: Set[Path] = set()
+        found_dir = False
+        for directory in candidates:
+            if not directory.is_dir() or directory in seen:
+                continue
+            seen.add(directory)
+            found_dir = True
+            files = sorted(p for p in directory.glob("*.v") if p.is_file())
+            if files:
+                return files
+        single = self.root / (str(rel) + ".v")
+        if single.is_file():
+            return [single]
+        if found_dir:
+            raise ValueError(vc.msg("msg_module_empty", name=name))
+        raise ValueError(vc.msg("msg_module_missing", name=name))
+
+    def _parse_file(self, path: Path) -> ParsedFile:
+        path = path.resolve()
+        cached = self.parse_cache.get(path)
+        if cached is not None:
+            return cached
+        src = path.read_text(encoding="utf-8")
+        parser = vc.Parser(vc.lex(src))
+        funcs = parser.parse_program()
+        parsed = ParsedFile(path, parser, funcs)
+        self.parse_cache[path] = parsed
+        return parsed
+
+    def _load_module(self, name: str, files: Optional[List[Path]] = None) -> ModuleInfo:
+        if self.status.get(name) == "visiting":
+            chain = " -> ".join(self.stack + [name])
+            raise ValueError(vc.msg("msg_module_cycle", chain=chain))
+        if self.status.get(name) == "loaded":
+            return self.modules[name]
+        self.status[name] = "visiting"
+        self.stack.append(name)
+        if files is None:
+            files = self._module_files(name)
+        info = ModuleInfo(name)
+        self.modules[name] = info
+        for path in files:
+            parsed = self._parse_file(path)
+            if parsed.parser.module != name:
+                raise ValueError(vc.msg("msg_module_mixed", name=name,
+                                        file=str(path), actual=parsed.parser.module))
+            info.files.append(parsed)
+            for dep, _alias in parsed.parser.imports:
+                self._load_module(dep)
+        self.stack.pop()
+        self.status[name] = "loaded"
+        return info
+
+    def load(self) -> LoadedProgram:
+        if self.has_vmod:
+            _check_vmod(self.root)
+        entry_file = self._parse_file(self.entry)
+        if entry_file.parser.module != "main":
+            raise ValueError(vc.msg("msg_module_entry_main"))
+        main_files = [self.entry]
+        if self.has_vmod:
+            for path in sorted(self.entry.parent.glob("*.v")):
+                if path.resolve() != self.entry:
+                    main_files.append(path)
+        main = self._load_module("main", main_files)
+        if not any("main" in parsed.funcs for parsed in main.files):
+            raise ValueError(vc.msg("msg_nomain"))
+        return self._merge()
+
+    # ---------------------------------------------------------------- merge/resolve
+    def _qualify(self, module: str, name: str) -> str:
+        return name if module == "main" else f"{module}.{name}"
+
+    def _merge(self) -> LoadedProgram:
+        module_names: Dict[str, Set[str]] = {}
+        module_structs: Dict[str, Set[str]] = {}
+        exports: Dict[str, Set[str]] = {}
+        export_structs: Dict[str, Set[str]] = {}
+        for name, info in self.modules.items():
+            funcs: Set[str] = set()
+            structs: Set[str] = set()
+            pub_funcs: Set[str] = set()
+            pub_structs: Set[str] = set()
+            for parsed in info.files:
+                funcs.update(parsed.funcs)
+                structs.update(parsed.parser.structs)
+                pub_funcs.update(parsed.parser.pub_funcs)
+                pub_structs.update(parsed.parser.pub_structs)
+            module_names[name] = funcs
+            module_structs[name] = structs
+            exports[name] = pub_funcs
+            export_structs[name] = pub_structs
+            for fname in funcs:
+                if fname in pub_funcs:
+                    exports[name].add(fname)
+            for sname in structs:
+                if sname in pub_structs:
+                    export_structs[name].add(sname)
+
+        funcs_all: Dict[str, Tuple[List[str], list]] = {}
+        structs_all: Dict[str, List[Tuple[str, str]]] = {}
+        params_all: Dict[str, List[Tuple[str, str]]] = {}
+        returns_all: Dict[str, str] = {}
+        methods_all: Dict[Tuple[str, str], vc.MethodDecl] = {}
+
+        for module, info in self.modules.items():
+            local_funcs = module_names[module]
+            local_structs = module_structs[module]
+            for parsed in info.files:
+                resolver = Resolver(module, parsed.parser.import_aliases,
+                                    local_funcs, local_structs, exports,
+                                    export_structs)
+                for name, (params, body) in parsed.funcs.items():
+                    qname = self._qualify(module, name)
+                    if qname in funcs_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    typed = parsed.parser.func_params.get(name, [(p, "") for p in params])
+                    params_all[qname] = [
+                        (pname, resolver.type_name(ptype)) for pname, ptype in typed
+                    ]
+                    returns_all[qname] = resolver.type_name(
+                        parsed.parser.func_returns.get(name, "")
+                    )
+                    funcs_all[qname] = (params, resolver.expr(body))
+                for sname, fields in parsed.parser.structs.items():
+                    qname = self._qualify(module, sname)
+                    if qname in structs_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    structs_all[qname] = [
+                        (fname, resolver.type_name(ftype)) for fname, ftype in fields
+                    ]
+                for key, method in parsed.parser.methods.items():
+                    stype, mname = key
+                    qstruct = resolver.type_name(stype)
+                    qkey = (qstruct, mname)
+                    if qkey in methods_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl",
+                                                name=f"{qstruct}.{mname}",
+                                                module=module))
+                    params_all[f"{qstruct}.{mname}"] = [
+                        (pname, resolver.type_name(ptype))
+                        for pname, ptype in method.param_types
+                    ]
+                    methods_all[qkey] = vc.MethodDecl(
+                        qstruct, mname, method.recv, method.mutable,
+                        method.params,
+                        [(p, resolver.type_name(t)) for p, t in method.param_types],
+                        resolver.type_name(method.ret),
+                        resolver.expr(method.body),
+                    )
+        return LoadedProgram(funcs_all, structs_all, params_all, returns_all,
+                             methods_all, self.modules["main"].files[0].parser.module,
+                             sorted(self.modules))
+
+
+class Resolver:
+    def __init__(self, module: str, aliases: Dict[str, str],
+                 local_funcs: Set[str], local_structs: Set[str],
+                 exports: Dict[str, Set[str]],
+                 export_structs: Dict[str, Set[str]]) -> None:
+        self.module = module
+        self.aliases = aliases
+        self.local_funcs = local_funcs
+        self.local_structs = local_structs
+        self.exports = exports
+        self.export_structs = export_structs
+
+    def qualified_name(self, module: str, name: str) -> str:
+        return name if module == "main" else f"{module}.{name}"
+
+    def _module_for(self, prefix: str) -> str:
+        actual = self.aliases.get(prefix)
+        if actual is None:
+            raise ValueError(vc.msg("msg_module_not_imported", name=prefix))
+        return actual
+
+    def type_name(self, t: str) -> str:
+        if not t:
+            return t
+        if t.startswith("[]"):
+            return "[]" + self.type_name(t[2:])
+        fixed = vc.fixed_array_parts(t)
+        if fixed:
+            return f"[{fixed[0]}]{self.type_name(fixed[1])}"
+        mapped = _split_map_type(t)
+        if mapped:
+            return f"map[{self.type_name(mapped[0])}]{self.type_name(mapped[1])}"
+        if "." in t:
+            if t.startswith(self.module + "."):
+                leaf = t[len(self.module) + 1:]
+                return self.qualified_name(self.module, leaf)
+            for alias, actual in self.aliases.items():
+                if t.startswith(alias + "."):
+                    leaf = t[len(alias) + 1:]
+                    if leaf not in self.export_structs.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_struct",
+                                                module=actual, name=leaf))
+                    return f"{actual}.{leaf}"
+            raise ValueError(vc.msg("msg_module_not_imported",
+                                    name=t.split(".", 1)[0]))
+        if t in self.local_structs:
+            return self.qualified_name(self.module, t)
+        return t
+
+    def call_name(self, name: str) -> str:
+        if "." in name:
+            if name.startswith(self.module + "."):
+                member = name[len(self.module) + 1:]
+                return self.qualified_name(self.module, member)
+            for alias, actual in self.aliases.items():
+                if name.startswith(alias + "."):
+                    member = name[len(alias) + 1:]
+                    if actual == self.module:
+                        return self.qualified_name(actual, member)
+                    if member not in self.exports.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_fn",
+                                                module=actual, name=member))
+                    return f"{actual}.{member}"
+            raise ValueError(vc.msg("msg_module_not_imported",
+                                    name=name.split(".", 1)[0]))
+        if name in self.local_funcs:
+            return self.qualified_name(self.module, name)
+        return name
+
+    def expr(self, node: object) -> object:
+        if isinstance(node, list):
+            return [self.expr(item) for item in node]
+        if not isinstance(node, tuple):
+            return node
+        kind = node[0]
+        if kind == "call":
+            return ("call", self.call_name(str(node[1])), self.expr(node[2]))
+        if kind == "methodcall":
+            receiver = self.expr(node[1])
+            name = node[2]
+            if name == "new":
+                raw = _static_type_text(receiver)
+                parts = raw.split(".") if raw else []
+                if parts and parts[-1][:1].isupper():
+                    if len(parts) > 1 and parts[0] in self.aliases:
+                        receiver = ("var", self.type_name(raw))
+                    elif len(parts) == 1 and raw in self.local_structs:
+                        receiver = ("var", self.qualified_name(self.module, raw))
+            return ("methodcall", receiver, name, self.expr(node[3]))
+        if kind == "structlit":
+            return ("structlit", self.type_name(str(node[1])),
+                    [(fname, self.expr(value)) for fname, value in node[2]])
+        if kind == "typedarray":
+            return ("typedarray", self.type_name(str(node[1])), self.expr(node[2]))
+        if kind == "fixedarray":
+            return ("fixedarray", node[1], self.type_name(str(node[2])),
+                    self.expr(node[3]))
+        return tuple(self.expr(item) for item in node)
+
+
+def load(entry_path: str) -> LoadedProgram:
+    return Loader(entry_path).load()

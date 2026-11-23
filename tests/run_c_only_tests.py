@@ -26,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 VTCC = ROOT / "vlib" / "compiler" / "vtcc.py"
 SEM = ROOT / "vlib" / "compiler" / "sem.py"
+MODULES = ROOT / "vlib" / "compiler" / "modules.py"
 FUNCS_C = ROOT / "vlib" / "compiler" / "crt" / "funcs.c"
 MESSAGES_H = ROOT / "vlib" / "compiler" / "crt" / "messages.h"
 MESSAGES_INC = ROOT / "vlib" / "compiler" / "messages.inc"
@@ -40,12 +41,16 @@ def check_diagnostics() -> list[str]:
         MESSAGES_INC.read_text(encoding="utf-8"), re.MULTILINE))
     sem_text = SEM.read_text(encoding="utf-8")
     vtcc_text = VTCC.read_text(encoding="utf-8")
-    for path, text in ((SEM, sem_text), (VTCC, vtcc_text)):
+    modules_text = MODULES.read_text(encoding="utf-8")
+    for path, text in ((SEM, sem_text), (VTCC, vtcc_text),
+                       (MODULES, modules_text)):
         for key in re.findall(r'\b_?msg\("([A-Za-z_][A-Za-z0-9_]*)"', text):
             if key not in catalog:
                 errors.append(f"{path.name}: missing catalog key {key}")
     if re.search(r'raise ValueError\(f?["\']', sem_text):
         errors.append("sem.py: inline ValueError text")
+    if re.search(r'raise ValueError\(f?["\']', modules_text):
+        errors.append("modules.py: inline ValueError text")
     if re.search(r'self\.err\(f?["\']', vtcc_text):
         errors.append("vtcc.py: inline self.err text")
     funcs_text = FUNCS_C.read_text(encoding="utf-8")

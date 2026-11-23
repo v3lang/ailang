@@ -1,0 +1,5 @@
+module main
+
+fn twice(n int) int {
+	return n * 2
+}

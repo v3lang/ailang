@@ -67,7 +67,7 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 MULTI_OPS = (":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
-    "break", "continue", "struct", "in",
+    "break", "continue", "struct", "in", "module", "import", "pub", "as",
 }
 
 
@@ -256,6 +256,12 @@ class Parser:
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
         self.func_returns: Dict[str, str] = {}
         self.methods: Dict[Tuple[str, str], MethodDecl] = {}
+        self.module = "main"
+        self.imports: List[Tuple[str, str]] = []
+        self.import_aliases: Dict[str, str] = {}
+        self.pub_funcs: set = set()
+        self.pub_structs: set = set()
+        self.pub_methods: set = set()
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -276,15 +282,47 @@ class Parser:
         self.take("p", val)
 
     # program -----------------------------------------------------
+    def parse_module_name(self) -> str:
+        parts = [str(self.take("id").val)]
+        while self.at("p", "."):
+            self.pos += 1
+            parts.append(str(self.take("id").val))
+        return ".".join(parts)
+
+    def parse_module_header(self) -> None:
+        if self.at("kw", "module"):
+            self.pos += 1
+            self.module = self.parse_module_name()
+        while self.at("kw", "import"):
+            self.pos += 1
+            module = self.parse_module_name()
+            alias = module.rsplit(".", 1)[-1]
+            if self.at("kw", "as"):
+                self.pos += 1
+                alias = str(self.take("id").val)
+            if alias in self.import_aliases:
+                raise ValueError(msg("msg_module_dup_alias", name=alias))
+            self.imports.append((module, alias))
+            self.import_aliases[alias] = module
+
     def parse_program(self) -> Dict[str, Tuple[List[str], list]]:
         funcs: Dict[str, Tuple[List[str], list]] = {}
+        self.parse_module_header()
         while not self.at("eof"):
+            public = False
+            if self.at("kw", "pub"):
+                self.pos += 1
+                public = True
             if self.at("kw", "struct"):
                 self.parse_struct_decl()
+                if public:
+                    self.pub_structs.add(next(reversed(self.structs)))
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
                 self.parse_method_decl()
+                if public:
+                    self.pub_methods.add(next(reversed(self.methods)))
                 continue
             name = str(self.take("id").val)
             params, param_types = self.parse_params()
@@ -295,6 +333,8 @@ class Parser:
             self.func_params[name] = param_types
             self.func_returns[name] = rettype
             funcs[name] = (params, body)
+            if public:
+                self.pub_funcs.add(name)
         return funcs
 
     def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
@@ -350,6 +390,9 @@ class Parser:
             return "[]" + self.parse_type()
         if self.at("id"):
             name = str(self.take("id").val)
+            while self.at("p", ".") and self.pos + 1 < len(self.toks) and self.toks[self.pos + 1].kind == "id":
+                self.pos += 1
+                name += "." + str(self.take("id").val)
             if name == "map" and self.at("p", "["):
                 self.pos += 1
                 key = self.parse_type()
@@ -473,7 +516,16 @@ class Parser:
             tok = self.toks[pos]
             if tok.kind == "id":
                 name = str(tok.val)
-                return name in TYPE_TAGS or name in self.structs or name == "map"
+                if name in TYPE_TAGS or name in self.structs or name == "map":
+                    return True
+                if name[:1].isupper():
+                    return True
+                if name in self.import_aliases:
+                    j = pos + 1
+                    while (j + 1 < len(self.toks) and self.toks[j].kind == "p"
+                           and self.toks[j].val == "." and self.toks[j + 1].kind == "id"):
+                        j += 2
+                    return j > pos + 1
             if tok.kind == "p" and tok.val == "[":
                 if pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]":
                     return type_at(pos + 2)
@@ -581,6 +633,15 @@ class Parser:
             return ("un", op, self.parse_unary())
         return self.parse_postfix()
 
+    def expr_type_name(self, node: list) -> str:
+        if node[0] == "var":
+            return str(node[1])
+        if node[0] == "field":
+            base = self.expr_type_name(node[1])
+            if base:
+                return base + "." + str(node[2])
+        return ""
+
     def parse_postfix(self) -> list:
         node = self.parse_primary()
         while True:
@@ -625,9 +686,10 @@ class Parser:
                         self.take_p("]")
                         node = ("index", node, first)
             elif self.at("p", "{"):
-                if node[0] != "var" or str(node[1]) not in self.structs:
+                stype = self.expr_type_name(node)
+                terminal = stype.rsplit(".", 1)[-1] if stype else ""
+                if not terminal or not terminal[:1].isupper():
                     return node
-                sid = str(node[1])
                 self.pos += 1
                 inits: List[Tuple[str, list]] = []
                 while not self.at("p", "}"):
@@ -637,7 +699,7 @@ class Parser:
                     if self.at("p", ","):
                         self.pos += 1
                 self.take_p("}")
-                node = ("structlit", sid, inits)
+                node = ("structlit", stype, inits)
             else:
                 return node
 
@@ -666,6 +728,8 @@ class Parser:
                 sub.func_params = self.func_params
                 sub.func_returns = self.func_returns
                 sub.methods = self.methods
+                sub.module = self.module
+                sub.import_aliases = dict(self.import_aliases)
                 node = sub.parse_expr()
                 if not sub.at("eof"):
                     raise ValueError(msg("msg_aot_expected", expected="end of interpolation",
@@ -721,6 +785,19 @@ class Parser:
         if tok.kind == "id":
             self.pos += 1
             name = str(tok.val)
+            if (name in self.import_aliases and self.pos + 2 < len(self.toks)
+                    and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"
+                    and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
+                member = str(self.toks[self.pos + 1].val)
+                self.pos += 3
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                return ("call", name + "." + member, args)
             if self.at("p", "("):
                 self.pos += 1
                 args: List[list] = []

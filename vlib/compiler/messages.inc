@@ -49,6 +49,30 @@ msg_break_outside: .asciz "break outside loop"
 msg_cont_outside:  .asciz "continue outside loop"
 .globl msg_nomain
 msg_nomain:        .asciz "no fn main() found"
+.globl msg_module_dup_alias
+msg_module_dup_alias: .asciz "duplicate module alias `{name}`"
+.globl msg_module_entry_main
+msg_module_entry_main: .asciz "entry file must declare `module main`"
+.globl msg_module_missing
+msg_module_missing: .asciz "module `{name}` not found under search roots"
+.globl msg_module_empty
+msg_module_empty: .asciz "module `{name}` has no .v files"
+.globl msg_module_mixed
+msg_module_mixed: .asciz "module `{name}`: file `{file}` declares module `{actual}`"
+.globl msg_module_cycle
+msg_module_cycle: .asciz "cyclic module import: {chain}"
+.globl msg_module_private_fn
+msg_module_private_fn: .asciz "module `{module}`: function `{name}` is not pub"
+.globl msg_module_private_struct
+msg_module_private_struct: .asciz "module `{module}`: struct `{name}` is not pub"
+.globl msg_module_not_imported
+msg_module_not_imported: .asciz "module `{name}` is not imported"
+.globl msg_module_dup_decl
+msg_module_dup_decl: .asciz "duplicate declaration `{name}` in module `{module}`"
+.globl msg_module_vmod
+msg_module_vmod: .asciz "v.mod: missing `Module { name: '...' }`"
+.globl msg_module_vmod_name
+msg_module_vmod_name: .asciz "v.mod: module name is empty"
 
 /* ---- evaluator / runtime -------------------------------------------- */
 .globl msg_undef_var
