@@ -139,6 +139,20 @@ msg_defer_control:  .asciz "`{kind}` is not allowed inside defer"
 msg_assert_cond:    .asciz "assert condition must be bool, got {type}"
 .globl msg_assert_msg
 msg_assert_msg:     .asciz "assert message must be string, got {type}"
+.globl msg_opt_param
+msg_opt_param:      .asciz "optional parameters are not supported"
+.globl msg_opt_field
+msg_opt_field:      .asciz "optional struct fields are not supported"
+.globl msg_opt_propagate
+msg_opt_propagate:  .asciz "`{kind}` can only be used inside a `{kind}T` function"
+.globl msg_opt_not_optional
+msg_opt_not_optional: .asciz "`{kind}` requires an optional expression, got {type}"
+.globl msg_opt_kind
+msg_opt_kind:       .asciz "cannot propagate `{actual}` from a `{expected}` function"
+.globl msg_opt_or_type
+msg_opt_or_type:    .asciz "`or` fallback must be {expected}, got {actual}"
+.globl msg_opt_error
+msg_opt_error:      .asciz "cannot return error from {expected} function"
 
 /* ---- evaluator / runtime -------------------------------------------- */
 .globl msg_undef_var

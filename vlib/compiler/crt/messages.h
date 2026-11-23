@@ -21,5 +21,6 @@
 #define VMSG_INDEX_NON_ARRAY     "index on non-array"
 #define VMSG_FORIN_UNSUPPORTED   "for-in on unsupported value"
 #define VMSG_ASSERT_FAILED       "assert failed"
+#define VMSG_OPT_MISSING_RETURN  "missing return in optional function"
 
 #endif /* VLANG_CRT_MESSAGES_H */

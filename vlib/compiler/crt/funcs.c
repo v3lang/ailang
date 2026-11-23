@@ -29,6 +29,12 @@ typedef struct Map {
     long long default_tag;
 } Map;
 
+typedef struct Opt {
+    int ok;
+    Value val;
+    const char *err;
+} Opt;
+
 static long long g_argc;
 static char **g_argv;
 static const char *g_source_path;
@@ -80,6 +86,31 @@ static Value v_obj(long long tag, void *p) {
     v.tag = tag;
     v.u.p = p;
     return v;
+}
+
+static Value v_error(Value msg) {
+    Value v;
+    v.tag = 6;
+    v.u.p = msg.u.p;
+    return v;
+}
+
+static Value v_opt_ok(Value val) {
+    Opt *o = (Opt *)malloc(sizeof(Opt));
+    if (!o) v_die(VMSG_OOM);
+    o->ok = 1;
+    o->val = val;
+    o->err = NULL;
+    return v_obj(5, o);
+}
+
+static Value v_opt_err(Value err) {
+    Opt *o = (Opt *)malloc(sizeof(Opt));
+    if (!o) v_die(VMSG_OOM);
+    o->ok = 0;
+    o->val = v_void();
+    o->err = (const char *)err.u.p;
+    return v_obj(5, o);
 }
 
 static Value v_float_tag(double x, long long tag) {

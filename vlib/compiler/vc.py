@@ -68,7 +68,7 @@ MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", 
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "in", "module", "import", "pub", "as",
-    "const", "enum", "type", "match", "defer", "assert",
+    "const", "enum", "type", "match", "defer", "assert", "or",
 }
 
 
@@ -141,6 +141,8 @@ def resolve_type(t: str, aliases: Dict[str, str], seen: Optional[List[str]] = No
     """Expand `type Foo = Bar` aliases recursively, keeping containers intact."""
     if not t:
         return t
+    if t[0] in "?!":
+        return t[0] + resolve_type(t[1:], aliases, seen)
     if t.startswith("[]"):
         return "[]" + resolve_type(t[2:], aliases, seen)
     fixed = fixed_array_parts(t)
@@ -490,7 +492,7 @@ class Parser:
             name = str(self.take("id").val)
             params, param_types = self.parse_params()
             rettype = ""
-            if self.at("id") or self.at("p", "["):
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
                 rettype = self.parse_type()
             body = self.parse_block()
             self.func_params[name] = param_types
@@ -507,7 +509,7 @@ class Parser:
         while not self.at("p", ")"):
             pname = str(self.take("id").val)
             ptype = ""
-            if self.at("id") or self.at("p", "["):
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
                 ptype = self.parse_type()
             params.append(pname)
             param_types.append((pname, ptype))
@@ -529,7 +531,7 @@ class Parser:
         name = str(self.take("id").val)
         params, param_types = self.parse_params()
         rettype = ""
-        if self.at("id") or self.at("p", "["):
+        if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
             rettype = self.parse_type()
         body = self.parse_block()
         key = (stype, name)
@@ -541,6 +543,9 @@ class Parser:
 
     def parse_type(self) -> str:
         """Parse a type annotation used by functions, fields and zero values."""
+        if self.at("p", "?") or self.at("p", "!"):
+            prefix = str(self.take("p").val)
+            return prefix + self.parse_type()
         if self.at("p", "["):
             self.pos += 1
             if self.at("int"):
@@ -855,7 +860,15 @@ class Parser:
     def parse_postfix(self) -> list:
         node = self.parse_primary()
         while True:
-            if self.at("p", "."):
+            if self.at("p", "?") or self.at("p", "!"):
+                node = ("propagate", node, str(self.take("p").val))
+            elif self.at("kw", "or"):
+                self.pos += 1
+                self.take_p("{")
+                fallback = self.parse_expr()
+                self.take_p("}")
+                node = ("orblock", node, fallback)
+            elif self.at("p", "."):
                 self.pos += 1
                 name = str(self.take("id").val)
                 if self.at("p", "("):

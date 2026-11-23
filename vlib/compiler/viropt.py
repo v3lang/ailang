@@ -286,6 +286,10 @@ class ExprIR:
         if kind == "structlit":
             inits = tuple((str(k), self.lower(v)) for k, v in node[2])
             return self.emit("structlit", (str(node[1]), inits))
+        if kind == "propagate":
+            return self.emit("propagate", (self.lower(node[1]), str(node[2])))
+        if kind == "orblock":
+            return self.emit("orblock", (self.lower(node[1]), self.lower(node[2])))
         # Unknown nodes are passed through as leaves rather than failing here;
         # the C generator will report unsupported syntax with its own message.
         return self.leaf(node)
@@ -320,6 +324,10 @@ class ExprIR:
             return ("in", r(args[0]), r(args[1]))
         if op == "structlit":
             return ("structlit", args[0], [(k, r(v)) for k, v in args[1]])
+        if op == "propagate":
+            return ("propagate", r(args[0]), args[1])
+        if op == "orblock":
+            return ("orblock", r(args[0]), r(args[1]))
         raise AssertionError("unknown IR op: " + op)
 
     def finish(self, root: str) -> Node:

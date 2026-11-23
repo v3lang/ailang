@@ -35,6 +35,8 @@ T_STR = 1
 T_BOOL = 2
 T_ARR = 3
 T_MAP = 4
+T_OPT = 5
+T_ERR = 6
 T_F32 = 18
 T_F64 = 19
 T_OBJ = 100
@@ -169,6 +171,12 @@ class CGen:
 
     def type_of(self, node: list) -> str:
         kind = node[0]
+        if kind == "propagate":
+            inner = self.type_of(node[1])
+            return inner[1:] if inner[:1] in ("?", "!") else ""
+        if kind == "orblock":
+            inner = self.type_of(node[1])
+            return inner[1:] if inner[:1] in ("?", "!") else ""
         if kind == "str":
             return "string"
         if kind == "istr":
@@ -260,7 +268,7 @@ class CGen:
             if name in self.func_returns:
                 return self.func_returns[name]
             return {"str": "string", "string": "string", "int": "int", "bool": "bool",
-                    "float": "float", "len": "int"}.get(name, "")
+                    "float": "float", "len": "int", "error": "error"}.get(name, "")
         if kind == "bin":
             op = str(node[1])
             left = self.type_of(node[2])
@@ -281,6 +289,30 @@ class CGen:
     # ---------------------------------------------------------------- exprs
     def expr(self, node: list) -> str:
         kind = node[0]
+        if kind == "propagate":
+            opt = self.expr(node[1])
+            temp = self.label("opt_val")
+            self.emit(f"Value {temp} = {opt};")
+            self.emit(f"if (!((Opt *)({temp}).u.p)->ok) return {temp};")
+            value = self.label("opt_item")
+            self.emit(f"Value {value} = ((Opt *)({temp}).u.p)->val;")
+            return value
+        if kind == "orblock":
+            opt = self.expr(node[1])
+            temp = self.label("opt_val")
+            value = self.label("opt_item")
+            self.emit(f"Value {temp} = {opt};")
+            self.emit(f"Value {value} = v_void();")
+            self.emit(f"if (((Opt *)({temp}).u.p)->ok) {{")
+            self.indent += 1
+            self.emit(f"{value} = ((Opt *)({temp}).u.p)->val;")
+            self.indent -= 1
+            self.emit("} else {")
+            self.indent += 1
+            self.emit(f"{value} = {self.expr(node[2])};")
+            self.indent -= 1
+            self.emit("}")
+            return value
         if kind == "int":
             return f"v_int({int(node[1])})"
         if kind == "bool":
@@ -617,7 +649,10 @@ class CGen:
 
     def call(self, node: list) -> str:
         name = str(node[1])
-        args = [self.expr(a) for a in node[2]]
+        # Side-effecting expressions such as `or {}` / `?` emit C statements
+        # through self.expr(); never evaluate an argument twice just to discard it.
+        lazy = ("println", "print", "eprintln", "str", "string", "error")
+        args = [] if name in lazy else [self.expr(a) for a in node[2]]
         # Builtins whose parameters are static `string` targets format structs
         # through the same explicit-or-auto `.str()` selection.
         string_arity = {"read_file": 1, "write_file": 2, "append_file": 2}.get(name, 0)
@@ -636,6 +671,10 @@ class CGen:
             else:
                 call = f"{fn}(0, (Value *)0)"
             return f"({call}, v_void())"
+        if name == "error":
+            if len(node[2]) != 1:
+                self.err(msg("msg_c_str_arg"))
+            return f"v_error({self.value_for('string', node[2][0])})"
         if name in ("str", "string"):
             if len(node[2]) != 1:
                 self.err(msg("msg_c_str_arg"))
@@ -760,13 +799,13 @@ class CGen:
                 else:
                     self.uid += 1
                     ret = f"v_ret_{self.uid}"
-                    self.emit(f"Value {ret} = {self.value_for(self.current_ret, st[1])};")
+                    self.emit(f"Value {ret} = {self.return_value(st[1])};")
                     self.emit_defers()
                     self.emit(f"return {ret};")
             elif st[1] is None:
                 self.emit("return v_void();")
             else:
-                self.emit(f"return {self.value_for(self.current_ret, st[1])};")
+                self.emit(f"return {self.return_value(st[1])};")
             return
         if kind == "break":
             if not self.loop_stack:
@@ -966,7 +1005,10 @@ class CGen:
         for st in body:
             self.stmt(st)
         self.emit_defers()
-        self.emit("return v_void();")
+        if self.current_ret[:1] in ("?", "!"):
+            self.emit("return v_opt_err(v_error(v_str(VMSG_OPT_MISSING_RETURN)));")
+        else:
+            self.emit("return v_void();")
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
@@ -1000,7 +1042,10 @@ class CGen:
         for st in method.body:
             self.stmt(st)
         self.emit_defers()
-        self.emit("return v_void();")
+        if self.current_ret[:1] in ("?", "!"):
+            self.emit("return v_opt_err(v_error(v_str(VMSG_OPT_MISSING_RETURN)));")
+        else:
+            self.emit("return v_void();")
         self.indent -= 1
         self.emit("}")
         self.pop_scope()
@@ -1121,6 +1166,14 @@ class CGen:
                 return f"fn_m_{fsid}_str({expr})"
             return f"v_auto_str_{fsid}({expr})"
         return f"v_to_str({expr})"
+
+    def return_value(self, node: list) -> str:
+        prefix = self.current_ret[:1] if self.current_ret[:1] in ("?", "!") else ""
+        if not prefix:
+            return self.value_for(self.current_ret, node)
+        if self.type_of(node) == "error":
+            return f"v_opt_err({self.expr(node)})"
+        return f"v_opt_ok({self.value_for(self.current_ret[1:], node)})"
 
     def value_for(self, ftype: str, node: list) -> str:
         # Static string targets accept a struct operand and format it through

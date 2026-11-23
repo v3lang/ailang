@@ -67,6 +67,17 @@ def _known(t: str) -> bool:
     return bool(t) and t != "any"
 
 
+def _opt_split(t: str) -> Tuple[str, str]:
+    """Split `?T` / `!T` into (prefix, base); ('', t) otherwise."""
+    if t and t[0] in "?!":
+        return t[0], t[1:]
+    return "", t
+
+
+def _opt_base(t: str) -> str:
+    return _opt_split(t)[1]
+
+
 def _compatible(expected: str, actual: str) -> bool:
     if not _known(expected) or not _known(actual):
         return True
@@ -202,9 +213,20 @@ class Analyzer:
     def check(self) -> None:
         self.check_aliases()
         self.check_consts()
+        for name, fields in self.structs.items():
+            for fname, ftype in fields:
+                if _opt_split(ftype)[0]:
+                    raise ValueError(_msg("msg_opt_field", struct=name, field=fname))
+        for name, sig in self.sigs.items():
+            for pname, ptype in sig.params:
+                if _opt_split(ptype)[0]:
+                    raise ValueError(_msg("msg_opt_param", name=name, param=pname))
         for method in self.methods.values():
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
+            for pname, ptype in method.param_types:
+                if _opt_split(self.norm(ptype))[0]:
+                    raise ValueError(_msg("msg_opt_param", name=method.name, param=pname))
         for name, (_params, body) in self.funcs.items():
             sig = self.sigs[name]
             self.ret_type = sig.ret
@@ -229,6 +251,8 @@ class Analyzer:
     def _type_exists(self, t: str) -> bool:
         if not t or t == "void" or t == "any":
             return True
+        if t[0] in "?!":
+            return self._type_exists(t[1:])
         if t in TYPE_TAGS or t in self.structs or t in self.enums:
             return True
         if t.startswith("[]"):
@@ -603,11 +627,20 @@ class Analyzer:
             if self.in_defer:
                 raise ValueError(_msg("msg_defer_control", kind="return"))
             expr = st[1]
+            prefix, base = _opt_split(self.ret_type)
             if expr is None:
                 if _known(self.ret_type) and self.ret_type != "void":
                     raise ValueError(_msg("msg_sem_return_missing", type=self.ret_type))
                 return
             rtype = self.expr_type(expr)
+            if prefix:
+                if rtype == "error":
+                    return
+                if not self.compatible(base, rtype):
+                    raise ValueError(_msg("msg_sem_return_type", actual=rtype, expected=base))
+                return
+            if rtype == "error":
+                raise ValueError(_msg("msg_opt_error", expected=self.ret_type or "void"))
             if self.ret_type == "void":
                 raise ValueError(_msg("msg_sem_void_return"))
             if not self.compatible(self.ret_type, rtype):
@@ -699,6 +732,31 @@ class Analyzer:
         kind = node[0]
         if kind == "match":
             return self.check_match(node[1], node[2], True)
+        if kind == "propagate":
+            actual_kind = str(node[2])
+            inner = self.norm(self.expr_type(node[1]))
+            prefix, base = _opt_split(inner)
+            if not prefix:
+                raise ValueError(_msg("msg_opt_not_optional", kind=actual_kind,
+                                      type=inner or "unknown"))
+            if not self.ret_type:
+                raise ValueError(_msg("msg_opt_propagate", kind=actual_kind))
+            current, _current_base = _opt_split(self.ret_type)
+            if current != prefix:
+                raise ValueError(_msg("msg_opt_kind", actual=prefix,
+                                      expected=current or "plain"))
+            return base
+        if kind == "orblock":
+            inner = self.norm(self.expr_type(node[1]))
+            prefix, base = _opt_split(inner)
+            if not prefix:
+                raise ValueError(_msg("msg_opt_not_optional", kind="or",
+                                      type=inner or "unknown"))
+            fallback = self.norm(self.expr_type(node[2]))
+            if not self.compatible(base, fallback):
+                raise ValueError(_msg("msg_opt_or_type", expected=base,
+                                      actual=fallback or "unknown"))
+            return base
         if kind == "int":
             return "int"
         if kind == "bool":
@@ -1010,6 +1068,7 @@ class Analyzer:
             "f32": (1, "f32"), "f64": (1, "f64"),
             "exit": (1, "void"), "argc": (0, "int"), "arg": (1, "string"),
             "chr": (1, "string"), "read_file": (1, "string"),
+            "error": (1, "error"),
             "write_file": (2, "void"), "append_file": (2, "void"), "sdump": (1, "void"),
         }
         if name in builtins:
@@ -1017,7 +1076,10 @@ class Analyzer:
             if arity >= 0 and len(args) != arity:
                 raise ValueError(_msg("msg_sem_arity", name=name, arity=arity, actual=len(args)))
             for arg in args:
-                self.expr_type(arg)
+                atype = self.expr_type(arg)
+                if name == "error" and not self.compatible("string", atype):
+                    raise ValueError(_msg("msg_sem_arg_type", name="error",
+                                          expected="string", actual=atype))
             return ret
         sig = self.sigs.get(name)
         if sig is None:
