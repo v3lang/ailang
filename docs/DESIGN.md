@@ -156,6 +156,15 @@ V 的 `if` 不带括号，解析器同时兼容 `if cond {` 与 `if (cond) {` �
   `v_arr_sorted`（复制到新数组后排序）。运行期标量比较：字符串 `strcmp`，浮点
   按 `double`，其余按 `long long`；`sem` 只允许数值、`string`、`bool` 元素，
   `.sort()` 还要求根变量 `mut`。
+- **字符串插值**：`vc.lex_string` 在字符串字面量里识别 `$name`、`${expr}` 和 `\$`，
+  含插值时返回 `istr` token，载荷是 `lit` / `expr` 片段；`Parser.parse_primary`
+  用独立 `Parser(lex(raw))` 解析子表达式，并共享 `structs` / `func_params` /
+  `func_returns` / `methods`，因此 `${p.x + f(a)}` 与方法调用都可用。CGen 对每个
+  片段调用 `value_for("string", ...)` 再 `v_add`，静态文本与子表达式统一成 `Value`。
+- **字符串方法**：`sem.STRING_METHODS` 是唯一注册表，登记参数类型、参数数量和返回
+  类型；`sem` 与 `vtcc.method_call` 都从它出发，避免生成阶段另写一套白名单。运行时
+  `v_str_*` 以 `char*` 为输入，按字节实现；`split` 返回 `[]string`，`index` 用
+  `strstr`，`substr` 夹取边界，ASCII 大小写不触碰非 ASCII 字节。
 - **hosted 入口**：用 libc 的 `printf`/`malloc`/文件 API；Windows 端 `main` 包装
   负责重建与解释器一致的 `argc/arg()`。
 - **运行时布局**：通用运行时放在 `vlib/compiler/crt/funcs.c`，生成 C 以

@@ -82,6 +82,14 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   长度与禁止扩容、移位整数操作数、排序元素类型与接收者可变性；`vc` 的类型起始探测
   改为递归，避免把 `m[1][0] = x` 误判为固定数组声明。C-only 回归升至 35 项
   （5 个成功用例 × 优化开关 + 25 个诊断用例）。
+- **字符串插值与常用方法**：字符串字面量支持 `$name`、`${expr}` 和 `\$` 转义；
+  插值 token 为 `istr`，子表达式复用同一 `Parser`（共享结构体/函数/方法表）。新增
+  `.contains()`、`.starts_with()`、`.ends_with()`、`.to_upper()`、`.to_lower()`、
+  `.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、`.index()`；
+  `sem` 集中登记参数数量/类型与返回类型，`vtcc` 生成 `v_str_*` 运行时调用。运行时
+  字符串方法按字节处理：ASCII 大小写、空分隔符逐字节切分、`substr` 夹取边界、
+  `replace` 全替换、`index` 未找到返回 `-1`、`repeat` 非正次数返回空串。新增 3 个
+  字符串方法诊断，C-only 回归升至 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例）。
 - **map 键序统一到遍历**：新增 `v_map_key_cmp`，两个数值键按数值、其余按键渲染后的
   字符串、槽位兜底；`v_map_sorted`（格式化）与新增 `v_map_order`（`for-in`）共用。
   `for-in` 不再按哈希槽遍历，`println(map)` / `str(map)` 与遍历顺序一致；测试补了
@@ -115,8 +123,12 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 35/35
-  （5 个成功用例 × 优化开关 + 25 个诊断用例）；优化开/关输出一致。
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 40/40
+  （6 个成功用例 × 优化开关 + 28 个诊断用例）；优化开/关输出一致。
+- Linux 侧在 `df58614` 上验证字符串批次：C-only 的 TCC 0.9.28rc / gcc 11.4
+  均为 40/40，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
+  `$name` / `${expr}` / `\$`、11 个字符串方法及三类诊断在 Linux 与 Windows 上
+  输出一致。
 - Linux 侧在 `338d5f9` 上验证数组增强与 map 删除：C-only 的 TCC 0.9.28rc /
   gcc 11.4 均为 35/35，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   自动 `.str()` 的隐式字符串上下文、容器内结构体格式化、静态 `string` 目标转换、

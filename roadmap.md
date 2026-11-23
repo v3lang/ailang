@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强与结构体方法（含自动 `str/new/del`）阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 35 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 40 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -20,12 +20,12 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、结构体方法（值/`mut` 接收者、自动 `str/new/del`） | 无模块/导入、无枚举、无 `match`、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or`；方法无指针接收者、同名多签名重载、可见性 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值/11 个字符串方法、结构体方法（值/`mut` 接收者、自动 `str/new/del`） | 无模块/导入、无枚举、无 `match`、无接口、无 sum type、无泛型、无闭包、无 `defer`、无 `?T`/`!T`/`or`；字符串无原始字符串/`$obj.field` 简写；方法无指针接收者、同名多签名重载、可见性 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无可见性 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注 | C 后端仍单文件；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 35 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 40 项 | 无 `v` CLI、无 `v.mod`、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 35 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 40 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -312,10 +312,10 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 | 维度 | 完整语言所需 | 当前状态 | 首个版本 |
 |---|---|---|---|
-| 词法/语法 | 注释、原始字符串、字符串插值、`$if`、attributes、`asm`、`unsafe`、span | 基础 token/AST；无插值、`$if`、attributes、span | v0.2–v0.3 |
+| 词法/语法 | 注释、原始字符串、字符串插值、`$if`、attributes、`asm`、`unsafe`、span | 基础 token/AST；C-only 已有 `$name`/`${expr}`/转义；无原始字符串、`$if`、attributes、span | v0.2–v0.3 |
 | 声明/模块 | `module`、`import`、`pub`、`v.mod`、`const`、`type`、`enum` | 单文件；`const`/`type`/`enum` 未实现 | v0.2 |
 | 类型系统 | 推导、函数类型、泛型、接口、sum type、`?T`/`!T`、可见性 | 基础标注 + C-only 符号表 | v0.2–v0.3 |
-| 表达式 | `match`、`if` 表达式、`is/as`、闭包、`or`、`?`/`!`、插值 | 算术/比较/逻辑/下标/调用；`<<`/`>>` 已补 | v0.2–v0.3 |
+| 表达式 | `match`、`if` 表达式、`is/as`、闭包、`or`、`?`/`!`、插值 | 算术/比较/逻辑/下标/调用；`<<`/`>>` 与字符串插值已补 | v0.2–v0.3 |
 | 语句/控制流 | `defer`、`assert`、标签跳转、完整 `for` 形态 | 三种 `for`、`break/continue/return` | v0.2 |
 | 容器/迭代 | 动态/固定数组、map、切片、排序、嵌套容器、range | 已有动态/固定数组、map、切片、`for-in`、`sort`/`sorted` | v0.2 |
 | 函数/方法 | 多返回值、默认参数、可变参数、`&S` 接收者、重载、方法值 | 固定参数、值/`mut` 接收者、自动 `str/new/del` | v0.2–v0.3 |
@@ -331,6 +331,9 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] 基础语言：函数、变量、`if/else`、三种 `for`、`break/continue/return`
 - [x] 标量类型与零值：`int/i8/i16/i32/i64/u8/u16/u32/u64/f32/f64/bool/byte/rune`
 - [x] 字符串：字面量、`+`、比较、`.len`、下标、切片、`for-in`
+- [x] 字符串插值：`$name`、`${expr}`、`\$` 转义；子表达式共享完整解析器
+- [x] 字符串方法：`contains`、`starts_with`、`ends_with`、`to_upper`、`to_lower`、
+  `trim_space`、`replace`、`repeat`、`split`、`substr`、`index`
 - [x] 动态数组：字面量、下标读写、`.len`、`.push()`、切片、`for-in`
 - [x] 类型化/固定数组：`[]T{}`、`[]T{...}`、`[N]T{}`、`[N]T{...}`、嵌套固定数组
 - [x] 数组追加与移位：`<<` 单元素追加、整数 `<<`/`>>`
@@ -343,12 +346,13 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 35
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 40
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
 证据：`d7b0166` map 键序、`06c48d1` map 删除/视图、`338d5f9` 数组批次、
-`05be280` Linux 复验；Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 35/35。
+`05be280` Linux 复验、`df58614` 字符串插值/方法；Windows TCC/GCC 与 Linux
+TCC/gcc 的 C-only 均为 40/40。
 
 ## 5.3 版本检查清单
 
@@ -361,7 +365,8 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [ ] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行
 - [ ] `const`、`type` 别名、`enum`
 - [ ] `match`：表达式/语句、穷尽检查、枚举分支
-- [ ] 字符串插值 `${}` / `$var`，原始字符串
+- [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
+- [ ] 原始字符串、`$obj.field` 插值简写
 - [ ] `defer`、`assert`
 - [ ] `?T` / `!T` / `or {}` / `?` / `!` 传播
 - [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列

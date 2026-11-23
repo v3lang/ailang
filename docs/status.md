@@ -14,6 +14,7 @@
 | 作用域符号表、函数/字段/条件检查 | 否 | 是 | 否 | 否 | `c-only` |
 | `map` 字面量、读写、`.len`、`in` | 否 | 是 | 否 | 否 | `c-only` |
 | `[]T{}` / `[N]T{}`、`<<` 追加、`sort`/`sorted`、整数移位 | 否 | 是 | 否 | 否 | `c-only` |
+| 字符串插值 `$name` / `${expr}`、11 个字符串方法 | 否 | 是 | 否 | 否 | `c-only` |
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
@@ -85,6 +86,34 @@ m := 16 >> 2
 - `.sort()` 原地排序并要求根变量 `mut`；`.sorted()` 返回新 `[]T`，不要求 `mut`。
   元素限数值、`string`、`bool`；排序不承诺稳定。
 - 固定数组暂时不能赋给 `[]T` 变量/字段/参数；两者只在各自类型内兼容。
+
+### 字符串插值与方法
+
+```v
+name := 'world'
+println('hello $name')
+println('sum=${3 + 4}')
+println('price: \$5')
+
+s := '  Hello World  '
+println(s.trim_space().to_upper())
+println(s.contains('World'))
+println('a-b-c'.split('-'))
+```
+
+- 插值：`$name` 插变量，`${expr}` 插完整表达式，`\$` 输出字面 `$`；未转义 `$` 后
+  不跟标识符或 `{` 时按字面处理。插值结果类型是 `string`，非字符串子表达式按目标
+  类型自动 `.str()`。`$obj.field` / `$arr[i]` 简写尚未实现，请用 `${obj.field}`。
+- 方法：`contains(string) bool`、`starts_with(string) bool`、`ends_with(string) bool`、
+  `to_upper() string`、`to_lower() string`、`trim_space() string`、
+  `replace(old, new) string`、`repeat(int) string`、`split(string) []string`、
+  `substr(start, len) string`、`index(string) int`。参数数量/类型在编译期检查，
+  未知方法报 `string has no method ...`。
+- 字节语义：`to_upper` / `to_lower` 只转换 ASCII；`split('')` 按字节切分；
+  `substr` 的偏移与长度是字节，负值归零并夹取到字符串边界；`replace` 替换全部
+  非重叠出现，空旧串返回原串副本；`index` 未找到返回 `-1`；`repeat` 次数 ≤ 0
+  返回空串。
+- 字符串方法仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### 切片
 
@@ -212,7 +241,7 @@ fn main() {
 ## 与旧端的关系
 
 - 解释器 `bin/v001`、Legacy AOT `vcc-asm.sh`、`vgen` **不承诺**支持
-  `map`、切片、`for-in`、结构体方法或 `sem.py` 的类型检查。
+  `map`、切片、`for-in`、结构体方法、字符串插值/方法或 `sem.py` 的类型检查。
 - 旧端遇到这些语法时应失败，而不是悄悄按另一种语义执行；共享子集仍由
   `make test` / `tests/run_tcc_tests.*` 保持四端一致。
 - 当某个 `c-only` 特性稳定后，按“先规范、再四端实现、最后晋级矩阵”的顺序
@@ -236,11 +265,12 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 35 | `containers`、`typed`、`methods`、`auto_methods`、`arrays` 各跑优化开关；25 个诊断用例；Linux/Windows 的 TCC/gcc 均 35/35 |
+| `make test-c-only` | 40 | `containers`、`typed`、`methods`、`auto_methods`、`arrays`、`strings` 各跑优化开关；28 个诊断用例；Linux/Windows 的 TCC/gcc 均 40/40 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
 `delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
 值/`mut` 接收者、方法链式调用、字段/数组元素/map 值接收者，`auto_methods.v` 覆盖
 显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖，
 `arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
+`strings.v` 覆盖 `$name`/`${expr}`/`\$` 与 11 个字符串方法的成功路径和边界；
 `err_*.v/.err` 锁定语义诊断文本。

@@ -78,6 +78,11 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `<<` 对动态数组是追加单元素（要求根变量可变，固定数组禁止），对整数是左移，`>>`
   是右移。固定数组长度与元素类型在编译期检查。
 - 排序：`.sort()` 原地排序、`.sorted()` 返回新数组；元素限数值、`string`、`bool`。
+- 字符串插值：`'hello $name'`、`'${expr}'`，`$` 字面量写作 `\$`；`${}` 内可放完整
+  表达式（含嵌套花括号与引号）。插值结果是 `string`，非字符串值走自动 `.str()`。
+- 字符串方法：`.contains()`、`.starts_with()`、`.ends_with()`、`.to_upper()`、
+  `.to_lower()`、`.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、
+  `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
 - 切片：`a[start..end]`、`a[..end]`、`a[start..]`；字符串与数组均按副本返回。
 - `for-in`：`for x in arr`、`for i, x in arr`、`for k in m`、`for k, v in m`、
   `for c in 'abc'`。
@@ -123,6 +128,11 @@ for i, x in s {
 	println(i)
 	println(x)
 }
+
+name := 'world'
+println('hello $name')
+println('sum=${3 + 4}')
+println('  pad  '.trim_space().to_upper())
 ```
 
 语义约定写在 [docs/status.md](docs/status.md)：切片是副本；map 的 `println` / `str`
@@ -133,10 +143,10 @@ for i, x in s {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 35/35 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 40/40 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 35/35 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 40/40 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -306,7 +316,7 @@ vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 35 C-only + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
+tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 40 C-only + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -324,7 +334,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 35/35。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 40/40。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -339,7 +349,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 35 项（5 个成功用例 × 优化开关 + 25 个诊断用例；先检查诊断目录）
+make test-c-only # C-only 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例；先检查诊断目录）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -358,10 +368,10 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 18 passed；3 个成功用例 × 优化开关 + 12 个诊断用例
+# 40 passed；6 个成功用例 × 优化开关 + 28 个诊断用例
 ```
 
-19 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /
+解释器 20 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /
 division by zero / condition must be bool / cannot assign to immutable variable /
 break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows 同一套用例
 另外走 `pwsh -File tests\run_win_tests.ps1`。
@@ -378,9 +388,13 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 
 ## 限制
 
-- 没有全局变量、没有闭包、没有映射、没有模块；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
-- 数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；没有类型化字面量、`<<`、切片、
-  `for x in arr`。
+- 没有全局变量、闭包、模块（`map` 仅在 C 后端）；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
+- 共享子集数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；类型化/固定数组、`<<`、
+  切片与 `for x in arr` 仅在 C 后端可用。字符串插值与字符串方法同样仅 C 后端可用，
+  旧端遇到会报不支持。
+- 字符串方法按字节处理，不按字符/字素簇：`to_upper` / `to_lower` 只转换 ASCII，
+  `split('')` 按字节切分，`substr` 的 `start` / `len` 是字节偏移；越界夹取。`.` 开头
+  的链式调用可以继续接 `.len` 等方法。
 - 结构体字段按 C 布局排列（无隐藏头），只支持命名初始化；没有位置初始化。结构体
   方法仅 C 后端支持，见 `docs/status.md`；共享子集仍不能把结构体作为函数参数/返回值，
   C-only 仅在目标类型为 `string` 时允许并自动调用 `.str()`。
