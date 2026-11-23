@@ -90,16 +90,30 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   字符串方法按字节处理：ASCII 大小写、空分隔符逐字节切分、`substr` 夹取边界、
   `replace` 全替换、`index` 未找到返回 `-1`、`repeat` 非正次数返回空串。新增 3 个
   字符串方法诊断，C-only 回归升至 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例）。
+- **C-only 声明 `const` / `type` / `enum`**：Parser 新增顶层 `const`（单条与括号成组）、
+  `type Name = Existing` 与 `enum Name { ... }`；`KEYWORDS`、`pub` 导出集合、
+  字符串插值子 Parser 同步继承。`sem` 新增别名规范化 `norm()`、别名存在性/循环检查、
+  常量普通变量/用户函数调用拦截、依赖拓扑排序、循环检测与类型推断，并把
+  `const_types` 返回给 CGen。`vtcc` 生成 `static Value v_<name>` 与 `init_consts()`；
+  结构体字段/参数/返回/方法与容器类型统一展开别名。运行期新增 enum 标签区
+  `T_ENUM_BASE=200`、`v_enum(tag, value)`、`g_enum_str` 钩子与
+  `v_enum_str_dispatch`，打印、`str()`、容器与 map 数值键均输出成员名，零值取首成员。
+  新增 `msg_const_*`、`msg_type_*`、`msg_enum_*`、`msg_sem_unknown_enum` 与模块私有
+  常量/类型/enum 诊断。
+- **模块声明导出**：`LoadedProgram` 合并 `const_exprs` / `type_aliases` / `enums`；
+  `Resolver` 支持 `pub const`、`pub type`、`pub enum`、`foo.CONST`、`foo.Type`、
+  `foo.Color.member` 与私有声明诊断。模块成功用例增至 11 个、诊断 14 个。
 - **C-only 模块系统**：新增 `vlib/compiler/modules.py`，支持 `module` / `import` /
   `import ... as` / `pub fn` / `pub struct` / 带点模块名 / `v.mod` 项目根 / 模块查找
   根 / 限定类型 / 跨模块结构体字面量与方法 / 自动 `.str()`。模块目录内混名、缺失或
   空模块、重复别名、私有函数/结构体、未导入类型、重复声明与循环导入均有独立诊断
   （`msg_module_*`），循环链路形如 `main -> a -> b -> a`。
 - **模块 AST 合并**：`vtcc.generate()` 在 `source_path` 为真实文件时先走模块加载器；
-  声明统一限定为 `<module>.<name>`，`Resolver` 改写调用、类型、字面量与方法接收者，
-  再交给现有 `sem` / `viropt` / `CGen`。C 名字把 `.` 换成 `__`；结构体仍用 `S_<id>`，
-  运行期 `sid` 分派不受影响。只有已导入别名后的 `alias.member(` 才按模块调用解析。
-- **模块测试与示例**：新增 `tests/modules/`（10 个成功用例 + 12 个诊断）、
+  声明统一限定为 `<module>.<name>`，`Resolver` 改写调用、类型、字面量、方法接收者、
+  常量引用与 enum 成员，再交给现有 `sem` / `viropt` / `CGen`。C 名字把 `.` 换成 `__`；
+  结构体仍用 `S_<id>`，运行期 `sid` 分派不受影响。只有已导入别名后的 `alias.member(`
+  才按模块调用解析。
+- **模块测试与示例**：新增 `tests/modules/`（11 个成功用例 + 14 个诊断）、
   `tests/run_module_tests.py` 与 `make test-modules`；成功用例在优化开/关下用
   TCC/GCC 编译执行。新增 `examples/modules/` 多文件示例项目。C-only 诊断目录检查
   同步覆盖 `modules.py`。
@@ -138,14 +152,14 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
 - Windows `vcc --release` 自动使用 `third/pygcc` 的 GCC 15.2 编译，产物正确运行；
   `fib(32)` 五次平均：TCC `-O0` 1256.6 ms，GCC `-O2` 95.1 ms。
 - IR 专项在 Windows TCC/GCC 与 Linux TCC/gcc 下均为 7/7；C 回归保持 23/23。
-- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 40/40
-  （6 个成功用例 × 优化开关 + 28 个诊断用例）；优化开/关输出一致。
+- C-only 专项在 Windows TCC 0.9.27 与 w64devkit GCC 15.2 下均为 60/60
+  （9 个成功用例 × 优化开关 + 42 个诊断用例）；优化开/关输出一致。
 - 模块专项在 Windows TCC 0.9.27 / w64devkit GCC 15.2、Linux TCC 0.9.28rc /
-  gcc 11.4 下均为 32/32（10 个成功用例 × 优化开关 + 12 个诊断）；`examples/modules`
+  gcc 11.4 下均为 36/36（11 个成功用例 × 优化开关 + 14 个诊断）；`examples/modules`
   在 Windows 与 Linux 均产出 `hello, V` / `12`。
-- Linux 侧在 `4900e06` 上验证模块批次：`make test-modules` 32/32、
-  `make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7，C-only 40/40，
-  模块的成功与诊断用例与 Windows 输出一致。
+- Linux 侧同步本批后复验：`make test` 172/172、`make test-tcc` 23/23、
+  `make test-ir` 7/7，C-only 60/60（TCC 0.9.28rc / gcc 11.4），模块 36/36
+  （TCC / gcc），成功与诊断用例输出与 Windows 一致。
 - Linux 侧在 `df58614` 上验证字符串批次：C-only 的 TCC 0.9.28rc / gcc 11.4
   均为 40/40，`make test` 172/172、`make test-tcc` 23/23、`make test-ir` 7/7；
   `$name` / `${expr}` / `\$`、11 个字符串方法及三类诊断在 Linux 与 Windows 上

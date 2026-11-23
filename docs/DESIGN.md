@@ -188,8 +188,8 @@ entry.v
   -> 向上查找最近 v.mod（项目根）
   -> Parser 解析头部 module/import
   -> 按查找根递归加载依赖，visiting/loaded 状态检测环
-  -> 合并 funcs/structs/methods，限定名为 <module>.<name>
-  -> Resolver 改写调用、类型、结构体字面量、方法接收者
+  -> 合并 funcs/structs/methods/consts/type aliases/enums，限定名为 <module>.<name>
+  -> Resolver 改写调用、类型、结构体字面量、方法接收者、常量引用与 enum 成员
   -> 同一个 sem / viropt / CGen
 ```
 
@@ -198,9 +198,9 @@ entry.v
   `<root>/<module>.v` 单文件模块。目录存在但没有 `.v` 报 empty，找不到报 missing。
 - **`v.mod`**：只解析 `Module { name: '...' }` 的 `name`；最近祖先目录即项目根。
   有 `v.mod` 时，根目录所有 `.v` 聚合为 `main`；没有时只编译入口文件。
-- **可见性**：`pub fn` / `pub struct` 才进入跨模块导出表；未导入别名、私有声明、
-  重复声明与 mixed-module 目录都在合并阶段报错。`pub` 字段/方法与模块级常量、
-  依赖字段不在首版范围。
+- **可见性**：`pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum` 才进入
+  跨模块导出表；未导入别名、私有声明、重复声明与 mixed-module 目录都在合并阶段
+  报错。`pub` 字段/方法与依赖字段不在首版范围。
 - **命名**：`main` 保持裸名，其余声明加 `module.` 前缀。`CGen.c_func` / `c_name`
   把 `.` 替换为 `__`，避免生成非法 C 标识符；结构体仍按 `S_<id>` 布局，运行期
   `sid` 分发表不受点号影响。
@@ -215,6 +215,22 @@ entry.v
   必要前提。
 - **冻结边界**：加载器只被 `vtcc.generate()` 使用。解释器、Legacy AOT、`vgen`
   继续走各自的单文件解析，遇到 `module` / `import` 不会静默改变语义。
+
+### 常量、类型别名与 enum 表示
+
+- **enum 标签**：`enum T_ENUM_BASE=200`，`enum id` 映射到 `200+id`，与 struct 的
+  `100+sid` 分离；payload 存成员整数。`v_enum(tag, value)` 构造值，CGen 生成
+  `v_enum_str_dispatch(eid, v)` 并由 `main` 安装到 `g_enum_str`，`v_to_str` /
+  `v_print_value` / map 数值键与容器格式化统一走该钩子。
+- **常量**：Parser 收集 `const_exprs`；`sem.check_consts()` 先拒绝普通变量与用户函数
+  调用，再用依赖图做拓扑排序、检测循环并推断类型，返回 `const_types`。CGen 生成
+  `static Value v_<name>` 与 `init_consts()`，按同一拓扑序赋值，`main` 在
+  `fn_main()` 前调用。常量只读，赋值或自增由 sem 拦截。
+- **别名**：`resolve_type(t, aliases)` 递归展开容器与别名链，`seen` 列表检测环。
+  `sem.norm()` 与 CGen 对所有字段/参数/返回/接收者类型统一规范化；别名不引入新
+  C 类型，方法仍归属底层 struct。
+- **解析顺序**：Parser 顺序解析，`is_type_start` 依赖已登记的 `type_aliases` /
+  `enums`，因此别名必须在使用前声明；前向别名列入后续批次。
 
 ## 7.1 Legacy 汇编 AOT 后端（vc.py）
 
@@ -367,11 +383,13 @@ Windows 构建命令：`./build_win.sh`；回归：`tests/run_win_tests.ps1`（2
 1. 容器：`map`、切片 `a[start..end]`、数组 `for-in`、`[]T{}` / `[N]T{}`、`<<` 单元素
    追加与 `sort`/`sorted` 已在 C-only 阶段落地；批量 `arr << [1, 2]`、固定数组到
    动态数组的拷贝赋值仍待做，旧端补齐或等晋级共享子集。
-2. 模块：C-only 首版已支持 `module` / `import` / `pub` / `v.mod` / 别名 / 循环检测；
-   下一步补 `pub` 字段/方法、模块级常量与依赖字段，再决定是否回填旧端或晋级共享子集。
-2. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用、链式返回，
+2. 模块：C-only 首版已支持 `module` / `import` / `pub` / `v.mod` / 别名 / 循环检测，
+   以及 `pub const/type/enum`；下一步补 `pub` 字段/方法与依赖字段。
+3. 语言声明：`const`、`type` 透明别名与 `enum` 已在 C-only 落地；前向别名、enum
+   基类型、重复数值检查、enum 与整数互转仍待做。
+4. 结构体方法：C-only 已支持值接收者与 `mut` 接收者、`p.name(args)` 调用、链式返回，
    以及自动 `str/new/del`；指针接收者、可见性、接口方法仍待做。自动 `.del()` 当前
    不是析构函数，只做字段清零。
-3. 补齐结构体：位置初始化、结构体作为参数/返回值、数组字段。
-4. 增加全局作用域：`parent = 0` 的帧改成全局帧即可。
-5. 真正的编译后端：把 AST 直接降到 x86-64，输出 ELF，替掉 eval.s。
+5. 补齐结构体：位置初始化、结构体作为参数/返回值、数组字段。
+6. 增加全局作用域：`parent = 0` 的帧改成全局帧即可。
+7. 真正的编译后端：把 AST 直接降到 x86-64，输出 ELF，替掉 eval.s。

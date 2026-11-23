@@ -84,11 +84,20 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `.to_lower()`、`.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、
   `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
 - 模块系统：`.v` 文件可声明 `module foo`，用 `import foo` / `import foo as alias`
-  引入；顶层 `pub fn`、`pub struct` 才能跨模块使用。查找根为入口所在项目根的
+  引入；顶层 `pub fn`、`pub struct`、`pub const`、`pub type`、`pub enum` 才能跨模块
+  使用。查找根为入口所在项目根的
   `<module>/*.v`、`modules/<module>/*.v`，支持带点模块名 `foo.bar`（默认别名
   `bar`）。`v.mod` 的最近祖先目录是项目根；有 `v.mod` 时主模块聚合根目录所有
   `.v`。循环导入、缺失/空模块、同目录模块名混杂、重复别名和重复声明在加载期
   报错。模块内名称统一限定为 `foo.name`，C 标识符把 `.` 转成 `__`。
+- 声明：`const NAME = expr` / `const ( A = 1 B = 2 )` 生成只读全局常量，类型由表达式
+  推断，允许字面量、数组/map、结构体字面量、enum 成员、其他常量参与算术/比较/
+  逻辑/字符串拼接及内建转换，不允许调用用户函数或引用普通变量；常量依赖按拓扑序
+  初始化并检测循环。`type Name = Existing` 是透明别名，可指向标量、struct、enum、
+  容器或其他别名，支持容器嵌套与别名链；别名必须在使用前声明。`enum Name { a, b = 5,
+  c }` 的成员默认从 0 递增，可显式整数赋值，运行期标签区为 `200 + enum_id`，打印、
+  `str()`、容器元素与 map 数值键都输出成员名，零值取首个成员，enum 之间只允许
+  同类型比较，不允许算术。
 - 切片：`a[start..end]`、`a[..end]`、`a[start..]`；字符串与数组均按副本返回。
 - `for-in`：`for x in arr`、`for i, x in arr`、`for k in m`、`for k, v in m`、
   `for c in 'abc'`。
@@ -169,18 +178,19 @@ fn main() {
 
 `import foo.bar` 的默认别名是最后一段 `bar`；调用写 `bar.fn()`。只有已导入的别名
 才会把 `alias.member(` 解析为模块调用，因此不会劫持普通 `obj.method()`。模块函数、
-结构体字面量、限定类型（`[]foo.Point`）、结构体方法与自动 `.str()` 都可跨模块使用。
-当前 `pub` 只控制跨模块函数与结构体，字段和方法随结构体可见；模块级常量、依赖
-字段和增量编译尚未实现。
+结构体字面量、限定类型（`[]foo.Point`）、结构体方法、自动 `.str()`、`foo.CONST`、
+`foo.Type` 与 `foo.Color.member` 都可跨模块使用。当前 `pub` 控制跨模块函数、结构体、
+常量、类型别名和 enum；字段与方法仍随结构体可见。`v.mod` 依赖字段、增量编译和
+别名前向引用尚未实现。
 
 ## 平台支持
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 40/40；模块 32/32 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 60/60；模块 36/36 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 40/40、模块 32/32 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 60/60、模块 36/36 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -273,7 +283,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；模块
-专项 32/32（TCC 与 GCC）。限制（无 GC、模块仅 C/TCC 首版、类型检查弱、`sdump`
+专项 36/36（TCC 与 GCC）。限制（无 GC、模块仅 C/TCC 首版、类型检查弱、`sdump`
 空操作）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
@@ -281,6 +291,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 | 类别 | 形式 |
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过） |
+| 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
 | 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
 | 循环 | `for cond { }`（while 形式）、`for init; cond; post { }` |
@@ -307,6 +318,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 | `examples/decl.v` | `x = 3` 不可变声明、`mut z = 10` 可变并自增 |
 | `bin/aot/*` | 上面各示例的 AOT 版本，可直接脱离源文件运行 |
 | `examples/exit42.v` | `exit(42)` 进程状态码 |
+| `examples/declarations/main.v` | `const` 分组、`type` 别名、`enum` 打印/`str`/`int` 与零值 |
 | `examples/advanced/for_c.v` | 三段式 `for`、`break` / `continue`、嵌套循环 |
 | `examples/advanced/multi_index.v` | 多维数组读写与 `a[i][j] = v` |
 | `examples/advanced/args.v` | `argc()` / `arg(n)` 的统一参数语义 |
@@ -351,7 +363,7 @@ vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
-tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 40 C-only + 32 模块 + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
+tests/          回归测试（20 解释器 + 23 AOT + 23 C/TCC + 7 IR + 60 C-only + 36 模块 + 34 token + 31 AST + 11 功能 + 9 负例 + 24 vgen + 6 平台 + 12 消息）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 
@@ -369,7 +381,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 40/40、模块 32/32。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 60/60、模块 36/36。
 - 里程碑 6（V 写代码生成器）：`examples/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -384,8 +396,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 40 项（6 个成功用例 × 优化开关 + 28 个诊断用例；先检查诊断目录）
-make test-modules # 模块 32 项（10 个成功用例 × 优化开关 + 12 个加载/可见性诊断）
+make test-c-only # C-only 60 项（9 个成功用例 × 优化开关 + 42 个诊断用例；先检查诊断目录）
+make test-modules # 模块 36 项（11 个成功用例 × 优化开关 + 14 个加载/可见性诊断）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
@@ -404,12 +416,12 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 40 passed；6 个成功用例 × 优化开关 + 28 个诊断用例
+# 60 passed；9 个成功用例 × 优化开关 + 42 个诊断用例
 
 python tests\run_module_tests.py
-# 32 passed；10 个成功用例 × 优化开关 + 12 个模块诊断
+# 36 passed；11 个成功用例 × 优化开关 + 14 个模块诊断
 python tests\run_module_tests.py --cc gcc
-# 32 passed；w64devkit GCC 15.2
+# 36 passed；w64devkit GCC 15.2
 ```
 
 解释器 20 个用例覆盖正常路径与 `undefined variable / undefined function / syntax error /

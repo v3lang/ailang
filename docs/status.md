@@ -19,7 +19,8 @@
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值接收者 / `mut` 接收者 / 自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
-| `enum`、`match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
+| 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
+| `match`、泛型、接口、`?T/!T` | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -116,6 +117,41 @@ println('a-b-c'.split('-'))
   返回空串。
 - 字符串方法仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
+### 常量、类型别名与 enum
+
+```v
+type Count = int
+type R = Rect
+
+enum Color {
+	red
+	green = 5
+	blue
+}
+
+const (
+	BASE = 10
+	NEXT = BASE + 1
+	ORIGIN = Rect{}
+	COLORS = [Color.red, Color.green]
+)
+```
+
+- `const` 生成只读全局 `Value`，在 `init_consts()` 中按依赖拓扑序初始化。表达式可用
+  字面量、数组/map、结构体字面量、enum 成员、其他常量，以及算术/比较/逻辑/字符串
+  拼接与 `str/int/bool` 等内建转换；调用用户函数、引用普通变量、自引用或成环分别
+  报 `cannot call`、`cannot reference variable`、`cyclic constant definition`。
+- `type Name = Existing` 是透明别名，`resolve_type()` 会递归展开 `[]T`、`[N]T`、
+  `map[K]V` 和别名链，并检测别名循环。目标可以是标量、struct、enum、容器或其他
+  别名；别名可用于变量/参数/返回/字段/数组元素/方法接收者。**别名必须在使用前
+  声明**，暂不支持前向/后置别名。
+- `enum Name { a, b = 5, c }` 成员默认从 0 递增，也可显式写整数（可负数）。运行期
+  标签为 `200 + enum_id`（struct 仍为 `100 + struct_id`），payload 为成员数值；
+  打印、`str(e)`、`e.str()`、容器元素与 map 数值键都输出成员名，零值取首成员。
+  enum 只支持同类型比较（`== != < <= > >=`），算术/移位报
+  `operator ... is not supported for enum`；其他方法只允许 `.str()`。当前不支持
+  `as u8` 基类型、重复数值检查和 enum 与整数隐式互转。
+
 ### 模块与导入
 
 ```v
@@ -157,11 +193,12 @@ pub fn (q Point) sum() int {
   依赖字段暂不参与编译。
 - 模块目录内所有文件必须声明同一个模块名，否则报 mixed-module 诊断。同名模块只加载
   一次；加载栈检测循环，输出完整链路，例如 `main -> a -> b -> a`。
-- 跨模块只可见 `pub fn` 与 `pub struct`；未 `pub` 的函数/结构体分别报
-  `function ... is not pub`、`struct ... is not pub`。当前字段和方法随结构体可见，
-  `pub` 字段与 `pub` 方法尚未细分；模块级常量也未实现。
+- 跨模块可见 `pub fn`、`pub struct`、`pub const`、`pub type` 与 `pub enum`；未 `pub` 的
+  函数/结构体/常量/类型/enum 分别报 `is not pub`。字段和方法随结构体可见，`pub`
+  字段与 `pub` 方法尚未细分。
 - 所有声明在合并 AST 时限定为 `<module>.<name>`（`main` 保持裸名）；类型注解、
-  结构体字面量、方法接收者、`S.new()`、自动 `.str()` 与结构体方法一起改写。
+  结构体字面量、方法接收者、`S.new()`、自动 `.str()`、`foo.CONST`、`foo.Type`、
+  `foo.Color.member` 与结构体方法一起改写。
   C 后端把限定名中的 `.` 换成 `__` 生成合法 C 标识符，因此 `foo.bar` 与
   `foo_bar` 不会冲突。
 - 只有已导入别名后的 `alias.member(` 才按模块函数调用解析；普通 `obj.method()`
@@ -321,8 +358,8 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 40 | `containers`、`typed`、`methods`、`auto_methods`、`arrays`、`strings` 各跑优化开关；28 个诊断用例；Linux/Windows 的 TCC/gcc 均 40/40 |
-| `make test-modules` | 32 | 10 个模块成功用例在优化开/关下运行；12 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 32/32 |
+| `make test-c-only` | 60 | 9 个成功用例各跑优化开关；42 个诊断用例；Linux/Windows 的 TCC/gcc 均 60/60 |
+| `make test-modules` | 36 | 11 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 36/36 |
 
 C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 map `for-in`、
 `delete`/`keys()`/`values()`，`typed.v` 覆盖结构体容器字段、类型化零值声明和字符串 `for-in`，`methods.v` 覆盖
@@ -330,11 +367,14 @@ C-only 用例在 `tests/c_only/`：`containers.v` 覆盖 map/切片/数组与 ma
 显式 `str` 覆盖、嵌套自动 `str`、类型级/实例级 `new`、自动 `del` 清零与显式覆盖，
 `arrays.v` 覆盖 `[]T{}`/`<<`/固定数组/嵌套固定数组/`sort()`/`sorted()`/移位；
 `strings.v` 覆盖 `$name`/`${expr}`/`\$` 与 11 个字符串方法的成功路径和边界；
-`err_*.v/.err` 锁定语义诊断文本。
+`decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
+`decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
+`decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
+别名的 struct 方法；`diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
-`str`、限定类型数组、跨文件结构体、传递导入与零值结构体；失败用例用 `expect.err`
-锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体、入口模块、
+`str`、限定类型数组、跨文件结构体、传递导入、零值结构体与 `pub const/type/enum`；失败用例用 `expect.err`
+锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、入口模块、
 重复声明、`v.mod` 缺失/空名与未导入类型。`tests/run_module_tests.py` 对成功用例跑
 优化开/关两种生成模式，并分别用 TCC/GCC 编译执行。

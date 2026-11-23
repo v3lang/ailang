@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 40/40、模块 32/32**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 60/60、模块 36/36**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -236,12 +236,20 @@ for i, x in s {
   `.new()` 有显式版本时调用显式方法（类型级调用传入新建零值对象），否则零参数生成
   零值对象；`.del()` 只接受 `mut` 接收者，把字段重置为零值，不释放 C 分配、不递归
   清理嵌套对象。`.new()` / `.del()` 不会被隐式触发。
+- 声明：`const` 进入 `const_exprs`，`sem` 拒绝用户函数调用/普通变量引用并按依赖拓扑
+  排序、推断类型；`CGen` 生成 `static Value` 与 `init_consts()`。`type Name = Existing`
+  由 `resolve_type()` 递归展开数组/固定数组/map/别名链，`sem.norm()` 与 CGen 统一
+  规范化字段、参数、返回和方法接收者；别名不产生新 C 类型。`enum` 用
+  `200 + enum_id` 标签区，`v_enum` 保存成员整数，`g_enum_str` 分派成员名；打印、
+  `str`、容器元素与 map 数值键均输出成员名，零值取首成员，只允许同类型比较和
+  `.str()`。前向别名、enum 基类型、重复数值检查与 enum/整数互转尚未实现。
 - 模块：每个文件可声明 `module foo`；`import foo` 默认别名 `foo`，`import foo.bar`
   默认别名 `bar`，`as` 可覆盖。查找根为项目根/入口目录下的 `<module>/*.v` 或
   `modules/<module>/*.v`，也支持单文件 `<module>.v`；`v.mod` 最近祖先目录为项目根，
   存在时聚合根目录 `.v` 为 `main`。模块目录必须同名，循环导入输出完整链路；
-  跨模块只导出 `pub fn` / `pub struct`。限定名在合并 AST 中统一为 `foo.name`，
-  C 侧把点号替换为 `__`。字段/方法的 `pub` 细分、模块常量和依赖字段尚未实现。
+  跨模块导出 `pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum`。
+  限定名在合并 AST 中统一为 `foo.name`，C 侧把点号替换为 `__`。字段/方法的 `pub`
+  细分与依赖字段尚未实现。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
@@ -300,16 +308,16 @@ TCC=/tmp/tcc-install/bin/tcc python3 tests/run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: /tmp/tcc-install/bin/tcc)
 
 TCC=/tmp/tcc-install/bin/tcc python3 tests/run_c_only_tests.py
-# 40 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
+# 60 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
 
 python3 tests/run_c_only_tests.py --cc gcc
-# 40 passed, 0 failed (compiler: gcc)
+# 60 passed, 0 failed (compiler: gcc)
 
 PATH=/tmp/tcc-install/bin:$PATH python3 tests/run_module_tests.py
-# 32 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
+# 36 passed, 0 failed (compiler: /tmp/tcc-install/bin/tcc)
 
 python3 tests/run_module_tests.py --cc gcc
-# 32 passed, 0 failed (compiler: gcc)
+# 36 passed, 0 failed (compiler: gcc)
 ```
 
 ```powershell
@@ -329,16 +337,16 @@ python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py
-# 40 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 60 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py --cc gcc
-# 40 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 60 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
-# 32 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 36 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_module_tests.py --cc gcc
-# 32 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 36 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -351,8 +359,8 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 40/40（含字符串插值与 11 个字符串
-方法）；模块专项四工具链均为 32/32（10 个成功用例 × 优化开关 + 12 个诊断）。
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 60/60（含字符串插值、11 个字符串
+方法及 `const`/`type`/`enum`）；模块专项四工具链均为 36/36（11 个成功用例 × 优化开关 + 14 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
@@ -367,14 +375,14 @@ TCC 与 GCC 下均为 7/7；C-only 四工具链均为 40/40（含字符串插值
    `&S` 指针接收者、同名多签名重载、方法表达式、接口方法和可见性，`push`/`len`
    方法名与内建成员语法冲突。自动 `.del()` 只做字段清零，不是析构函数；自动
    `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段/方法、
-   模块级常量、`v.mod` 依赖字段与增量编译。
+   `v.mod` 依赖字段与增量编译。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。
 5. **`sdump()` 是空操作**：C 后端不生成 schema 表；当前只保证不报错，不保证输出。
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的
    `VMSG_*` 输出；编译期错误走 `messages.inc`。消息数量仍比解释器少。
 7. **模块只覆盖 C/TCC 首版**：支持模块查找根、`module`/`import`/`pub`/`v.mod`、
-   别名、循环检测与限定名改写；尚无 `pub` 字段/方法、模块级常量、`v.mod` 依赖/
-   锁文件、增量编译和跨模块常量折叠。解释器、AOT、`vgen` 不跟随模块语法。
+   别名、循环检测与限定名改写，并导出 `pub const/type/enum`；尚无 `pub` 字段/方法、
+   `v.mod` 依赖/锁文件、增量编译和跨模块常量折叠。解释器、AOT、`vgen` 不跟随模块语法。
 8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows
    能通过 23/23 的关键修复。
@@ -392,7 +400,7 @@ TCC 与 GCC 下均为 7/7；C-only 四工具链均为 40/40（含字符串插值
 2. **把 TCC 纳入 CI 矩阵**：Linux `tcc` 与 Windows `tcc.exe` 各一条，避免只靠 gcc 验证。
 3. **扩展 vlang IR 优化层**：在现有常量折叠/传播/死代码删除之上，加 CFG/SSA、内联、
    循环不变量外提；TCC 仍做最后的代码生成。
-4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；模块补 `pub` 字段/方法、模块常量与 `v.mod` 依赖；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
+4. **C-only 能力继续收口**：字符串补 `$obj.field` 简写、`last_index`/`trim_left`/`trim_right` 等常用方法；声明侧补前向别名、enum 基类型与重复数值检查；模块补 `pub` 字段/方法与 `v.mod` 依赖；再把 `sem.py` 的检查回填解释器/AOT/vgen，最后晋级共享子集。
 5. **运行时分层**：先把 `Value`/`Arr`/字符串提取成独立 C 运行时文件，再引入请求级 arena；为 P3 GC 留接口。
 6. **接 C FFI 的第一块**：用 `sqlite3` 或 `getaddrinfo` 做一个最小 hosted 示例，验证“生成 C + 链接系统库”这条链路。
 7. **与 roadmap P2 对齐**：模块、类型系统、hosted ABI 进入 P2；在完成前不要宣称“全栈可用”。
@@ -402,7 +410,7 @@ TCC 与 GCC 下均为 7/7；C-only 四工具链均为 40/40（含字符串插值
 `roadmap.md` 的 P2 把 hosted 后端列为“类型系统 + 后端”阶段。当前完成的是
 “共享前端 → C99 → TCC 默认”的最小闭环，属于 P2 的入口，不是 P2 完成。P2 仍需要：
 
-- 模块化前端与符号表：C/TCC 首版已完成模块发现、`v.mod`、可见性与 AST 合并；P2 继续补 `pub` 字段/方法、模块常量和依赖；
+- 模块化前端与符号表：C/TCC 首版已完成模块发现、`v.mod`、可见性与 AST 合并，并导出 `pub const/type/enum`；P2 继续补 `pub` 字段/方法与依赖；
 - 真正的类型检查（参数、返回、字段、数组元素）；
 - hosted ABI 与 C FFI；
 - 运行时 arena/GC 接口；

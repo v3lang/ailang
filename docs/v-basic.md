@@ -1,8 +1,8 @@
 # V 语言语法（vlang 当前开发版 v0.1.9-dev）
 
 这份文档描述 `vlang` 真正支持的那部分 V 语法。未列出的部分（泛型、接口、`or {}`、
-`?`/`!T`、闭包、枚举、`match`……）一律不支持，写了会报错。模块系统只在 C/TCC
-后端可用，并在第 1.1 节单独标注。
+`?`/`!T`、闭包、`match`……）一律不支持，写了会报错。模块与 `const`/`type`/`enum`
+只在 C/TCC 后端可用，并在第 1.1、1.2 节单独标注。
 
 文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、C/TCC、Legacy AOT、`vgen` 对同一写法必须一致。
 
@@ -31,12 +31,47 @@ fn main() {
 - `import foo` 默认别名 `foo`；`import foo.bar` 默认别名 `bar`；`as` 可改别名。
 - 项目根是入口文件最近的 `v.mod` 祖先目录；没有 `v.mod` 时以入口目录为根。模块
   位于 `<root>/<module>/*.v` 或 `<root>/modules/<module>/*.v`。
-- 跨模块调用只能看见 `pub fn` 与 `pub struct`。结构体方法、结构体字面量、限定类型
-  （如 `[]foo.Point`）与自动 `.str()` 都可用。
+- 跨模块调用只能看见 `pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum`。
+  结构体方法、结构体字面量、限定类型（如 `[]foo.Point`）、自动 `.str()`、
+  `foo.CONST`、`foo.Type` 与 `foo.Color.member` 都可用。
 - 有 `v.mod` 时，根目录所有 `.v` 都属于 `main`；没有 `v.mod` 时只编译入口文件。
   循环导入、缺失模块、同一目录混合模块名会报错。
 - 这是 C-only 语法；解释器、Legacy AOT、`vgen` 不支持。示例项目见
   `examples/modules/`，回归见 `python tests/run_module_tests.py`。
+
+### 1.2 常量、类型别名与枚举（C/TCC 后端）
+
+```v
+type Count = int
+
+enum Color {
+	red
+	green = 5
+	blue
+}
+
+const (
+	BASE = 10
+	NEXT = BASE + 1
+	RED = Color.red
+)
+
+fn main() {
+	println(NEXT)
+	println(RED)
+	println(int(Color.green))
+}
+```
+
+- `const` 可单条或 `const (...)` 成组声明；名字不可重新赋值/自增。值由表达式推断，
+  可用字面量、数组/map、结构体字面量、enum 成员和其他常量，支持算术/比较/逻辑/
+  字符串拼接与内建转换；不能调用用户函数或引用普通变量，依赖成环会报错。
+- `type Name = Existing` 是透明别名，可指向标量、struct、enum、容器或其他别名；
+  别名必须在使用前声明。别名可用于变量、参数、返回类型、结构体字段与容器元素。
+- `enum Name { a, b = 5, c }` 成员默认从 0 递增，显式值必须是整数。`Color.red` 是
+  enum 值；打印、`str(e)`、`e.str()` 输出成员名，`int(e)` 输出成员整数。enum 零值
+  取首成员，只支持同类型比较，不支持算术。
+- 这也是 C-only 语法；共享子集没有 `const`/`type`/`enum`。
 
 ## 2. 函数
 
@@ -181,7 +216,7 @@ x off 0 type 0
 y off 8 type 0
 ```
 
-type 取值：`0` int、`1` string、`2` bool、`>=100` 嵌套结构体 `100 + id`。
+type 取值：`0` int、`1` string、`2` bool、`>=100` 嵌套结构体 `100 + id`；C-only enum 使用 `200 + enum_id`。
 
 ## 5. 运算符
 
@@ -371,10 +406,10 @@ fn first_byte(s string) int {
 ## 10. 与真实 V 的差距
 
 这是 vlang 共享子集（解释器 / Legacy AOT / `vgen`）当前支持的最小切片，刻意保留的差异；
-C/TCC 后端另有 `map`、切片、`for-in`、结构体方法、字符串方法与模块，见
-[docs/status.md](status.md)。
+C/TCC 后端另有 `map`、切片、`for-in`、结构体方法、字符串方法、`const`/`type`/`enum`
+与模块，见 [docs/status.md](status.md)。
 
-- 共享子集没有映射、枚举、接口、泛型、模块、`import`；数组与结构体只有上面列出的最小能力。
+- 共享子集没有映射、枚举、常量、类型别名、接口、泛型、模块、`import`；数组与结构体只有上面列出的最小能力。
 - 整数类型只有 `i8/i16/i32/i64/u8/u16/u32/u64` 与 `int` 的基本转换和算术；浮点只有 `f32/f64`，没有超越/科学函数，也没有 `x i8 = 1` 这类带初值的静态类型标注（无初值的 `x i8` 已支持）。
 - 共享子集没有字符串方法（`.len` 是唯一属性），没有 `strconv`、`os`、`time` 等标准库。
 - 共享子集没有 `?`/`!`、`or {}`、`defer`、`match`、`unsafe`、闭包、方法。
