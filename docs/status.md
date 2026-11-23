@@ -422,7 +422,7 @@ fn main() {
 | `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 78 | 11 个成功用例各跑优化开关；56 个诊断用例；Linux/Windows 的 TCC/gcc 均 78/78 |
+| `make test-c-only` | 86 | 12 个成功用例各跑优化开关；62 个诊断用例；Linux/Windows 的 TCC/gcc 均 86/86 |
 | `make test-modules` | 38 | 12 个模块成功用例在优化开/关下运行；14 个加载/可见性/`v.mod` 诊断；Linux/Windows 的 TCC/gcc 均 38/38 |
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
@@ -438,7 +438,10 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 `declarations/decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
 `declarations/decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
 别名的 struct 方法；`control_flow/defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
-结束与显式 return 路径，以及 assert 成功路径；`diag_*.v/.err` 锁定语义诊断文本。
+结束与显式 return 路径，以及 assert 成功路径；`control_flow/optionals.v` 覆盖
+`?int` / `!int` 返回、`error('msg')`、`?` / `!` 传播与单表达式 `or {}` 的成功/失败
+分支，`diag_opt_*.v/.err` 锁定可选参数/字段、传播前缀、回退类型与普通函数返回
+错误；`diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动

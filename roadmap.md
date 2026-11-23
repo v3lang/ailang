@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 78 项 + 模块 38 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -20,12 +20,12 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut` 接收者、自动 `str/new/del`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测 | 无接口、无 sum type、无泛型、无闭包、无 `?T`/`!T`/`or`；`defer` 仅函数体顶层，不支持块级/条件 defer；`assert` 无源位置；方法无指针接收者、同名多签名重载、可见性；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；模块无 `pub` 字段/方法、依赖字段 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut` 接收者、自动 `str/new/del`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、`?T`/`!T` 首批可选返回与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测 | 无接口、无 sum type、无泛型、无闭包、可选参数/字段、`err` 绑定与多语句 `or` 未实现；`defer` 仅函数体顶层，不支持块级/条件 defer；`assert` 无源位置；方法无指针接收者、同名多签名重载、可见性；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；模块无 `pub` 字段/方法、依赖字段 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无可见性 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 78 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 78 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 86 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -349,14 +349,14 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - [x] C-only 语义层：作用域、重复声明、调用参数、条件 bool、索引/赋值类型
 - [x] 诊断目录：`messages.inc` + `crt/messages.h`，无内联错误文案
 - [x] IR 第一版：表达式三地址、常量折叠/传播、死分支、不可达删除
-- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 78、模块 38
+- [x] 回归：解释器 20、功能 11、C 23、IR 7、C-only 86、模块 38
 - [x] 平台验证：Windows TCC 0.9.27 / GCC 15.2；Linux TCC 0.9.28rc / gcc 11.4
 - [x] 文档：README、CHANGELOG、DESIGN、status、tcc-backend、platforms、i18n
 
 证据：`d7b0166` map 键序、`06c48d1` map 删除/视图、`338d5f9` 数组批次、
 `05be280` Linux 复验、`df58614` 字符串插值/方法、`6f40a50` 顶层声明、`df5327f` `match`、
 `16d1a50` 原始字符串与 `$obj.field`、`4a86946` `defer`/`assert`；
-Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 78/78，模块均为 38/38。
+Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38。
 
 ## 5.3 版本检查清单
 
@@ -372,7 +372,8 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 78/78，模块均为 38/38�
 - [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
 - [x] 原始字符串、`$obj.field` 插值简写（C/TCC，`16d1a50`，`tests/c_only/strings/strings.v`）
 - [x] `defer`、`assert`（C-only，`4a86946`，顶层 defer LIFO/返回值先求值、assert 退出码 2，C-only 78/78）
-- [ ] `?T` / `!T` / `or {}` / `?` / `!` 传播
+- [x] `?T` / `!T` 首批（C-only，`4b49de1`）：可选返回类型、`error('msg')`、`expr?` / `expr!` 传播、单表达式 `or {}` 回退；6 个诊断夹具，C-only 86/86
+- [ ] 完整可选类型：可选参数/字段、`err` 绑定、多语句 `or` 块、可选局部变量与容器元素
 - [ ] 完整类型检查：赋值兼容、返回路径、未使用变量/导入、span 行列
 - [ ] 方法补全：`&S` 指针接收者、方法可见性、方法值
 - [ ] 嵌套容器：`[]map[K]V`、`map[K][]V`、固定数组嵌套 map

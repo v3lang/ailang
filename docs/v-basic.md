@@ -1,8 +1,9 @@
 # V 语言语法（vlang 当前开发版 v0.1.9-dev）
 
-这份文档描述 `vlang` 真正支持的那部分 V 语法。未列出的部分（泛型、接口、`or {}`、
-`?`/`!T`、闭包……）一律不支持，写了会报错。模块、`const`/`type`/`enum` 与
-`match`、`defer`/`assert` 只在 C/TCC 后端可用，并在第 1.1–1.4 节单独标注。
+这份文档描述 `vlang` 真正支持的那部分 V 语法。未列出的部分（泛型、接口、完整
+`?T`/`!T` 可选类型、闭包……）一律不支持，写了会报错。模块、`const`/`type`/`enum` 与
+`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回只在 C/TCC 后端可用，并在第
+1.1–1.5 节单独标注。
 
 文档遵循 **One Policy Principle**：每种语法只给出 vlang 已实现的一种写法，不并列“等价但不同”的备选；解释器、C/TCC、Legacy AOT、`vgen` 对同一写法必须一致。
 
@@ -120,6 +121,38 @@ fn main() {
 - `assert cond` 的条件必须是 `bool`，可选消息必须是 `string`；失败时输出
   `vlang: assert failed`（有消息时带 `: <message>`）并以退出码 2 结束。
 - 这是 C-only 语法；共享子集没有 `defer`/`assert`。
+
+### 1.5 可选返回类型 `?T` / `!T`（C/TCC 后端）
+
+```v
+fn positive(n int) ?int {
+	if n <= 0 {
+		return error('not positive')
+	}
+	return n * 2
+}
+
+fn chain(n int) ?int {
+	x := positive(n)?
+	return x + 1
+}
+
+fn main() {
+	println(positive(3) or { -1 })
+	println(positive(-3) or { -1 })
+	println(chain(3) or { -2 })
+}
+```
+
+- `?T` / `!T` 目前只能用于函数或方法的返回类型；参数与结构体字段出现可选类型会报错。
+- `error('message')` 构造错误值，只能 `return` 给可选函数；在普通函数中返回错误会报错。
+- `expr?` 要求 `expr` 是 `?T`，`expr!` 要求 `expr` 是 `!T`，并且当前函数返回前缀
+  必须匹配；失败时直接把整个可选值 `return` 给调用者，成功时得到基类型值。
+- `expr or { fallback }` 在表达式内处理失败；首版 `fallback` 只能是单个表达式，类型
+  必须与可选基类型兼容，不能绑定 `err`。
+- 可选函数自然结束且没有返回值时返回 `missing return in optional function` 错误。
+- 运行期 `?T` 与 `!T` 使用同一个 `Opt` 表示；这是 C-only 语法，共享子集没有
+  `?`/`!`、`or {}`。
 
 ## 2. 函数
 
@@ -463,8 +496,8 @@ C/TCC 后端另有 `map`、切片、`for-in`、结构体方法、字符串插值
 - 共享子集没有映射、枚举、常量、类型别名、接口、泛型、模块、`import`；数组与结构体只有上面列出的最小能力。
 - 整数类型只有 `i8/i16/i32/i64/u8/u16/u32/u64` 与 `int` 的基本转换和算术；浮点只有 `f32/f64`，没有超越/科学函数，也没有 `x i8 = 1` 这类带初值的静态类型标注（无初值的 `x i8` 已支持）。
 - 共享子集没有字符串方法（`.len` 是唯一属性），没有 `strconv`、`os`、`time` 等标准库。
-- 共享子集没有 `?`/`!`、`or {}`、`unsafe`、闭包、方法；`match`、`defer`/`assert`
-  仅 C/TCC。
+- 共享子集没有 `?`/`!`、`or {}`、`unsafe`、闭包、方法；`?T`/`!T` 首批可选返回、
+  `match`、`defer`/`assert` 仅 C/TCC。
 - 共享子集的结构体没有位置初始化、方法；不能作为函数参数或返回值。
 - 共享子集的数组没有类型化字面量、`<<`、切片；`for x in arr` 仍未实现。
 - Windows 路径请用 `/`（如 `D:/vlang/out.txt`）或 `\\`。字符串里的 `\t`、`\n`

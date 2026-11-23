@@ -87,6 +87,9 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   defer 内，嵌套块中的 defer 会报错。
 - `assert cond` / `assert cond, 'message'`：条件必须是 `bool`，消息必须是 `string`；
   失败时输出 `vlang: assert failed[: message]` 并以退出码 2 结束。
+- 可选返回类型：`fn f() ?int` / `fn f() !int`；`return error('msg')` 构造失败，
+  `expr?` / `expr!` 把失败传给调用者，`expr or { fallback }` 就地回退（首版回退块
+  只接受单个表达式）。可选参数、可选结构体字段、`err` 绑定与多语句 `or` 块尚未实现。
 - 字符串方法：`.contains()`、`.starts_with()`、`.ends_with()`、`.to_upper()`、
   `.to_lower()`、`.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、
   `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
@@ -194,10 +197,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 78/78；模块 38/38 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 86/86；模块 38/38 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 78/78、模块 38/38 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 86/86、模块 38/38 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -290,7 +293,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项（含 `match`、`defer`/`assert`）78/78，模块专项 38/38（均为 TCC 与 GCC）。限制（无 GC、模块仅
+专项（含 `match`、`defer`/`assert`、可选返回）86/86，模块专项 38/38（均为 TCC 与 GCC）。限制（无 GC、模块仅
 C/TCC 首版、类型检查弱、`sdump` 空操作）和 P2 对齐见
 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
@@ -396,7 +399,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 78/78、模块 38/38。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 86/86、模块 38/38。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -411,7 +414,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 78 项（11 个成功用例 × 优化开关 + 56 个诊断用例；先检查诊断目录）
+make test-c-only # C-only 86 项（11 个成功用例 × 优化开关 + 56 个诊断用例；先检查诊断目录）
 make test-modules # 模块 38 项（12 个成功用例 × 优化开关 + 14 个加载/可见性诊断）
 ./build_win.sh   # 交叉构建 bin/v001.exe
 ./tests/run_tests.sh
@@ -431,7 +434,7 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 78 passed；11 个成功用例 × 优化开关 + 56 个诊断用例
+# 86 passed；12 个成功用例 × 优化开关 + 62 个诊断用例
 
 python tests\run_module_tests.py
 # 38 passed；12 个成功用例 × 优化开关 + 14 个模块诊断

@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 78/78、模块 38/38**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、模块与 `v.mod`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 86/86、模块 38/38**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -252,6 +252,15 @@ for i, x in s {
   存入 `v_ret_<uid>`，跑完 defer 再返回。`assert` 生成 `v_truth` 检查与
   `v_assert_fail` 调用，失败退出码 2；defer 内控制流由 `sem.in_defer` 拒绝。
   块级 defer、条件 defer、assert 源位置尚未实现。
+- `?T` / `!T`：类型注解保留前缀并递归解析基类型；首版只允许函数/方法返回，
+  `sem` 拒绝可选参数与结构体字段。`error('msg')` 生成 `v_error`（`T_ERR=6`），
+  可选值用 `Opt { ok, val, err }`（`T_OPT=5`），成功/失败分别由 `v_opt_ok` /
+  `v_opt_err` 包装。`expr?` / `expr!` 由 `propagate` 先检查 `ok`，失败时原样返回，
+  成功时取出 `val`；`expr or { fallback }` 生成 `opt_val` / `opt_item` 局部值并按
+  `ok` 选择，首版回退块仅支持单表达式。可选函数中的普通 `return` 包成
+  `v_opt_ok`，`return error(...)` 包成 `v_opt_err`，自然结束返回
+  `VMSG_OPT_MISSING_RETURN`。`?` 与 `!` 共用运行期表示，`err` 绑定、多语句 `or`
+  块、可选局部变量/容器元素尚未实现。
 - 模块：每个文件可声明 `module foo`；`import foo` 默认别名 `foo`，`import foo.bar`
   默认别名 `bar`，`as` 可覆盖。查找根为项目根/入口目录下的 `<module>/*.v` 或
   `modules/<module>/*.v`，也支持单文件 `<module>.v`；`v.mod` 最近祖先目录为项目根，
@@ -368,7 +377,7 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 四工具链均为 78/78（含字符串插值、11 个字符串
+TCC 与 GCC 下均为 7/7；C-only 四工具链均为 86/86（含字符串插值、11 个字符串
 方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`）；模块专项四工具链均为 38/38（12 个成功用例 × 优化开关 + 14 个诊断）。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

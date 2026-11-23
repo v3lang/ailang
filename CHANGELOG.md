@@ -95,6 +95,15 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.1.9-dev
   与 `VMSG_ASSERT_FAILED`，失败输出 `vlang: assert failed[: message]` 并退出 2；
   IR 在 defer 前后清空常量环境。新增 `defer_assert.v` 与 4 个诊断，
   C-only 回归升至 78 项（11 个成功用例 × 优化开关 + 56 个诊断用例）。
+- **C-only `?T` / `!T` 首批**：函数/方法返回类型支持 `?T` / `!T`，`error('msg')`
+  构造失败值，`expr?` / `expr!` 向匹配前缀的调用者传播，`expr or { fallback }`
+  用单个表达式就地回退。`sem` 拆分可选前缀、拒绝可选参数/结构体字段、检查传播
+  前缀与回退类型；CGen 用 `Opt { ok, val, err }`（`T_OPT=5`）与 `v_error`
+  （`T_ERR=6`）统一运行期表示，可选函数普通 `return` 包 `v_opt_ok`、错误返回包
+  `v_opt_err`，自然结束返回 `missing return in optional function`。修复 `println`
+  等内建参数被提前求值导致 `or {}` 副作用重复执行的问题。新增
+  `control_flow/optionals.v` 与 6 个诊断夹具，C-only 回归升至 86 项
+  （12 个成功用例 × 优化开关 + 62 个诊断用例），TCC 与 GCC 均 86/86。
 - **原始字符串与 `$obj.field` 插值简写**：新增 `r'...'` / `r"..."`，不做转义和
   插值；`$name` 后可跟 `.field` 链（如 `$p.x`、`$math.Color.red`），`$arr[i]` 仍需
   `${...}`。`tests/c_only/strings/strings.v` 已覆盖原始字符串保留 `\n`/`$` 字面与字段链输出。
