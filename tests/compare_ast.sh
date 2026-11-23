@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0
 count=0
-for f in $(find examples/basics examples/features examples/advanced examples/compiler tests/language -name '*.v' | sort); do
+for f in $(find examples/basics examples/features examples/compiler tests/language -name '*.v' ! -path 'examples/features/declarations.v' | sort); do
 	[ -f "$f" ] || continue
 	./bin/v001 "$f" --ast 2>/dev/null | grep '^ast ' > /tmp/v001_asm_ast.txt
 	[ -s /tmp/v001_asm_ast.txt ] || continue

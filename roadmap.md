@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，172 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项）
+> 基线：vlang `v0.1.8` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、`?T`/`!T` 首批可选返回、C-only 模块与 `v.mod` 阶段（v0.1.9-dev，2026-11-23，173 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-23
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -25,7 +25,7 @@
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、172 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、173 项 + C 23 项 + IR 7 项 + C-only 86 项 + 模块 38 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -65,7 +65,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 工具链 | shell 脚本 | `v run/build/test/fmt/vet/doc`、`v new` | 日常开发 | P0 |
 | 包管理 | 无 | `v.mod`、本地/远程依赖、锁文件、semver | 复用生态 | P1 |
 | 诊断/LSP/调试 | 文本错误 | 带 span 的诊断、JSON 诊断、LSP、DWARF/gdb | 开发效率 | P1 |
-| 测试/CI | 172 项小用例 + C 23 + IR 7 + C-only 86 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
+| 测试/CI | 173 项小用例 + C 23 + IR 7 + C-only 86 + 模块 38 | 单元/集成/E2E、长跑、模糊、性能、CI 矩阵 | 发布质量 | P0 |
 | 部署 | 单文件 ELF/PE | 单二进制、graceful shutdown、日志、健康检查、Docker | 上线 | P0 |
 | 安全/性能 | 未系统化 | 边界检查、SQL 注入/XSS/CSRF 防护、压测、soak | 生产可用 | P0 |
 
@@ -140,7 +140,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 工作包：
 
 - 固定 V 0.5.2 `7647ce1` 为对照基线，记录官方编译器安装与运行方式。
-- 建 `tests/conformance/`：语言、运行时、标准库、工具链四类语料；先收录当前 172 项。
+- 建 `tests/conformance/`：语言、运行时、标准库、工具链四类语料；先收录当前 173 项。
 - 写 ADR：hosted 后端、共享前端、GC 方案、平台优先级、非目标。
 - 重构前端目录：抽出 `front/`（lexer/parser/AST/span），解释器先接入。
 - CI：Linux x86-64 必跑；Windows 必跑；BSD/macOS 先做构建冒烟。
@@ -148,7 +148,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 
 验收：
 
-- `make test` 仍为 172/172。
+- `make test` 仍为 173/173。
 - 同一份 AST 能被解释器消费；`vc.py`/`vgen` 至少共用词法层。
 - CI 能在 PR 上跑 Linux+Windows。
 
@@ -541,7 +541,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38�
 
 **第 1 周：冻结基线**
 
-- 建 `tests/conformance/`，把现有 172 项 + C/TCC 23 项纳入；记录官方 V 0.5.2 的安装/运行命令。
+- 建 `tests/conformance/`，把现有 173 项 + C/TCC 23 项纳入；记录官方 V 0.5.2 的安装/运行命令。
 - 写 `docs/status.md`：按第 3 节表格标 `todo/partial/done`，明确 C/TCC 是默认后端。
 - 记录当前四端差异清单（解释器/C-TCC/AOT/vgen）。
 - 固化 `vcc --release` 的 clang/gcc 优先策略，并把 Windows `third/tcc` 的获取步骤写进脚本/README。
@@ -556,7 +556,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38�
 **第 3 周：前端重构**
 
 - 抽出 `front/`：lexer/parser/AST/span；解释器接入。
-- 为错误加文件/行/列；保持 172 项 + C 23 项全绿。
+- 为错误加文件/行/列；保持 173 项 + C 23 项全绿。
 - 加一个“同一 AST 两种消费者”的冒烟测试。
 
 **第 4 周：第一个纵切**
@@ -568,7 +568,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38�
 
 30 天验收：
 
-- 172 项 + C/TCC 23 项仍全绿；
+- 173 项 + C/TCC 23 项仍全绿；
 - 出现第一个多文件示例；
 - 四份 ADR 定稿；
 - `tests/conformance/` 有可执行入口；
@@ -579,7 +579,7 @@ Windows TCC/GCC 与 Linux TCC/gcc 的 C-only 均为 86/86，模块均为 38/38�
 
 | 指标 | 起点 | v0.4 目标 | v1.0 目标 |
 |---|---:|---:|---:|
-| 总回归用例 | 172 + 23 C/TCC + 7 IR + 60 C-only + 36 模块 | ≥ 1,000 | ≥ 3,000 |
+| 总回归用例 | 173 + 23 C/TCC + 7 IR + 86 C-only + 38 模块 | ≥ 1,000 | ≥ 3,000 |
 | C/TCC 默认后端通过率 | 23/23 | 100% 常用面 | 100% 常用面 |
 | release 产物体积（fib） | 46,080 B（fib32，Windows GCC 15.2） | 基准化 | 持续下降 |
 | fib release 运行时间 | 95 ms（解释器 1,331 ms，约 14×） | 基准化 | 优于解释器 10× |

@@ -197,7 +197,7 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 172 项回归；C 后端 23/23；IR 7/7；C-only 86/86；模块 38/38 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 86/86；模块 38/38 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
 | Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 86/86、模块 38/38 |
@@ -393,8 +393,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
   `write_file`/`append_file`、Windows argv；AOT 后端也补上了数组/结构体/文件 IO。
   `map`、数组增强、切片、`for-in`、结构体方法、模块系统目前是 C-only 阶段，旧端未实现。
 - 里程碑 2（V 写词法器）：`examples/compiler/vlex.v` 用纯 V 实现与汇编版一致的词法规则，
-  `tests/compare_tokens.sh` 对 `examples/basics`、`examples/features`、`examples/advanced`、
-  `examples/compiler` 与 `tests/language` 下的全部源码逐字节比对 `--tokens` 输出（当前 34 个文件全部一致）。
+  `tests/compare_tokens.sh` 对 `examples/basics`、`examples/features`、
+  `examples/compiler` 与 `tests/language` 下的全部源码逐字节比对 `--tokens` 输出（当前 35 个文件全部一致）。
 - 词法器已能通过 Legacy AOT 编译：`./vlib/compiler/vcc-asm.sh examples/compiler/vlex.v bin/vlex`。
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
@@ -411,7 +411,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ## 测试
 
 ```sh
-make test        # 解释器 20 + AOT 25 + token 34 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 172
+make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
 make test-c-only # C-only 86 项（11 个成功用例 × 优化开关 + 56 个诊断用例；先检查诊断目录）

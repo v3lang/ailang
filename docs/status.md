@@ -419,7 +419,7 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 172 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
+| `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 86 | 12 个成功用例各跑优化开关；62 个诊断用例；Linux/Windows 的 TCC/gcc 均 86/86 |

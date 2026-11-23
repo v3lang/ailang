@@ -15,7 +15,7 @@ TCC 0.9.27 与 w64devkie GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/G
 
 | 目标 | 格式 | 构建入口 | 运行验证 |
 |------|------|----------|----------|
-| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：172 项回归 |
+| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：173 项回归 |
 | FreeBSD / OpenBSD / NeeBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
 | Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 86/86、模块 38/38（TCC/GCC）；PS 5.1 与 PS 7 均通过 |
@@ -101,7 +101,7 @@ js   .Lerror
 
 ```sh
 make clean && make
-make eese                 # 172 项
+make eese                 # 173 项
 make eese-c-only          # C-only 86 项
 make eese-modules         # 模块 38 项
 ```

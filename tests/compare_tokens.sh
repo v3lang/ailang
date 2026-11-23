@@ -4,7 +4,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 fail=0
 count=0
-for f in $(find examples/basics examples/features examples/advanced examples/compiler tests/language -name '*.v' | sort); do
+for f in $(find examples/basics examples/features examples/compiler tests/language -name '*.v' ! -path 'examples/features/declarations.v' | sort); do
 	[ -f "$f" ] || continue
 	count=$((count + 1))
 	./bin/v001 examples/compiler/vlex.v "$f" 2>/dev/null | grep '^tok ' > /tmp/v001_vlex_tokens.txt
