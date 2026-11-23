@@ -139,6 +139,49 @@ static char *v_float_text(double x) {
  * maps and nested fields. */
 static Value (*g_struct_str)(long long sid, Value v);
 
+static Value v_to_str(Value v);
+
+typedef struct MapSortItem {
+    MapEntry *entry;
+    char *key;
+    char *val;
+    long long slot;
+} MapSortItem;
+
+static int v_map_sort_cmp(const void *pa, const void *pb) {
+    const MapSortItem *a = (const MapSortItem *)pa;
+    const MapSortItem *b = (const MapSortItem *)pb;
+    int c = strcmp(a->key, b->key);
+    if (c) return c;
+    c = strcmp(a->val, b->val);
+    if (c) return c;
+    if (a->slot < b->slot) return -1;
+    if (a->slot > b->slot) return 1;
+    return 0;
+}
+
+static MapSortItem *v_map_sorted(Map *m, long long *count) {
+    MapSortItem *items;
+    long long i, n = 0;
+    if (!m || m->len == 0) {
+        *count = 0;
+        return NULL;
+    }
+    items = (MapSortItem *)malloc((size_t)m->len * sizeof(MapSortItem));
+    if (!items) v_die(VMSG_OOM);
+    for (i = 0; i < m->cap; i++) {
+        if (!m->entries[i].used) continue;
+        items[n].entry = &m->entries[i];
+        items[n].key = (char *)v_to_str(m->entries[i].key).u.p;
+        items[n].val = (char *)v_to_str(m->entries[i].val).u.p;
+        items[n].slot = i;
+        n++;
+    }
+    qsort(items, (size_t)n, sizeof(MapSortItem), v_map_sort_cmp);
+    *count = n;
+    return items;
+}
+
 static Value v_to_str(Value v) {
     if (v.tag == 1) return v;
     if (v.tag == 2) return v_str(v.u.i ? "true" : "false");
@@ -178,29 +221,31 @@ static Value v_to_str(Value v) {
         Map *m = (Map *)v.u.p;
         if (!m || m->len == 0) return v_str("{}");
         {
-            long long i;
+            long long i, n = 0;
             int first = 1;
             char *out = v_strdup("{");
-            for (i = 0; i < m->cap; i++) {
-                MapEntry *e = &m->entries[i];
-                Value ks, vs;
-                const char *ksi, *vsi;
-                char *n;
-                if (!e->used) continue;
-                ks = v_to_str(e->key);
-                vs = v_to_str(e->val);
-                ksi = (const char *)ks.u.p;
-                vsi = (const char *)vs.u.p;
-                n = (char *)malloc(strlen(out) + strlen(ksi) + strlen(vsi) + 5);
-                if (!n) v_die(VMSG_OOM);
-                strcpy(n, out);
-                if (!first) strcat(n, ", ");
+            MapSortItem *items = v_map_sorted(m, &n);
+            for (i = 0; i < n; i++) {
+                const char *ksi = items[i].key;
+                const char *vsi = items[i].val;
+                char *s;
+                if (!first) {
+                    s = (char *)malloc(strlen(out) + 3);
+                    if (!s) v_die(VMSG_OOM);
+                    strcpy(s, out);
+                    strcat(s, ", ");
+                    out = s;
+                }
                 first = 0;
-                strcat(n, ksi);
-                strcat(n, ": ");
-                strcat(n, vsi);
-                out = n;
+                s = (char *)malloc(strlen(out) + strlen(ksi) + strlen(vsi) + 4);
+                if (!s) v_die(VMSG_OOM);
+                strcpy(s, out);
+                strcat(s, ksi);
+                strcat(s, ": ");
+                strcat(s, vsi);
+                out = s;
             }
+            free(items);
             {
                 char *closed = (char *)malloc(strlen(out) + 2);
                 if (!closed) v_die(VMSG_OOM);
@@ -582,18 +627,19 @@ static void v_print_value(Value v, FILE *f) {
         fputc(']', f);
     } else if (v.tag == 4 && v.u.p) {
         Map *m = (Map *)v.u.p;
-        long long i;
+        long long i, n = 0;
         int first = 1;
+        MapSortItem *items = v_map_sorted(m, &n);
         fputc('{', f);
-        for (i = 0; i < m->cap; i++) {
-            if (!m->entries[i].used) continue;
+        for (i = 0; i < n; i++) {
             if (!first) fputs(", ", f);
             first = 0;
-            v_print_value(m->entries[i].key, f);
+            fputs(items[i].key, f);
             fputs(": ", f);
-            v_print_value(m->entries[i].val, f);
+            fputs(items[i].val, f);
         }
         fputc('}', f);
+        free(items);
     } else if (v.tag >= 100) {
         if (g_struct_str) {
             Value s = g_struct_str(v.tag - 100, v);

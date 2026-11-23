@@ -48,5 +48,7 @@ true
 plain
 true
 [z, P:Ann, Plain{name: , age: 0, tags: []}]
+{a: P:Ann, b: Plain{name: , age: 0, tags: []}}
+{a: P:Ann, b: Plain{name: , age: 0, tags: []}}
 path
 P:AnnPlain{name: , age: 0, tags: []}

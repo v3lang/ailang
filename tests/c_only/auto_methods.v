@@ -185,6 +185,10 @@ fn main() {
 	more.push(q)
 	println(more)
 
+	mixed := {'b': q, 'a': p}
+	println(mixed)
+	println(str(mixed))
+
 	write_file(Name{text: 'auto_methods.path'}, 'path')
 	println(read_file(Name{text: 'auto_methods.path'}))
 	write_file('auto_methods.tmp', p)

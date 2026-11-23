@@ -41,4 +41,8 @@ fn main() {
 	names := {'x': 'one', 'y': 'two'}
 	println(names['nope'])
 	println(names.len)
+
+	back := {'b': 'B', 'a': 'A'}
+	println(back)
+	println(str(back))
 }
