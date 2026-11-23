@@ -141,6 +141,12 @@ static Value (*g_struct_str)(long long sid, Value v);
 
 static Value v_to_str(Value v);
 
+typedef struct MapKeyItem {
+    MapEntry *entry;
+    char *key;
+    long long slot;
+} MapKeyItem;
+
 typedef struct MapSortItem {
     MapEntry *entry;
     char *key;
@@ -148,16 +154,66 @@ typedef struct MapSortItem {
     long long slot;
 } MapSortItem;
 
+static int v_map_key_is_num(Value v) {
+    return v.tag == 0 || v.tag == 2 || (v.tag >= 10 && v.tag <= 19);
+}
+
+static double v_map_key_num(Value v) {
+    if (v.tag == 18 || v.tag == 19) return v.u.f;
+    return (double)v.u.i;
+}
+
+static int v_map_key_cmp(Value ka, const char *sa, long long slota,
+                         Value kb, const char *sb, long long slotb) {
+    int c;
+    if (v_map_key_is_num(ka) && v_map_key_is_num(kb)) {
+        double x = v_map_key_num(ka);
+        double y = v_map_key_num(kb);
+        if (x < y) return -1;
+        if (x > y) return 1;
+    }
+    c = strcmp(sa, sb);
+    if (c) return c;
+    if (slota < slotb) return -1;
+    if (slota > slotb) return 1;
+    return 0;
+}
+
+static int v_map_key_order_cmp(const void *pa, const void *pb) {
+    const MapKeyItem *a = (const MapKeyItem *)pa;
+    const MapKeyItem *b = (const MapKeyItem *)pb;
+    return v_map_key_cmp(a->entry->key, a->key, a->slot,
+                         b->entry->key, b->key, b->slot);
+}
+
 static int v_map_sort_cmp(const void *pa, const void *pb) {
     const MapSortItem *a = (const MapSortItem *)pa;
     const MapSortItem *b = (const MapSortItem *)pb;
-    int c = strcmp(a->key, b->key);
+    int c = v_map_key_cmp(a->entry->key, a->key, a->slot,
+                          b->entry->key, b->key, b->slot);
     if (c) return c;
-    c = strcmp(a->val, b->val);
-    if (c) return c;
-    if (a->slot < b->slot) return -1;
-    if (a->slot > b->slot) return 1;
-    return 0;
+    return strcmp(a->val, b->val);
+}
+
+static MapKeyItem *v_map_order(Map *m, long long *count) {
+    MapKeyItem *items;
+    long long i, n = 0;
+    if (!m || m->len == 0) {
+        *count = 0;
+        return NULL;
+    }
+    items = (MapKeyItem *)malloc((size_t)m->len * sizeof(MapKeyItem));
+    if (!items) v_die(VMSG_OOM);
+    for (i = 0; i < m->cap; i++) {
+        if (!m->entries[i].used) continue;
+        items[n].entry = &m->entries[i];
+        items[n].key = (char *)v_to_str(m->entries[i].key).u.p;
+        items[n].slot = i;
+        n++;
+    }
+    qsort(items, (size_t)n, sizeof(MapKeyItem), v_map_key_order_cmp);
+    *count = n;
+    return items;
 }
 
 static MapSortItem *v_map_sorted(Map *m, long long *count) {

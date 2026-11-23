@@ -18,3 +18,8 @@ true
 2
 {a: A, b: B}
 {a: A, b: B}
+{1: one, 2: two, 10: ten}
+aAbB
+1
+2
+10

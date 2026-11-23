@@ -643,22 +643,24 @@ class CGen:
         self.emit(f"}} else if ({it}.tag == {T_MAP} && {it}.u.p) {{")
         self.indent += 1
         self.emit(f"Map *{mp} = (Map *){it}.u.p;")
+        self.emit(f"long long v_mn_{self.uid} = 0;")
+        self.emit(f"MapKeyItem *v_mi_{self.uid} = v_map_order({mp}, &v_mn_{self.uid});")
         self.push_scope()
         for name in names:
             self.declare(name, False)
         cont = self.label("forin_map_cont")
         self.loop_stack.append(("break", cont))
-        self.emit(f"for (long long {raw} = 0; {raw} < {mp}->cap; {raw}++) {{")
+        self.emit(f"for (long long {raw} = 0; {raw} < v_mn_{self.uid}; {raw}++) {{")
         self.indent += 1
-        self.emit(f"if (!{mp}->entries[{raw}].used) continue;")
-        self.emit(f"Value {self.c_name(names[0])} = {mp}->entries[{raw}].key;")
+        self.emit(f"Value {self.c_name(names[0])} = v_mi_{self.uid}[{raw}].entry->key;")
         if len(names) > 1:
-            self.emit(f"Value {self.c_name(names[1])} = {mp}->entries[{raw}].val;")
+            self.emit(f"Value {self.c_name(names[1])} = v_mi_{self.uid}[{raw}].entry->val;")
         for item in body:
             self.stmt(item)
         self.emit(f"{cont}: ;")
         self.indent -= 1
         self.emit("}")
+        self.emit(f"free(v_mi_{self.uid});")
         self.loop_stack.pop()
         self.pop_scope()
         self.indent -= 1

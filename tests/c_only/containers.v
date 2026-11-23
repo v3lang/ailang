@@ -45,4 +45,18 @@ fn main() {
 	back := {'b': 'B', 'a': 'A'}
 	println(back)
 	println(str(back))
+
+	nums := {10: 'ten', 2: 'two', 1: 'one'}
+	println(nums)
+
+	walk_map := {'b': 'B', 'a': 'A'}
+	mut walk := ''
+	for k, v in walk_map {
+		walk = walk + k + v
+	}
+	println(walk)
+
+	for n in nums {
+		println(n)
+	}
 }
