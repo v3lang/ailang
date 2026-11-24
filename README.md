@@ -1,3 +1,5 @@
+简体中文 | [English](README.en.md)
+
 # vlang — V 语言最小实现（v0.2.1，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
