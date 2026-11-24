@@ -137,6 +137,18 @@ Windows：
 TCC 位置：Windows 默认 `third\tcc\tcc.exe`；也可用 `TCC` 环境变量或 PATH。
 `--release` 找不到 clang/gcc 时退回 TCC `-O2` 并给出警告。
 
+新机器先准备本地工具链（`third/` 不入库）：
+
+```powershell
+python scripts\setup_tools.py --check
+python scripts\setup_tools.py
+```
+
+```sh
+python3 scripts/setup_tools.py --check
+python3 scripts/setup_tools.py
+```
+
 后端级入口仍保留，便于只生成 C 或调试：
 
 ```sh

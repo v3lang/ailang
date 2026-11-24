@@ -1,7 +1,28 @@
 # TinyCC（本地工具链，不入库）
 
-`vlib/compiler/vcc_tcc.ps1` 会优先使用 `third\tcc\tcc.exe`。该目录只放本机
-TinyCC，不提交二进制。
+`vcc` 会优先使用 `third\tcc\tcc.exe`（Linux 为 `third/tcc/tcc`）。该目录只放
+本机 TinyCC，不提交二进制。
+
+## 自动安装（推荐）
+
+在仓库根目录执行：
+
+```powershell
+python scripts\setup_tools.py --tcc-only
+python scripts\setup_tools.py --tcc-only --check
+```
+
+Linux：
+
+```sh
+python3 scripts/setup_tools.py --tcc-only
+python3 scripts/setup_tools.py --tcc-only --check
+```
+
+脚本会下载固定版本的 Windows 0.9.27 win64 包，或在 Linux 上从源码构建
+TinyCC 0.9.27。默认安装到 `third/tcc`，可用 `--prefix` 改目录。
+
+## 手动安装
 
 Windows 0.9.27 win64 的官方来源：
 
@@ -18,7 +39,11 @@ third/tcc/lib/
 third/tcc/libtcc.dll
 ```
 
-验证：
+Linux 从 `tcc-0.9.27.tar.bz2` 构建后，`make install` 默认把可执行文件放到
+`<prefix>/bin/tcc`；`scripts/setup_tools.py` 会在 `third/tcc/tcc` 生成一个转调
+`../bin/tcc` 的 wrapper，方便 `vcc` 直接识别。
+
+## 验证
 
 ```powershell
 $env:TCC = 'D:\vlang\third\tcc\tcc.exe'

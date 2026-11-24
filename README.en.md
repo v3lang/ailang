@@ -52,6 +52,33 @@ make                  # equivalent; also provides make test / make run / make to
 Artifact: `bin/v001` (a roughly 50 KB static ELF with the historical artifact
 name) — this is the **interpreter**, which needs a `.v` source file at run time.
 
+## Toolchain Setup (new machine)
+
+`third/` holds the local toolchains and is excluded by `.gitignore`, so a fresh
+clone contains only source. `scripts/setup_tools.py` downloads missing tools
+into `third/` at pinned versions with SHA-256 verification:
+
+```sh
+python3 scripts/setup_tools.py --check   # check only, no network access
+python3 scripts/setup_tools.py           # install whatever is missing
+python3 scripts/setup_tools.py --force   # reinstall everything
+```
+
+On Windows use `python scripts\setup_tools.py` with the same options; on
+Linux/macOS, `make tools` / `make tools-check` are equivalent. What gets installed:
+
+- Windows: TinyCC 0.9.27 win64 into `third\tcc`; w64devkit GCC 15.2 from
+  pygcc 0.1.2 into `third\pygcc`.
+- Linux: when `tcc` is absent from `PATH`, TinyCC 0.9.27 is built from source
+  into `third/tcc`, where `third/tcc/tcc` is a wrapper that forwards to
+  `third/tcc/bin/tcc`; GCC is the system `gcc`, and the script reports if it is
+  missing.
+
+Useful options: `--tcc-only`, `--gcc-only`, `--prefix`, `--jobs`, `--tcc-url`,
+`--tcc-src-url`. Downloads try Savannah's official host, a mirror, and a
+fallback in order; if none is reachable, point the URL options at your own
+mirror. TinyCC is LGPL 2.1; this repository does not redistribute its binaries.
+
 ## CI
 
 `.github/workflows/ci.yml` runs `scripts/ci_linux.sh` on Ubuntu 22.04 with two
@@ -486,6 +513,8 @@ vlib/compiler/crt/funcs.c  C runtime (generated C includes it with `#include "fu
 vcc.sh          default POSIX entry, delegates to vlib/compiler/vcc.py
 vcc.ps1         default PowerShell entry (-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands)
 vcc.cmd         default Windows GNU-style entry (-o / --release)
+scripts/setup_tools.py toolchain download/install (TCC 0.9.27, pygcc w64devkit GCC 15.2; --check is offline)
+third/          local toolchains (not committed): tcc/, pygcc/, w64devkit/
 vlib/compiler/vcc-asm.sh legacy AOT build script (.v → standalone ELF)
 vlib/compiler/debug/     small tools for locating assembly bugs (dbg1.s, segv.s)
 bin/            executables: v001 (historical name, Linux), v001-bsd, v001.exe, vgen, C/AOT artifacts, bin/obj* intermediates

@@ -3,7 +3,19 @@
 `vcc --release` 会优先寻找 clang/gcc。Windows 上没有系统 GCC 时，可以把这个
 目录作为仓库内的本地工具链，驱动会自动识别，不需要改 PATH。
 
-## 获取
+## 自动安装（推荐）
+
+在仓库根目录执行：
+
+```powershell
+python scripts\setup_tools.py --gcc-only
+python scripts\setup_tools.py --gcc-only --check
+```
+
+脚本会下载固定版本的 `py-win-x86-64-gcc==0.1.2` wheel，校验 SHA-256 后安装到
+`third\pygcc`，再用包内的 `7zr.exe` 解压 `w64devkit-x64-2.7.0.7z.exe`。
+
+## 手动安装
 
 ```powershell
 python -m pip install --no-warn-script-location --target third\pygcc py-win-x86-64-gcc==0.1.2

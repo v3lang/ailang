@@ -35,6 +35,27 @@ make                  # 等价，另外提供 make test / make run / make tokens
 
 产物：`bin/v001`（约 50 KB 的静态 ELF，历史产物名）——这是**解释器**，运行时需要 `.v` 源文件。
 
+## 工具链准备（新机器）
+
+`third/` 是本地工具链目录，已被 `.gitignore` 排除，所以新克隆的仓库只有源码。
+`scripts/setup_tools.py` 会把缺失的工具按固定版本和 SHA-256 下载到 `third/`：
+
+```sh
+python3 scripts/setup_tools.py --check   # 只检查，不联网
+python3 scripts/setup_tools.py           # 缺什么装什么
+python3 scripts/setup_tools.py --force   # 全部重装
+```
+
+Windows 用 `python scripts\setup_tools.py`（同上参数）；Linux/macOS 也可用
+`make tools` / `make tools-check`。安装内容：
+
+- Windows：TinyCC 0.9.27 win64 → `third\tcc`；pygcc 0.1.2 内的 w64devkit GCC 15.2 → `third\pygcc`。
+- Linux：PATH 中没有 `tcc` 时，从源码构建 TinyCC 0.9.27 到 `third/tcc`，其中 `third/tcc/tcc` 是转调 `third/tcc/bin/tcc` 的 wrapper；GCC 使用系统 `gcc`，缺失时提示安装。
+
+常用选项：`--tcc-only`、`--gcc-only`、`--prefix`、`--jobs`、`--tcc-url`、`--tcc-src-url`。
+下载会依次尝试 Savannah 官方、镜像和备用地址；都不通时可用 URL 选项指向自建镜像。
+TinyCC 采用 LGPL 2.1，仓库不重新分发其二进制。
+
 ## CI
 
 `.github/workflows/ci.yml` 在 Ubuntu 22.04 上用 `tcc` 与 `gcc` 两个矩阵项执行
@@ -394,6 +415,8 @@ vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引�
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
 vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
+scripts/setup_tools.py 工具链下载/安装（TCC 0.9.27、pygcc w64devkit GCC 15.2；--check 离线）
+third/          本地工具链（不入库）：tcc/、pygcc/、w64devkit/
 vlib/compiler/vcc-asm.sh Legacy AOT 编译脚本（.v → 独立 ELF）
 vlib/compiler/debug/    定位汇编 bug 的小工具（dbg1.s、segv.s）
 bin/            可执行文件：v001（历史产物名，Linux）、v001-bsd、v001.exe、vgen、C/AOT 产物、bin/obj* 中间文件
