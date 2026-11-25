@@ -106,6 +106,31 @@ def _compatible(expected: str, actual: str) -> bool:
     return expected == actual
 
 
+def implements_interface(struct_name: str, iface: object,
+                         methods: Dict[Tuple[str, str], MethodDecl],
+                         resolve) -> bool:
+    """True when every interface method has an exact value-receiver method."""
+    for want in iface.methods:
+        method = methods.get((struct_name, want.name))
+        if method is None or method.mutable or method.pointer:
+            return False
+        if resolve(want.ret) != resolve(method.ret):
+            return False
+        if len(want.param_types) != len(method.param_types):
+            return False
+        for (_wp, wt), (_mp, mt) in zip(want.param_types, method.param_types):
+            if resolve(wt) != resolve(mt):
+                return False
+    return True
+
+
+def interface_method(iface: object, name: str):
+    for method in iface.methods:
+        if method.name == name:
+            return method
+    return None
+
+
 def _numeric_result(a: str, b: str) -> str:
     if not _known(a) or not _known(b):
         return ""
@@ -172,10 +197,12 @@ class Analyzer:
         decl_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
         imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
         used_imports: Optional[set] = None,
+        interfaces: Optional[Dict[str, object]] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
         self.methods = methods or {}
+        self.interfaces = interfaces or {}
         self.const_exprs = const_exprs or {}
         self.aliases = type_aliases or {}
         self.enums = enums or {}
@@ -282,6 +309,12 @@ class Analyzer:
             self.at(self.decl_spans.get(("struct", name)))
             for fname, ftype in fields:
                 self.norm(ftype)
+        for name, iface in self.interfaces.items():
+            self.at(self.decl_spans.get(("interface", name)))
+            for method in iface.methods:
+                self.norm(method.ret)
+                for _pname, ptype in method.param_types:
+                    self.norm(ptype)
         for name, sig in self.sigs.items():
             self.at(self.func_spans.get(name))
             for pname, ptype in sig.params:
@@ -330,7 +363,7 @@ class Analyzer:
             return True
         if t[0] in "?!":
             return self._type_exists(t[1:])
-        if t in TYPE_TAGS or t in self.structs or t in self.enums:
+        if t in TYPE_TAGS or t in self.structs or t in self.interfaces or t in self.enums:
             return True
         if t.startswith("[]"):
             return self._type_exists(t[2:])
@@ -455,6 +488,13 @@ class Analyzer:
         expected, actual = self.norm(expected), self.norm(actual)
         if expected == "string" and actual in self.structs:
             return True
+        if expected in self.interfaces:
+            if actual == expected:
+                return True
+            if actual in self.structs:
+                return implements_interface(
+                    actual, self.interfaces[expected], self.methods, self.norm)
+            return False
         return _compatible(expected, actual)
 
     # statements ----------------------------------------------------
@@ -614,8 +654,22 @@ class Analyzer:
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), st[2], bool(st[3])
             fn_key = self.method_value_key(expr)
-            stype = self.expr_type(expr)
-            self.declare(name, stype, mutable, fn_method=fn_key)
+            actual = self.expr_type(expr)
+            explicit = self.norm(str(st[4])) if len(st) > 4 else ""
+            if explicit:
+                if expr[0] == "zeroiface":
+                    raise ValueError(_msg("msg_sem_iface_zero", interface=explicit))
+                if (explicit in self.interfaces and actual in self.structs
+                        and not implements_interface(
+                            actual, self.interfaces[explicit],
+                            self.methods, self.norm)):
+                    raise ValueError(_msg("msg_sem_iface_impl",
+                                          struct=actual, interface=explicit))
+                if not self.compatible(explicit, actual):
+                    raise ValueError(_msg("msg_sem_var_type", name=name,
+                                          expected=explicit, actual=actual or "unknown"))
+                actual = explicit
+            self.declare(name, actual, mutable, fn_method=fn_key)
             return
         if kind == "assign":
             # `x = value` without `:=` declares an immutable name in vlang.
@@ -805,6 +859,13 @@ class Analyzer:
                 # immutable name, matching the existing C generator.
                 self.declare(str(target[1]), value_type, False)
                 return
+            if sym.type in self.interfaces and value_type in self.structs:
+                if not implements_interface(
+                        value_type, self.interfaces[sym.type],
+                        self.methods, self.norm):
+                    raise ValueError(_msg("msg_sem_iface_impl",
+                                          struct=value_type,
+                                          interface=sym.type))
             if not self.compatible(sym.type, value_type):
                 raise ValueError(_msg("msg_sem_assign_type", actual=value_type, name=sym.name, expected=sym.type))
             return
@@ -983,6 +1044,11 @@ class Analyzer:
                 if not self.compatible(fields[fname], vtype):
                     raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
             return sid
+        if kind == "zeroiface":
+            iface = self.norm(str(node[1]))
+            if iface not in self.interfaces:
+                raise ValueError(_msg("msg_sem_unknown_interface", name=iface))
+            return iface
         if kind == "bin":
             op = str(node[1])
             left = self.norm(self.expr_type(node[2]))
@@ -1131,6 +1197,23 @@ class Analyzer:
                 for arg in args:
                     self.expr_type(arg)
                 return ""
+            if rtype in self.interfaces:
+                want = interface_method(self.interfaces[rtype], name)
+                if want is None:
+                    raise ValueError(_msg("msg_sem_interface_method",
+                                          interface=rtype, name=name))
+                if len(args) != len(want.params):
+                    raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
+                                          name=name, arity=len(want.params),
+                                          actual=len(args)))
+                for (pname, ptype), arg in zip(want.param_types, args):
+                    atype = self.expr_type(arg)
+                    if not self.compatible(self.norm(ptype), atype):
+                        raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
+                                              name=name, param=pname,
+                                              expected=self.norm(ptype),
+                                              actual=atype))
+                return self.norm(want.ret)
             if rtype in self.enums:
                 if name != "str":
                     raise ValueError(_msg("msg_sem_enum_method", enum=rtype, name=name))
@@ -1282,10 +1365,11 @@ def check_program(
     decl_spans: Optional[Dict[Tuple[str, str], Tuple[str, int]]] = None,
     imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
     used_imports: Optional[set] = None,
+    interfaces: Optional[Dict[str, object]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
-                        imports, used_imports)
+                        imports, used_imports, interfaces)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

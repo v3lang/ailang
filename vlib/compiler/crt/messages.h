@@ -22,5 +22,6 @@
 #define VMSG_FORIN_UNSUPPORTED   "for-in on unsupported value"
 #define VMSG_ASSERT_FAILED       "assert failed"
 #define VMSG_OPT_MISSING_RETURN  "missing return in optional function"
+#define VMSG_IFACE_DISPATCH      "interface method dispatched on unsupported value"
 
 #endif /* VLANG_CRT_MESSAGES_H */

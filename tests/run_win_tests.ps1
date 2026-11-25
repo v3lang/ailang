@@ -6,7 +6,7 @@
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $root = Split-Path -Parent $scriptDir
 $exe = Join-Path $root 'bin\v001.exe'
-if (-not (Test-Path $exe)) { Write-Host "missing $exe -- run build_win.sh"; exit 1 }
+if (-not (Test-Path $exe)) { Write-Host "missing $exe -- run build_win.ps1 (Windows) or build_win.sh (POSIX)"; exit 1 }
 
 function Invoke-Exe([string]$exePath, [string]$src, [string[]]$extra) {
     $outFile = [IO.Path]::GetTempFileName()

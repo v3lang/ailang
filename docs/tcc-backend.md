@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 均验证 C 回归 23/23、IR 专项 7/7、C-only 146/146、模块 43/43，Windows w64devkit GCC 15.2 的 C/IR 已通过，C-only 与模块因宿主内存本轮未完成**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 152/152、模块 45/45；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -237,6 +237,18 @@ for i, x in s {
 - 结构体方法：`fn (p S) name(...)` 为值接收者，方法内不可变，调用时复制结构体；
   `fn (mut p S) name(...)` 直接修改调用方，调用点必须是 `mut` 根变量下的变量、
   字段或下标。方法可链式调用，也可在数组/切片元素、map 值上调用。
+- 接口：`interface Name { method(params) Ret ... }` 在 Parser 中生成
+  `InterfaceDecl`/`InterfaceMethod`；方法签名不需要接收者，解析时分号可省。`sem`
+  校验接口方法类型、实参数量/类型，并在赋值、函数实参和 `return` 时用
+  `implements_interface` 检查具体结构体是否具备同名、同参数类型、同返回类型且
+  非 `mut`/非 `&S` 的方法；缺失实现报 `struct S does not implement interface I`，
+  未初始化接口值报错。`CGen.interfaces_code` 为每个接口方法生成
+  `fn_iface_<interface>_<method>(Value recv, ...)`，按 `recv.tag == 100 + sid`
+  分派到具体 `fn_m_<sid>_<method>`；值接收者在分派前用 `v_copy_<sid>` 复制。
+  接口方法调用按静态类型识别，因此 `mut s Speaker = Dog{}`、接口参数和接口返回
+  都能得到动态派发。跨模块 `pub interface` 由 `modules.py` 限定为
+  `module.Name` 并合并。首批限制：接口方法只能是值接收者；接口暂不能作为结构体
+  字段、数组元素或 map 值的静态类型；不支持接口到具体类型的下转。
 - 自动方法：每个 struct 都可调用 `.str()` / `.new()` / `.del()`，显式同名方法优先。
   `.str()` 零参数返回 `string`，嵌套结构体优先用其只读零参数 `str()`；它是唯一隐式
   触发的自动方法：`println/print/eprintln` 的结构体参数、`str(p)` / `string(p)`、带
@@ -378,10 +390,10 @@ python tests\run_c_only_tests.py --cc gcc
 # 60 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
-# 36 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 45 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_module_tests.py --cc gcc
-# 36 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 45 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -394,25 +406,26 @@ python tests\run_module_tests.py --cc gcc
 
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
-TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4 与 Windows
-TinyCC 0.9.27 上均为 146/146（含字符串插值、11 个字符串方法及
-`const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套容器、方法值与
-诊断位置）；模块专项在三者上均为 43/43（14 个成功用例 × 优化开关 + 15 个诊断）。
-Windows w64devkit GCC 15.2 的 C 回归与 IR 专项已通过，C-only 与模块回归因宿主
-可用虚拟内存不足本轮未完成。
+TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4、Windows
+TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 152/152（含字符串插值、11 个
+字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套
+容器、方法值、接口与诊断位置）；模块专项在四套工具链上均为 45/45（15 个成功用例
+× 优化开关 + 15 个诊断）。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。
 
 ## 已知限制
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
-2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容与返回路径，并输出 `file:line:col` 诊断和未使用局部变量/导入告警；没有完整推导、泛型、接口、sum type，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
+2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容、接口实现与返回路径，并输出 `file:line:col` 诊断和未使用局部变量/导入告警；没有完整推导、泛型、sum type，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器、方法、字符串与模块扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
    插值/方法、模块导入没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
    确定键序；切片是副本而不是共享视图，字符串按字节下标。字符串方法同样按字节：
    大小写只转换 ASCII，`substr`/`split` 不按 Unicode 字符切分。方法已支持 `&S`
-   指针接收者、`pub` 可见性与非 `mut` 接收者的方法值（`f := p.method`），仍不支持
-   同名多签名重载、接口方法和 `mut` 接收者方法值；`push`/`len` 方法名与内建成员
+   指针接收者、`pub` 可见性与非 `mut` 接收者的方法值（`f := p.method`），接口只支持
+   值接收者且暂不能作为字段/数组元素/map 值的静态类型，仍不支持同名多签名重载和
+   `mut` 接收者方法值；`push`/`len` 方法名与内建成员
    语法冲突。自动 `.del()` 只做字段清零，不是析构函数；
    自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段、
    `v.mod` 依赖字段与增量编译。
@@ -421,7 +434,7 @@ Windows w64devkit GCC 15.2 的 C 回归与 IR 专项已通过，C-only 与模块
 6. **诊断文本比解释器少**：运行期错误统一走 `v_die()`，按 `crt/messages.h` 的
    `VMSG_*` 输出；编译期错误走 `messages.inc`。消息数量仍比解释器少。
 7. **模块只覆盖 C/TCC 首版**：支持模块查找根、`module`/`import`/`pub`/`v.mod`、
-   别名、循环检测与限定名改写，并导出 `pub const/type/enum` 与 `pub` 方法；尚无 `pub` 字段、
+   别名、循环检测与限定名改写，并导出 `pub const/type/enum/interface` 与 `pub` 方法；尚无 `pub` 字段、
    `v.mod` 依赖/锁文件、增量编译和跨模块常量折叠。解释器、AOT、`vgen` 不跟随模块语法。
 8. **Windows x64 可变参数 ABI**：TinyCC 0.9.27 对“结构体经 `...` 传递”支持不完整，
    `println/print/eprintln` 已改为传 `Value[]` 数组，避开该缺口；这是 Windows

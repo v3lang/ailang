@@ -1,6 +1,8 @@
 #!/bin/sh
 # Cross-build the Windows interpreter (PE) with GNU binutils only.
 #   as (ELF objects) -> ld -m i386pep (PE) -> pewrap.py (KERNEL32 imports)
+# Windows hosts should use build_win.ps1 instead: it uses w64devkit as/ld
+# directly and does not require an ELF assembler on PATH.
 set -e
 cd "$(dirname "$0")"
 mkdir -p bin/obj

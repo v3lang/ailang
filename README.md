@@ -35,6 +35,20 @@ make                  # 等价，另外提供 make test / make run / make tokens
 
 产物：`bin/v001`（约 50 KB 的静态 ELF，历史产物名）——这是**解释器**，运行时需要 `.v` 源文件。
 
+Windows 不再依赖 Linux 交叉构建，可直接用仓库内 w64devkit 的 `as.exe` / `ld.exe`
+自举 PE 解释器：
+
+```powershell
+pwsh -NoProfile -File build_win.ps1
+pwsh -NoProfile -File build_win.ps1 -Out bin\v001.exe -NoSmoke
+```
+
+脚本会过滤 `as` 不接受的 `.note.GNU-stack` 段、按 `--64` 汇编十个 freestanding 模块，
+再用 `ld -m i386pep` 链接并由 `vlib/compiler/pewrap.py` 注入 KERNEL32 导入表。
+默认构建后运行 `examples/basics/hello.v` 做冒烟检查；`-KeepRaw` 保留未注入的
+`bin/obj/v001.raw.exe`，便于排查链接问题。前提是 `python` 可用且已执行
+`python scripts\setup_tools.py`。
+
 ## 工具链准备（新机器）
 
 `third/` 是本地工具链目录，已被 `.gitignore` 排除，所以新克隆的仓库只有源码。
@@ -128,8 +142,8 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `.to_lower()`、`.trim_space()`、`.replace()`、`.repeat()`、`.split()`、`.substr()`、
   `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
 - 模块系统：`.v` 文件可声明 `module foo`，用 `import foo` / `import foo as alias`
-  引入；顶层 `pub fn`、`pub struct`、`pub const`、`pub type`、`pub enum` 才能跨模块
-  使用。查找根为入口所在项目根的
+  引入；顶层 `pub fn`、`pub struct`、`pub interface`、`pub const`、`pub type`、`pub enum`
+  才能跨模块使用。查找根为入口所在项目根的
   `<module>/*.v`、`modules/<module>/*.v`，支持带点模块名 `foo.bar`（默认别名
   `bar`）。`v.mod` 的最近祖先目录是项目根；有 `v.mod` 时主模块聚合根目录所有
   `.v`。循环导入、缺失/空模块、同目录模块名混杂、重复别名和重复声明在加载期
@@ -151,8 +165,14 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   模块调用，跨模块调用报 `private to module`。方法值 `f := p.name` 生成绑定接收者的
   可调用值：值接收者在绑定时复制，`&S` 接收者共享原对象；调用 `f(args)` 按方法签名
   检查参数与返回类型，`println(f)` 输出 `<fn>`。`mut` 接收者的方法值会报错，避免写出
-  无法反映修改的假绑定。同名多签名重载与接口方法仍未实现；自动 `str/new/del` 可被同名
-  显式方法覆盖。
+  无法反映修改的假绑定。同名多签名重载仍未实现；自动 `str/new/del` 可被同名显式方法
+  覆盖。
+- 接口：`interface Speaker { speak() string }` 声明方法集合；`mut s Speaker = Dog{}`
+  把实现该集合的结构体赋给接口（也支持显式 `s Speaker = Dog{}`、函数参数和返回值）。
+  实参必须为值接收者、非 `mut`/非 `&S`，且方法名、参数类型和返回类型完全一致；
+  接口方法调用在生成 C 时按运行期结构体标签分派到具体方法，未实现或未初始化直接报编译
+  错误。首批限制：接口方法只能用值接收者；接口暂不支持作为结构体字段、数组元素或 map
+  值的静态类型；不支持接口到具体类型的下转。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -199,6 +219,21 @@ name := 'world'
 println('hello $name')
 println('sum=${3 + 4}')
 println('  pad  '.trim_space().to_upper())
+
+interface Speaker {
+	speak() string
+}
+
+struct Dog {
+	name string
+}
+
+fn (d Dog) speak() string {
+	return d.name
+}
+
+mut s Speaker = Dog{name: 'dog'}
+println(s.speak())      // dog
 ```
 
 语义约定写在 [docs/status.md](docs/status.md)：切片是副本；map 的 `println` / `str`
@@ -238,10 +273,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 146/146；模块 43/43 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 152/152；模块 45/45 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 146/146、模块 43/43（TCC；GCC 因宿主内存未完成） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 152/152、模块 45/45（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -334,9 +369,9 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 146/146，模块专项 43/43（Linux TCC/GCC 与 Windows TCC；Windows GCC 因宿主
-内存未完成）。`make test` 仍为 173/173。
-限制（无 GC、模块仅 C/TCC 首版、无同名重载/接口方法、方法值仅支持非 `mut` 接收者）
+专项 152/152，模块专项 45/45（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
+w64devkit GCC 15.2 已全绿）。`make test` 仍为 173/173。
+限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者）
 和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
@@ -443,7 +478,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 146/146、模块 43/43。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 152/152、模块 45/45。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -458,9 +493,10 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 146 项（40 个成功用例 × 优化开关 + 66 个诊断/告警用例；先检查诊断目录）
-make test-modules # 模块 43 项（14 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
-./build_win.sh   # 交叉构建 bin/v001.exe
+make test-c-only # C-only 152 项（41 个成功用例 × 优化开关 + 70 个诊断/告警用例；先检查诊断目录）
+make test-modules # 模块 45 项（15 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
+pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
+./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
 ./tests/run_negative_tests.sh   # stderr 通道 / vgen 容量上限
@@ -478,10 +514,10 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 146 passed；40 个成功用例 × 优化开关 + 66 个诊断/告警用例
+# 152 passed；41 个成功用例 × 优化开关 + 70 个诊断/告警用例
 
 python tests\run_module_tests.py
-# 43 passed；14 个成功用例 × 优化开关 + 15 个模块诊断
+# 45 passed；15 个成功用例 × 优化开关 + 15 个模块诊断
 python tests\run_module_tests.py --cc gcc
 # 43 passed；w64devkit GCC 15.2
 

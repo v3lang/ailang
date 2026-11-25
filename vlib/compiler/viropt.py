@@ -412,7 +412,10 @@ class StmtOpt:
             else:
                 self.unknown.discard(name)
             self._remember(name, value)
-            return ("vardecl", name, value, bool(st[3]))
+            parts = ["vardecl", name, value, bool(st[3])]
+            if len(st) > 4:
+                parts.append(st[4])
+            return tuple(parts)
         if kind == "assign":
             name = str(st[1])
             value = self.expr(st[2])

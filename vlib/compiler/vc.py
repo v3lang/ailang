@@ -92,8 +92,8 @@ FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
 MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
-    "break", "continue", "struct", "in", "module", "import", "pub", "as",
-    "const", "enum", "type", "match", "defer", "assert", "or",
+    "break", "continue", "struct", "interface", "in", "module", "import",
+    "pub", "as", "const", "enum", "type", "match", "defer", "assert", "or",
 }
 
 
@@ -116,6 +116,22 @@ class MethodDecl:
     ret: str
     body: list
     pointer: bool = False
+    public: bool = False
+    module: str = "main"
+
+
+@dataclass
+class InterfaceMethod:
+    name: str
+    params: List[str]
+    param_types: List[Tuple[str, str]]
+    ret: str = ""
+
+
+@dataclass
+class InterfaceDecl:
+    name: str
+    methods: List[InterfaceMethod]
     public: bool = False
     module: str = "main"
 
@@ -361,6 +377,7 @@ class Parser:
         self.func_spans: Dict[str, Tuple[str, int]] = {}
         self.method_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
         self.structs: Dict[str, List[Tuple[str, str]]] = {}
+        self.interfaces: Dict[str, InterfaceDecl] = {}
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
         self.func_returns: Dict[str, str] = {}
         self.methods: Dict[Tuple[str, str], MethodDecl] = {}
@@ -371,6 +388,7 @@ class Parser:
         self.used_imports: set = set()
         self.pub_funcs: set = set()
         self.pub_structs: set = set()
+        self.pub_interfaces: set = set()
         self.pub_methods: set = set()
         self.const_exprs: Dict[str, list] = {}
         self.type_aliases: Dict[str, str] = {}
@@ -531,6 +549,13 @@ class Parser:
                 if public:
                     self.pub_structs.add(name)
                 continue
+            if self.at("kw", "interface"):
+                self.parse_interface_decl(public)
+                name = next(reversed(self.interfaces))
+                self.decl_spans[("interface", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_interfaces.add(name)
+                continue
             if self.at("kw", "const"):
                 before = set(self.const_exprs)
                 self.parse_const_decl()
@@ -673,6 +698,8 @@ class Parser:
             return ("enumval", ptype, self.enums[ptype][0][0])
         if ptype in self.structs:
             return ("structlit", ptype, [])
+        if ptype in self.interfaces:
+            return ("zeroiface", ptype)
         raise ValueError(msg("msg_aot_fieldtype", type=ptype))
 
     def parse_struct_decl(self) -> None:
@@ -688,6 +715,30 @@ class Parser:
                 self.pos += 1
         self.take_p("}")
         self.structs[name] = fields
+
+    def parse_interface_decl(self, public: bool = False) -> None:
+        """Parse `interface Name { method(params) Ret ... }` (C-only)."""
+        self.take("kw", "interface")
+        name = str(self.take("id").val)
+        self.take_p("{")
+        methods: List[InterfaceMethod] = []
+        seen: set = set()
+        while not self.at("p", "}"):
+            if self.at("kw", "mut") or self.at("p", "&"):
+                raise ValueError(msg("msg_c_interface_mut", name=name))
+            mname = str(self.take("id").val)
+            params, param_types = self.parse_params()
+            rettype = ""
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+                rettype = self.parse_type()
+            if mname in seen:
+                raise ValueError(msg("msg_c_dup_method", struct=name, name=mname))
+            seen.add(mname)
+            methods.append(InterfaceMethod(mname, params, param_types, rettype))
+            if self.at("p", ";"):
+                self.pos += 1
+        self.take_p("}")
+        self.interfaces[name] = InterfaceDecl(name, methods, public, self.module)
 
     def parse_block(self) -> list:
         self.take_p("{")
@@ -778,7 +829,7 @@ class Parser:
             first = self.parse_simple()
             if first[0] == "vardecl":
                 # The induction variable of a three-part for must be mutable.
-                first = ("vardecl", first[1], first[2], True)
+                first = ("vardecl", first[1], first[2], True) + tuple(first[4:])
             if self.at("p", ";"):
                 self.pos += 1
                 if self.at("p", ";"):
@@ -807,7 +858,10 @@ class Parser:
             name = str(self.take("id").val)
             if self.is_type_start():
                 ptype = self.parse_type()
-                return ("vardecl", name, self.zero_expr(ptype), True)
+                if self.at("p", ":=") or self.at("p", "="):
+                    self.pos += 1
+                    return ("vardecl", name, self.parse_expr(), True, ptype)
+                return ("vardecl", name, self.zero_expr(ptype), True, ptype)
             self.take_p(":=" if self.at("p", ":=") else "=")
             return ("vardecl", name, self.parse_expr(), True)
         return self.parse_simple()
@@ -821,7 +875,7 @@ class Parser:
                 name = str(tok.val)
                 if name in TYPE_TAGS or name in self.structs or name == "map":
                     return True
-                if name in self.type_aliases or name in self.enums:
+                if name in self.interfaces or name in self.type_aliases or name in self.enums:
                     return True
                 if name[:1].isupper():
                     return True
@@ -847,7 +901,10 @@ class Parser:
         if self.at("id") and self.is_type_start(1):
             name = str(self.take("id").val)
             ptype = self.parse_type()
-            return ("vardecl", name, self.zero_expr(ptype), False)
+            if self.at("p", ":=") or self.at("p", "="):
+                self.pos += 1
+                return ("vardecl", name, self.parse_expr(), False, ptype)
+            return ("vardecl", name, self.zero_expr(ptype), False, ptype)
         if self.at("id"):
             start = self.pos
             target = self.parse_postfix()

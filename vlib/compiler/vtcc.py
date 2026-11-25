@@ -23,9 +23,9 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from vc import (TYPE_TAGS, MethodDecl, Parser, array_elem_type,
-                fixed_array_parts, format_diagnostic, format_position, lex,
-                msg, resolve_type, split_map_type)
+from vc import (TYPE_TAGS, InterfaceDecl, InterfaceMethod, MethodDecl, Parser,
+                array_elem_type, fixed_array_parts, format_diagnostic,
+                format_position, lex, msg, resolve_type, split_map_type)
 import sem
 import viropt
 import modules
@@ -62,10 +62,12 @@ class CGen:
                  const_exprs: Optional[Dict[str, list]] = None,
                  const_types: Optional[Dict[str, str]] = None,
                  type_aliases: Optional[Dict[str, str]] = None,
-                 enums: Optional[Dict[str, List[Tuple[str, int]]]] = None) -> None:
+                 enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
+                 interfaces: Optional[Dict[str, object]] = None) -> None:
         self.funcs = funcs
         self.aliases = type_aliases or {}
         self.enums = enums or {}
+        self.interfaces = interfaces or {}
         self.enum_ids = {name: i for i, name in enumerate(sorted(self.enums))}
         self.const_exprs = const_exprs or {}
         self.const_types = {name: self.norm(t)
@@ -208,6 +210,8 @@ class CGen:
             return self.norm(str(node[1]))
         if kind == "structlit":
             return self.norm(str(node[1]))
+        if kind == "zeroiface":
+            return self.norm(str(node[1]))
         if kind == "typedarray":
             return self.norm(str(node[1]))
         if kind == "zeroopt":
@@ -256,6 +260,9 @@ class CGen:
                 method = self.methods.get((type_name, name))
                 return self.norm(method.ret) if method is not None else type_name
             parent = self.norm(self.type_of(node[1]))
+            if parent in self.interfaces:
+                want = sem.interface_method(self.interfaces[parent], name)
+                return self.norm(want.ret) if want is not None else ""
             if parent in self.enums:
                 return "string" if name == "str" else ""
             if parent == "string":
@@ -439,6 +446,8 @@ class CGen:
             return f"v_in({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "structlit":
             return self.struct_lit(node)
+        if kind == "zeroiface":
+            return "v_void()"
         if kind == "bin":
             op = str(node[1])
             left = self.expr(node[2])
@@ -645,6 +654,14 @@ class CGen:
                 return f"{self.c_method(method)}({', '.join([recv] + args)})"
             return f"v_new_{sid}()"
         rtype = self.norm(self.type_of(receiver))
+        if rtype in self.interfaces:
+            want = sem.interface_method(self.interfaces[rtype], name)
+            if want is None:
+                self.err(msg("msg_sem_interface_method",
+                             interface=rtype, name=name))
+            args = self.args_for(want.param_types, node[3])
+            return (f"{self.c_iface_method(rtype, name)}"
+                    f"({', '.join([self.expr(receiver)] + args)})")
         if rtype in self.enums:
             if name == "str":
                 if node[3]:
@@ -719,6 +736,9 @@ class CGen:
     def c_bind(self, method: MethodDecl) -> str:
         sid = self.struct_ids[method.struct]
         return f"v_bind_{sid}_{method.name}"
+
+    def c_iface_method(self, interface: str, name: str) -> str:
+        return "fn_iface_" + interface.replace(".", "__") + "_" + name.replace(".", "__")
 
     def call(self, node: list) -> str:
         name = str(node[1])
@@ -815,7 +835,8 @@ class CGen:
         kind = st[0]
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), self.expr(st[2]), bool(st[3])
-            self.declare(name, mutable, self.type_of(st[2]))
+            declared = self.norm(str(st[4])) if len(st) > 4 else self.type_of(st[2])
+            self.declare(name, mutable, declared)
             key = self.method_value_key(st[2])
             if key is not None:
                 self.fn_methods[-1][name] = key
@@ -1208,6 +1229,7 @@ class CGen:
                 self.emit(f"return v_obj({T_OBJ + sid}, dst);")
                 self.indent -= 1
                 self.emit("}")
+        self.interfaces_code()
         self.generated_methods_code()
         self.struct_str_dispatch_code()
         self.enum_str_dispatch_code()
@@ -1252,6 +1274,37 @@ class CGen:
         self.emit('return v_str("<enum>");')
         self.indent -= 1
         self.emit("}")
+
+    def interfaces_code(self) -> None:
+        """Emit tag-dispatched method tables for interface calls."""
+        for iname, iface in self.interfaces.items():
+            for want in iface.methods:
+                sig = ", ".join(["Value recv"] +
+                                [f"Value a{i}" for i in range(len(want.params))])
+                fn = self.c_iface_method(iname, want.name)
+                self.emit(f"static Value {fn}({sig}) {{")
+                self.indent += 1
+                self.emit("switch (recv.tag) {")
+                self.indent += 1
+                for sname in self.struct_defs:
+                    if not sem.implements_interface(
+                            sname, iface, self.methods, self.norm):
+                        continue
+                    sid = self.struct_ids[sname]
+                    args = [f"a{i}" for i in range(len(want.params))]
+                    recv = f"v_copy_{sid}(recv)"
+                    call = (f"{self.c_method(self.methods[(sname, want.name)])}"
+                            f"({', '.join([recv] + args)})")
+                    self.emit(f"case {T_OBJ + sid}: return {call};")
+                self.emit("default:")
+                self.indent += 1
+                self.emit("v_die(VMSG_IFACE_DISPATCH);")
+                self.emit("return v_void();")
+                self.indent -= 1
+                self.indent -= 1
+                self.emit("}")
+                self.indent -= 1
+                self.emit("}")
 
     def struct_str_dispatch_code(self) -> None:
         # Runtime bridge for values that only know their tag: arrays, maps and
@@ -1516,6 +1569,22 @@ def normalize_methods(methods: Dict[Tuple[str, str], MethodDecl],
     return out
 
 
+def normalize_interfaces(interfaces: Dict[str, InterfaceDecl],
+                         aliases: Dict[str, str]) -> Dict[str, InterfaceDecl]:
+    out: Dict[str, InterfaceDecl] = {}
+    for name, iface in interfaces.items():
+        out[name] = InterfaceDecl(
+            name,
+            [InterfaceMethod(m.name, m.params,
+                             [(p, resolve_type(t, aliases))
+                              for p, t in m.param_types],
+                             resolve_type(m.ret, aliases))
+             for m in iface.methods],
+            iface.public, iface.module,
+        )
+    return out
+
+
 def generate(src: str, source_path: str = "", optimize: bool = True,
              stats: Optional[viropt.Stats] = None,
              warnings: Optional[List[Tuple[Optional[Tuple[str, int]], str]]] = None,
@@ -1533,6 +1602,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         func_params = loaded.func_params
         func_returns = loaded.func_returns
         methods = loaded.methods
+        interfaces = loaded.interfaces
         const_exprs = loaded.const_exprs
         type_aliases = loaded.type_aliases
         enums = loaded.enums
@@ -1550,6 +1620,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         func_params = parser.func_params
         func_returns = parser.func_returns
         methods = parser.methods
+        interfaces = parser.interfaces
         const_exprs = parser.const_exprs
         type_aliases = parser.type_aliases
         enums = parser.enums
@@ -1566,11 +1637,12 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
     methods = normalize_methods(methods, type_aliases)
+    interfaces = normalize_interfaces(interfaces, type_aliases)
     const_types, collected = sem.check_program(
         funcs, structs, func_params, func_returns,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
-        decl_spans, imports, used_imports)
+        decl_spans, imports, used_imports, interfaces)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -1578,7 +1650,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         methods = viropt.optimize_methods(methods, stats)
     return CGen(funcs, structs, source_path, methods,
                 func_params, func_returns, const_exprs, const_types,
-                type_aliases, enums).program()
+                type_aliases, enums, interfaces).program()
 
 
 def main() -> int:

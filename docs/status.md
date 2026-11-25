@@ -1,9 +1,8 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.2.1，2026-11-24。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.1 + v0.2.2 工作树，2026-11-26。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。方法值、诊断 span、未使用告警与基准测试已落地；接口方法、
-同名重载仍留待解冻批次。
+`c-only` 语法。方法值、诊断 span、未使用告警、接口与基准测试已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -21,13 +20,14 @@
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值 / `mut` / `&S` 接收者、可见性、自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
 | 方法值 `f := p.method`（值接收者复制、`&S` 共享、签名检查） | 否 | 是 | 否 | 否 | `c-only` |
+| 接口 `interface`（值接收者方法集、运行期标签分派、`pub interface`） | 否 | 是 | 否 | 否 | `c-only` |
 | 诊断 `file:line:col`、未使用局部变量/导入告警 | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
 | `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`） | 否 | 是 | 否 | 否 | `c-only` |
-| 泛型、接口、sum type | 否 | 否 | 否 | 否 | 未实现 |
+| 泛型、sum type | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -46,10 +46,11 @@
 - 数组下标必须是整数，map 键/值类型必须匹配；
 - `return` 的值与函数返回类型兼容；
 - `break` / `continue` 必须在循环内；
-- 方法接收者/参数/返回类型、`mut` 接收者是否可变、赋值目标必须是变量/字段/下标。
+- 方法接收者/参数/返回类型、`mut` 接收者是否可变、赋值目标必须是变量/字段/下标；
+- 接口方法签名、具体结构体是否实现接口、接口声明不能使用 `mut`/`&S` 接收者。
 
 未知类型用空字符串表示，不参与报错；数值类型之间允许隐式兼容。这里不是完整的
-V 类型系统：没有泛型、接口、sum type、完整表达式推导和控制流分析。
+V 类型系统：没有泛型、sum type、完整表达式推导和控制流分析。
 
 ### map
 
@@ -373,12 +374,44 @@ fn main() {
 - `pub fn (p S)` 可跨模块调用；非 `pub` 方法只能在声明模块内调用，跨模块报
   `method ... is private to module ...`。
 - 方法可以调用同结构体的其他方法，也可以调用顶层函数。
-- 限制：不支持同名多签名重载与接口方法；方法名 `push` / `len` 与现有内建成员语法
+- 限制：不支持同名多签名重载；接口方法见下一节。方法名 `push` / `len` 与现有内建成员语法
   冲突，暂不可用。赋值目标不是变量/字段/下标（如 `p.scaled(2).x = 9`）会报错。
   自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
+
+### 接口
+
+```v
+interface Speaker {
+	speak() string
+}
+
+struct Dog {
+	name string
+}
+
+fn (d Dog) speak() string {
+	return d.name
+}
+
+fn main() {
+	mut s Speaker = Dog{name: 'dog'}
+	println(s.speak())
+}
+```
+
+- `interface Name { method(params) Ret ... }` 只声明方法集合，方法不带接收者；分号可省。
+- 赋值、函数实参和 `return` 处会检查具体结构体是否实现接口：方法名、参数类型、返回
+  类型必须完全一致，且方法必须是值接收者（不能是 `mut` / `&S`）。
+- 接口变量的静态类型决定调用解析；C 生成器按 `Value.tag == 100 + sid` 分派到具体
+  结构体方法，因此 `mut s Speaker = Dog{}` 可以重新赋值为另一个实现类型。
+- 接口不能有零值；必须写初始化器。实现缺失报
+  `struct S does not implement interface I`，调用接口不存在的方法报
+  `interface I has no method ...`。
+- 首批限制：接口方法只能是值接收者；接口暂不能作为结构体字段、数组元素或 map 值的
+  静态类型；不支持接口到具体类型的下转。跨模块使用需 `pub interface`。
 
 #### 自动方法：`.str()` / `.new()` / `.del()`
 
@@ -465,10 +498,10 @@ fn main() {
 | `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 146 | 40 个成功用例各跑优化开关；66 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC 均 146/146（Windows GCC 因宿主内存未完成） |
-| `make test-modules` | 43 | 14 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC 均 43/43（Windows GCC 因宿主内存未完成） |
+| `make test-c-only` | 152 | 41 个成功用例各跑优化开关；70 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 152/152 |
+| `make test-modules` | 45 | 15 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 45/45 |
 
-当前总回归：`173 + 23 + 7 + 146 + 43 = 392` 项；`tests/` 下共 216 个 `.v` 文件。
+当前总回归：`173 + 23 + 7 + 152 + 45 = 400` 项；`tests/` 下共 218 个 `.v` 文件。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。
 

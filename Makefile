@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-tcc test-ir test-c-only test-modules tools tools-check run tokens aot vgen win bsd macos bench bench-gcc
+.PHONY: all clean test test-tcc test-ir test-c-only test-modules tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
 
 tools:
 	python3 scripts/setup_tools.py
@@ -60,8 +60,11 @@ bench: $(BIN)
 bench-gcc: $(BIN)
 	python3 ./tests/run_benchmarks.py --cc gcc
 
-win: $(BIN)
+win:
 	./build_win.sh
+
+win-ps:
+	pwsh -NoProfile -ExecutionPolicy Bypass -File build_win.ps1
 
 bsd:
 	./build_bsd.sh

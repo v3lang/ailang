@@ -52,6 +52,22 @@ make                  # equivalent; also provides make test / make run / make to
 Artifact: `bin/v001` (a roughly 50 KB static ELF with the historical artifact
 name) — this is the **interpreter**, which needs a `.v` source file at run time.
 
+Windows no longer depends on a Linux cross-build. The interpreter can be
+bootstrapped locally with the w64devkit `as.exe` / `ld.exe` already installed
+under `third/`:
+
+```powershell
+pwsh -NoProfile -File build_win.ps1
+pwsh -NoProfile -File build_win.ps1 -Out bin\v001.exe -NoSmoke
+```
+
+The script filters the `.note.GNU-stack` directives that `as` rejects, assembles
+the ten freestanding modules with `--64`, links them with `ld -m i386pep`, and
+injects the KERNEL32 import table through `vlib/compiler/pewrap.py`. A smoke
+check runs `examples/basics/hello.v`; `-KeepRaw` keeps the pre-injection
+`bin/obj/v001.raw.exe` for link debugging. It requires Python and a prior
+`python scripts\setup_tools.py`.
+
 ## Toolchain Setup (new machine)
 
 `third/` holds the local toolchains and is excluded by `.gitignore`, so a fresh
@@ -218,8 +234,18 @@ landed:
   return types against the method signature, and `println(f)` prints `<fn>`.
   Taking a method value from a `mut` receiver is an error, which prevents a fake
   binding that cannot reflect mutations. Overloads with the same name but
-  different signatures and interface methods are still unimplemented; automatic
-  `str/new/del` may be overridden by an explicit method with the same name.
+  different signatures are still unimplemented; automatic `str/new/del` may be
+  overridden by an explicit method with the same name.
+- Interfaces: `interface Speaker { speak() string }` declares a method set, and
+  `mut s Speaker = Dog{}` assigns a struct that implements it (explicit
+  `s Speaker = Dog{}`, parameters, and return values are also supported). The
+  concrete methods must use value receivers (no `mut` / `&S`) and must match
+  name, parameter types, and return type exactly. Interface calls dispatch on
+  the runtime struct tag in generated C; missing implementations and
+  uninitialized interface values are compile errors. First-stage limits:
+  interface methods cannot use `mut` receivers; interfaces are not yet allowed
+  as the static type of struct fields, array elements, or map values; there is
+  no cast from an interface back to a concrete type.
 - Diagnostic spans: syntax and semantic errors are uniformly printed as
   `file:line:col: vc: error: ...`; module-loading errors fall back to the entry
   file. Unused local variables and unused imports produce
@@ -276,6 +302,21 @@ name := 'world'
 println('hello $name')
 println('sum=${3 + 4}')
 println('  pad  '.trim_space().to_upper())
+
+interface Speaker {
+	speak() string
+}
+
+struct Dog {
+	name string
+}
+
+fn (d Dog) speak() string {
+	return d.name
+}
+
+mut s Speaker = Dog{name: 'dog'}
+println(s.speak())      // dog
 ```
 
 Semantic conventions are documented in [docs/status.md](docs/status.md): slices
@@ -311,8 +352,8 @@ written `bar.fn()`. Only imported aliases resolve `alias.member(` as a module
 call, so an ordinary `obj.method()` is not hijacked. Module functions, struct
 literals, qualified types (`[]foo.Point`), struct methods, automatic `.str()`,
 `foo.CONST`, `foo.Type`, and `foo.Color.member` are all usable across modules.
-At present `pub` controls cross-module functions, structs, constants, type
-aliases, and enums; fields and methods remain visible with the struct. `v.mod`
+At present `pub` controls cross-module functions, structs, interfaces, constants,
+type aliases, and enums; fields and methods remain visible with the struct. `v.mod`
 dependency fields, incremental compilation, and forward references to aliases
 are not implemented yet.
 
@@ -320,10 +361,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 173 regressions; C backend 23/23; IR 7/7; C-only 146/146; modules 43/43 |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 173 regressions; C backend 23/23; IR 7/7; C-only 152/152; modules 45/45 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 146/146, modules 43/43 (TCC; GCC not completed due to host memory) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 152/152, modules 45/45 (TCC and GCC) |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -429,12 +470,12 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 146/146 and
-modules 43/43 (Linux TCC/GCC and Windows TCC; Windows GCC was not completed due
-to host memory). `make test` remains 173/173. See
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 152/152 and
+modules 45/45 (Linux TCC/GCC and Windows TCC/GCC; Windows w64devkit GCC 15.2 is
+now fully green). `make test` remains 173/173. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
-in the first C/TCC version, no same-name overloads or interface methods, method
-values only on non-`mut` receivers) and P2 alignment.
+in the first C/TCC version, no same-name overloads, interface methods use value
+receivers only, method values only on non-`mut` receivers) and P2 alignment.
 
 ## Supported Syntax (Minimal Usable Subset of V)
 
@@ -549,7 +590,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 146/146, modules 43/43.
+  23/23, IR 7/7, C-only 152/152, modules 45/45.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
   existing zero-libc runtime; `tests/run_vgen_tests.sh` passes all 21 source
@@ -568,9 +609,10 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
 make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 = 173
 make test-tcc    # C/TCC 23 items (requires tcc; TCC=gcc can validate generated C with gcc first)
 make test-ir     # IR optimization 7 items (6 semantic cases + --no-opt consistency; requires tcc)
-make test-c-only # C-only 146 items (40 success cases × optimization on/off + 66 diagnostic/warning cases; checks the diagnostic directory first)
-make test-modules # modules 43 items (14 success cases × optimization on/off + 15 load/visibility diagnostics)
-./build_win.sh   # cross-build bin/v001.exe
+make test-c-only # C-only 152 items (41 success cases × optimization on/off + 70 diagnostic/warning cases; checks the diagnostic directory first)
+make test-modules # modules 45 items (15 success cases × optimization on/off + 15 load/visibility diagnostics)
+pwsh -File build_win.ps1   # native Windows build of bin\v001.exe
+./build_win.sh   # cross-build bin/v001.exe on POSIX
 ./tests/run_tests.sh
 ./tests/run_aot_tests.sh
 ./tests/run_negative_tests.sh   # stderr channel / vgen capacity limits
@@ -588,12 +630,12 @@ python tests\run_ir_tests.py
 # 7 passed; asserts each IR statistic and compares output with --no-opt
 
 python tests\run_c_only_tests.py
-# 146 passed; 40 success cases × optimization on/off + 66 diagnostic/warning cases
+# 152 passed; 41 success cases × optimization on/off + 70 diagnostic/warning cases
 
 python tests\run_module_tests.py
-# 43 passed; 14 success cases × optimization on/off + 15 module diagnostics
+# 45 passed; 15 success cases × optimization on/off + 15 module diagnostics
 python tests\run_module_tests.py --cc gcc
-# 43 passed; w64devkit GCC 15.2
+# 45 passed; w64devkit GCC 15.2
 
 python tests\run_benchmarks.py
 # TCC and GCC compile time, fib/string/array/map run time, artifact size

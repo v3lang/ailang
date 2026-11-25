@@ -407,6 +407,20 @@ msg_sem_bad_receiver: .asciz "cannot call method `{name}` on {type}"
 msg_sem_method_arg: .asciz "method `{struct}.{name}` argument `{param}` expects {expected}, got {actual}"
 .globl msg_sem_method_arity
 msg_sem_method_arity: .asciz "method `{struct}.{name}` expects {arity} argument(s), got {actual}"
+.globl msg_c_interface_mut
+msg_c_interface_mut: .asciz "interface `{name}` methods use value receivers only"
+.globl msg_sem_unknown_interface
+msg_sem_unknown_interface: .asciz "unknown interface: {name}"
+.globl msg_sem_interface_method
+msg_sem_interface_method: .asciz "interface {interface} has no method `{name}`"
+.globl msg_sem_iface_impl
+msg_sem_iface_impl: .asciz "struct {struct} does not implement interface {interface}"
+.globl msg_sem_iface_zero
+msg_sem_iface_zero: .asciz "interface {interface} has no zero value; declare it with an initializer"
+.globl msg_sem_var_type
+msg_sem_var_type: .asciz "cannot initialize `{name}` of type {expected} with {actual}"
+.globl msg_module_private_interface
+msg_module_private_interface: .asciz "interface `{name}` in module {module} is private"
 .globl msg_sem_map_method
 msg_sem_map_method: .asciz "map has no method `{name}`"
 .globl msg_sem_map_arity

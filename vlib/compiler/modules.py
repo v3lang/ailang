@@ -48,6 +48,7 @@ class LoadedProgram:
     decl_spans: Dict[Tuple[str, str], Tuple[str, int]] = field(default_factory=dict)
     imports: List[Tuple[str, str, Tuple[str, int]]] = field(default_factory=list)
     used_imports: set = field(default_factory=set)
+    interfaces: Dict[str, vc.InterfaceDecl] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -201,39 +202,46 @@ class Loader:
         module_enums: Dict[str, Set[str]] = {}
         module_types: Dict[str, Set[str]] = {}
         module_consts: Dict[str, Set[str]] = {}
+        module_interfaces: Dict[str, Set[str]] = {}
         exports: Dict[str, Set[str]] = {}
         export_structs: Dict[str, Set[str]] = {}
         export_enums: Dict[str, Set[str]] = {}
         export_types: Dict[str, Set[str]] = {}
         export_consts: Dict[str, Set[str]] = {}
+        export_interfaces: Dict[str, Set[str]] = {}
         for name, info in self.modules.items():
             funcs: Set[str] = set()
             structs: Set[str] = set()
             enums: Set[str] = set()
             types: Set[str] = set()
             consts: Set[str] = set()
+            interfaces: Set[str] = set()
             for parsed in info.files:
                 funcs.update(parsed.funcs)
                 structs.update(parsed.parser.structs)
                 enums.update(parsed.parser.enums)
                 types.update(parsed.parser.type_aliases)
                 consts.update(parsed.parser.const_exprs)
+                interfaces.update(parsed.parser.interfaces)
             module_names[name] = funcs
             module_structs[name] = structs
             module_enums[name] = enums
             module_types[name] = types
             module_consts[name] = consts
+            module_interfaces[name] = interfaces
             exports[name] = set()
             export_structs[name] = set()
             export_enums[name] = set()
             export_types[name] = set()
             export_consts[name] = set()
+            export_interfaces[name] = set()
             for parsed in info.files:
                 exports[name].update(parsed.parser.pub_funcs)
                 export_structs[name].update(parsed.parser.pub_structs)
                 export_enums[name].update(parsed.parser.pub_enums)
                 export_types[name].update(parsed.parser.pub_types)
                 export_consts[name].update(parsed.parser.pub_consts)
+                export_interfaces[name].update(parsed.parser.pub_interfaces)
 
         funcs_all: Dict[str, Tuple[List[str], list]] = {}
         structs_all: Dict[str, List[Tuple[str, str]]] = {}
@@ -243,6 +251,7 @@ class Loader:
         consts_all: Dict[str, list] = {}
         aliases_all: Dict[str, str] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
+        interfaces_all: Dict[str, vc.InterfaceDecl] = {}
         spans_all: Dict[int, Tuple[str, int]] = {}
         func_spans_all: Dict[str, Tuple[str, int]] = {}
         method_spans_all: Dict[Tuple[str, str], Tuple[str, int]] = {}
@@ -271,7 +280,10 @@ class Loader:
                                     export_structs, export_enums, export_types,
                                     export_consts, module_structs, module_enums,
                                     module_types, module_consts,
-                                    parsed.parser.spans, spans_all)
+                                    parsed.parser.spans, spans_all,
+                                    local_interfaces=module_interfaces[module],
+                                    export_interfaces=export_interfaces,
+                                    all_interfaces=module_interfaces)
                 for cname, cexpr in parsed.parser.const_exprs.items():
                     qname = self._qualify(module, cname)
                     if qname in consts_all:
@@ -299,6 +311,26 @@ class Loader:
                     span = parsed.parser.decl_spans.get(("enum", ename))
                     if span:
                         decl_spans_all[("enum", qname)] = span
+                for iname, iface in parsed.parser.interfaces.items():
+                    qname = self._qualify(module, iname)
+                    if qname in interfaces_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    interfaces_all[qname] = vc.InterfaceDecl(
+                        qname,
+                        [vc.InterfaceMethod(
+                            method.name,
+                            list(method.params),
+                            [(pname, resolver.type_name(ptype))
+                             for pname, ptype in method.param_types],
+                            resolver.type_name(method.ret),
+                        ) for method in iface.methods],
+                        iface.public,
+                        module,
+                    )
+                    span = parsed.parser.decl_spans.get(("interface", iname))
+                    if span:
+                        decl_spans_all[("interface", qname)] = span
                 for name, (params, body) in parsed.funcs.items():
                     qname = self._qualify(module, name)
                     if qname in funcs_all:
@@ -357,7 +389,7 @@ class Loader:
                              sorted(self.modules), consts_all, aliases_all,
                              enums_all, spans_all, dict(self.sources),
                              func_spans_all, method_spans_all, decl_spans_all,
-                             imports_all, used_imports_all)
+                             imports_all, used_imports_all, interfaces_all)
 
 
 class Resolver:
@@ -375,7 +407,10 @@ class Resolver:
                  all_types: Dict[str, Set[str]],
                  all_consts: Dict[str, Set[str]],
                  spans_in: Optional[Dict[int, Tuple[str, int]]] = None,
-                 spans_out: Optional[Dict[int, Tuple[str, int]]] = None) -> None:
+                 spans_out: Optional[Dict[int, Tuple[str, int]]] = None,
+                 local_interfaces: Optional[Set[str]] = None,
+                 export_interfaces: Optional[Dict[str, Set[str]]] = None,
+                 all_interfaces: Optional[Dict[str, Set[str]]] = None) -> None:
         self.module = module
         self.aliases = aliases
         self.local_funcs = local_funcs
@@ -383,15 +418,18 @@ class Resolver:
         self.local_enums = local_enums
         self.local_types = local_types
         self.local_consts = local_consts
+        self.local_interfaces = local_interfaces or set()
         self.exports = exports
         self.export_structs = export_structs
         self.export_enums = export_enums
         self.export_types = export_types
         self.export_consts = export_consts
+        self.export_interfaces = export_interfaces or {}
         self.all_structs = all_structs
         self.all_enums = all_enums
         self.all_types = all_types
         self.all_consts = all_consts
+        self.all_interfaces = all_interfaces or {}
         self.spans_in = spans_in or {}
         self.spans_out = spans_out if spans_out is not None else {}
 
@@ -437,11 +475,18 @@ class Resolver:
                     if leaf in self.all_types.get(actual, set()):
                         raise ValueError(vc.msg("msg_module_private_type",
                                                 module=actual, name=leaf))
+                    if leaf in self.export_interfaces.get(actual, set()):
+                        return f"{actual}.{leaf}"
+                    if leaf in self.all_interfaces.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_interface",
+                                                module=actual, name=leaf))
                     raise ValueError(vc.msg("msg_module_private_type",
                                             module=actual, name=leaf))
             raise ValueError(vc.msg("msg_module_not_imported",
                                     name=t.split(".", 1)[0]))
         if t in self.local_structs or t in self.local_enums or t in self.local_types:
+            return self.qualified_name(self.module, t)
+        if t in self.local_interfaces:
             return self.qualified_name(self.module, t)
         return t
 
@@ -538,6 +583,13 @@ class Resolver:
         if kind == "structlit":
             return ("structlit", self.type_name(str(node[1])),
                     [(fname, self.expr(value)) for fname, value in node[2]])
+        if kind == "zeroiface":
+            return ("zeroiface", self.type_name(str(node[1])))
+        if kind == "vardecl":
+            parts = ["vardecl", node[1], self.expr(node[2]), node[3]]
+            if len(node) > 4:
+                parts.append(self.type_name(str(node[4])))
+            return tuple(parts)
         if kind == "typedarray":
             return ("typedarray", self.type_name(str(node[1])), self.expr(node[2]))
         if kind == "fixedarray":
