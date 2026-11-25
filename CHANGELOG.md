@@ -2,11 +2,35 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.1（质量收口：CI、诊断
-位置、告警、方法值、基准）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.1 + 0.2.2 工作树（Windows 本机
+自举、C-only interface、struct/方法审查）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
+
+## [0.2.2] - 2026-11-26
+
+### Added
+
+- **Windows 本机自举**：`build_win.ps1` 直接调用 `third/pygcc/.../w64devkit/bin/as.exe`
+  与 `ld.exe` 汇编十个模块，过滤 `.section .note.GNU-stack`，`ld -m i386pep`
+  链接后由 `vlib/compiler/pewrap.py` 注入 KERNEL32 导入表；`Makefile` 增加 `win-ps`。
+  `bin/v001.exe` 66,048 B，解释器 20/20、功能 11/11。
+- **C-only interface**：`interface Name { method(params) Ret }`、值接收者方法集、
+  显式接口变量（含 `mut`）、接口参数与返回值、运行期 `Value.tag == 100 + sid`
+  标签派发、跨模块 `pub interface`；诊断覆盖缺实现、未知方法、接口零值、`mut`
+  接口方法和私有接口。新增 `tests/c_only/interfaces/` 与
+  `tests/modules/module_interface/`。
+- **struct/方法审查**：重复 struct 名、struct 内重复字段、结构体字面量重复字段均在
+  编译期报错；结构体 `==`/`!=`/`<`/`<=`/`>`/`>=` 显式拒绝，避免 boxed `Value`
+  按指针身份比较产生静默错误；`&S` 指针接收者的方法值要求根变量可变。
+
+### Changed
+
+- C-only 157/157（41 成功 × 2 + 75 诊断/告警）、模块 45/45（15 × 2 + 15 诊断），
+  Linux TCC/GCC 与 Windows TCC/GCC 全绿；总计 405 项，`tests/` 下 223 个 `.v` 文件。
+- 结构体比较列为未实现特性，需要逐字段比较；README、`docs/status.md`、
+  `docs/tcc-backend.md` 与 roadmap 同步限制与计数。
 
 ## [0.2.1] - 2026-11-24
 

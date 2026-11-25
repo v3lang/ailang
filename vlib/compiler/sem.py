@@ -1037,7 +1037,12 @@ class Analyzer:
             if sid not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=sid))
             fields = dict(self.structs[sid])
+            seen_fields: set = set()
             for fname, value in node[2]:
+                if fname in seen_fields:
+                    raise ValueError(_msg("msg_sem_dup_field_init",
+                                          struct=sid, field=fname))
+                seen_fields.add(fname)
                 if fname not in fields:
                     raise ValueError(_msg("msg_sem_no_field", parent=sid, field=fname))
                 vtype = self.expr_type(value)
@@ -1059,6 +1064,10 @@ class Analyzer:
                 if op in ("==", "!=", "<", "<=", ">", ">="):
                     return "bool"
                 raise ValueError(_msg("msg_sem_enum_op", op=op, enum=left))
+            if (left in self.structs or right in self.structs) and op in (
+                    "==", "!=", "<", "<=", ">", ">="):
+                raise ValueError(_msg("msg_sem_struct_cmp", op=op,
+                                      type=left if left in self.structs else right))
             if op in ("&&", "||"):
                 for t in (left, right):
                     if _known(t) and t != "bool":
@@ -1165,6 +1174,12 @@ class Analyzer:
                     if method.mutable:
                         raise ValueError(_msg("msg_sem_method_value_mut",
                                               name=field))
+                    if method.pointer:
+                        root = self.root_name(node[1])
+                        sym = self.lookup(root) if root is not None else None
+                        if root is None or sym is None or not sym.mutable:
+                            raise ValueError(_msg("msg_sem_method_value_ptr",
+                                                  name=field))
                     return "fn"
                 raise ValueError(_msg("msg_sem_no_field", parent=parent, field=field))
             return fields[field]

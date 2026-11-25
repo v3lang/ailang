@@ -165,8 +165,11 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   模块调用，跨模块调用报 `private to module`。方法值 `f := p.name` 生成绑定接收者的
   可调用值：值接收者在绑定时复制，`&S` 接收者共享原对象；调用 `f(args)` 按方法签名
   检查参数与返回类型，`println(f)` 输出 `<fn>`。`mut` 接收者的方法值会报错，避免写出
-  无法反映修改的假绑定。同名多签名重载仍未实现；自动 `str/new/del` 可被同名显式方法
-  覆盖。
+  无法反映修改的假绑定；`&S` 接收者的方法值要求接收者根变量可变。同名多签名重载仍
+  未实现；自动 `str/new/del` 可被同名显式方法覆盖。
+- 结构体比较：不支持 `==` / `!=` / `<` / `<=` / `>` / `>=`，编译期报
+  `struct ... does not support ... comparison`，需要逐字段比较。
+- 结构体声明检查重复结构体名和重复字段名；字面量重复字段在语义阶段报错，不再静默覆盖。
 - 接口：`interface Speaker { speak() string }` 声明方法集合；`mut s Speaker = Dog{}`
   把实现该集合的结构体赋给接口（也支持显式 `s Speaker = Dog{}`、函数参数和返回值）。
   实参必须为值接收者、非 `mut`/非 `&S`，且方法名、参数类型和返回类型完全一致；
@@ -273,10 +276,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 152/152；模块 45/45 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 157/157；模块 45/45 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 152/152、模块 45/45（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 157/157、模块 45/45（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -369,10 +372,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 152/152，模块专项 45/45（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
+专项 157/157，模块专项 45/45（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
 w64devkit GCC 15.2 已全绿）。`make test` 仍为 173/173。
-限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者）
-和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
+限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
+结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
 ## 支持的语法（V 语言最小可用子集）
 
@@ -478,7 +481,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 152/152、模块 45/45。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 157/157、模块 45/45。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -493,7 +496,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 152 项（41 个成功用例 × 优化开关 + 70 个诊断/告警用例；先检查诊断目录）
+make test-c-only # C-only 157 项（41 个成功用例 × 优化开关 + 75 个诊断/告警用例；先检查诊断目录）
 make test-modules # 模块 45 项（15 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
@@ -514,7 +517,7 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 152 passed；41 个成功用例 × 优化开关 + 70 个诊断/告警用例
+# 157 passed；41 个成功用例 × 优化开关 + 75 个诊断/告警用例
 
 python tests\run_module_tests.py
 # 45 passed；15 个成功用例 × 优化开关 + 15 个模块诊断

@@ -705,10 +705,16 @@ class Parser:
     def parse_struct_decl(self) -> None:
         self.take("kw", "struct")
         name = str(self.take("id").val)
+        if name in self.structs:
+            raise ValueError(msg("msg_c_dup_struct", name=name))
         self.take_p("{")
         fields: List[Tuple[str, str]] = []
+        seen: set = set()
         while not self.at("p", "}"):
             fname = str(self.take("id").val)
+            if fname in seen:
+                raise ValueError(msg("msg_c_dup_field", struct=name, name=fname))
+            seen.add(fname)
             ftype = self.parse_type()
             fields.append((fname, ftype))
             if self.at("p", ","):

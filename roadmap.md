@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.1` + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-24，173 项 + C 23 项 + IR 7 项 + C-only 146 项 + 模块 43 项）
+> 基线：vlang `v0.2.1` + v0.2.2 工作树 + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-26，173 项 + C 23 项 + IR 7 项 + C-only 157 项 + 模块 45 项）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：规划稿 + 可勾选检查清单，2026-11-24
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -9,7 +9,7 @@
 ## 1. 结论先行
 
 1. **当前 vlang 不是“只差几个库”的 V**。它是一个能跑最小子集的 tree-walking 解释器，加上一个 Python AOT 前端和一个自举代码生成器；距离“全栈开发”缺的是语言核心、类型系统、运行时、标准库、工具链、生态六层能力。
-2. **不能把“达到 V 0.5.2”理解成一次性补齐所有语法**。V 0.5.2 已经是带 GC、ownership、V2 后端、veb、ORM、模块、泛型、接口、sum type、C 互操作的完整工具链；vlang 目前已有 C-only 模块首版，但仍无 GC、网络、数据库，泛型/接口/sum type 也未实现。
+2. **不能把“达到 V 0.5.2”理解成一次性补齐所有语法**。V 0.5.2 已经是带 GC、ownership、V2 后端、veb、ORM、模块、泛型、接口、sum type、C 互操作的完整工具链；vlang 目前已有 C-only 模块与接口首版，但仍无 GC、网络、数据库，泛型/sum type 也未实现。
 3. **推荐路线是“先全栈 MVP，再兼容收敛”**：先用一个可部署的 Web 应用倒逼语言、运行时和标准库，再做 V 0.5.2 兼容性加固。这样每一步都有可运行产物，不会陷入“先补三年语法再写第一个页面”。
 4. **全栈目标建议采用 hosted 运行时**：保留纯汇编 freestanding 模式作为项目特色，同时新增 hosted 后端（生成 C，或生成汇编并链接 libc）承接 TLS、SQLite、DNS、线程等能力。继续用纯汇编从零实现这些基础设施，工期至少乘以 2–2.5。
 5. **粗估**：做到“可部署全栈 MVP”约 55–75 人月；3 人核心约 18–25 个月，5 人约 11–15 个月，单人约 4.5–6 年。做到“V 0.5.2 常用面兼容”约 85–120 人月；3 人约 30–40 个月，5 人约 18–24 个月，单人约 7.5–10 年。以上含约 25% 缓冲，不含 GUI/移动端/Wasm/内核等非全栈目标。
@@ -20,7 +20,7 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut` 接收者、自动 `str/new/del`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、`?T`/`!T` 首批可选返回与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测 | 无接口、无 sum type、无泛型、无闭包、可选参数/字段、`err` 绑定与多语句 `or` 未实现；`defer` 仅函数体顶层，不支持块级/条件 defer；`assert` 无源位置；方法无指针接收者、同名多签名重载、可见性；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；模块无 `pub` 字段/方法、依赖字段 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测 | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；无 sum type、无泛型、无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体无字段级 `mut`/`pub`、嵌入、`==` 比较；模块无 `pub` 字段、依赖字段 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无可见性 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
@@ -393,13 +393,19 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 诊断带文件/行/列：语法、语义、模块加载错误统一 `file:line:col:`
 - [x] 未使用局部变量与导入告警；参数、接收者、`err` 不告警
 - [x] 方法值 `f := p.method`：值复制、`&S` 共享、签名检查；`mut` 接收者报错
-- [x] C-only 146/146、模块 43/43（Linux TCC/GCC 与 Windows TCC；Windows GCC 待补）
+- [x] C-only 157/157、模块 45/45（Linux TCC/GCC 与 Windows TCC/GCC 全绿）
 - [x] 基准脚本与 `baseline.json`：编译耗时、fib/字符串/数组/map、C/可执行体积
 - [x] README、CHANGELOG、status、tcc-backend 与 roadmap 同步到 v0.2.1
 
+### v0.2.2 工作树 — Windows 自举 / 接口 / struct 审查（2026-11-26）
+
+- [x] Windows 本机自举 `build_win.ps1`（w64devkit `as`/`ld` + `pewrap.py`），`make win-ps`
+- [x] 接口：声明、实现检查、接口方法调用、跨模块 `pub interface`；C-only 152/152、模块 45/45
+- [x] struct 审查：重复结构体/字段、字面量重复字段诊断；结构体比较显式拒绝；`&S` 方法值不可变接收者诊断；C-only 157/157
+
 ### v0.3.0 — 类型系统与 hosted 后端（P2）
 
-- [ ] 接口：声明、实现检查、接口方法调用
+- [x] 接口：声明、实现检查、接口方法调用（首版，值接收者）
 - [ ] sum type：声明、构造、`match` 收窄
 - [ ] 泛型：声明、约束、单态化、泛型容器/函数
 - [ ] `comptime` 基础、attributes、`unsafe`

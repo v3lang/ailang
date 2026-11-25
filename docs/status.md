@@ -376,7 +376,9 @@ fn main() {
 - 方法可以调用同结构体的其他方法，也可以调用顶层函数。
 - 限制：不支持同名多签名重载；接口方法见下一节。方法名 `push` / `len` 与现有内建成员语法
   冲突，暂不可用。赋值目标不是变量/字段/下标（如 `p.scaled(2).x = 9`）会报错。
-  自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。
+  自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。结构体 `==` / `!=` /
+  `<` / `<=` / `>` / `>=` 暂不支持，编译期报 `struct ... does not support ... comparison`，
+  需要逐字段比较；也不支持字段级 `mut`/`pub` 块、结构体嵌入与泛型结构体。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
@@ -498,10 +500,10 @@ fn main() {
 | `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 152 | 41 个成功用例各跑优化开关；70 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 152/152 |
+| `make test-c-only` | 157 | 41 个成功用例各跑优化开关；75 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 157/157 |
 | `make test-modules` | 45 | 15 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 45/45 |
 
-当前总回归：`173 + 23 + 7 + 152 + 45 = 400` 项；`tests/` 下共 218 个 `.v` 文件。
+当前总回归：`173 + 23 + 7 + 157 + 45 = 405` 项；`tests/` 下共 223 个 `.v` 文件。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。
 

@@ -119,6 +119,8 @@ msg_sem_enum_method: .asciz "enum {enum} has no method `{name}`"
 msg_sem_private_method: .asciz "method `{name}` of {struct} is private to module {module}"
 .globl msg_sem_method_value_mut
 msg_sem_method_value_mut: .asciz "cannot take a method value from mutable receiver method `{name}`"
+.globl msg_sem_method_value_ptr
+msg_sem_method_value_ptr: .asciz "cannot take a method value from pointer receiver method `{name}` on an immutable receiver"
 .globl msg_sem_enum_op
 msg_sem_enum_op:    .asciz "operator `{op}` is not supported for enum {enum}"
 .globl msg_match_empty
@@ -317,6 +319,10 @@ msg_sem_return_type: .asciz "cannot return {actual} from {expected} function"
 msg_sem_loop_control: .asciz "`{kind}` outside a loop"
 .globl msg_sem_no_field
 msg_sem_no_field:  .asciz "struct {parent} has no field `{field}`"
+.globl msg_sem_dup_field_init
+msg_sem_dup_field_init: .asciz "duplicate field `{field}` in struct literal {struct}"
+.globl msg_sem_struct_cmp
+msg_sem_struct_cmp: .asciz "struct {type} does not support `{op}` comparison"
 .globl msg_sem_field_assign
 msg_sem_field_assign: .asciz "cannot assign {actual} to field {parent}.{field} of type {expected}"
 .globl msg_sem_array_index
@@ -397,6 +403,10 @@ msg_c_unsupported_stmt: .asciz "unsupported statement node: {kind}"
 msg_c_bad_assign:  .asciz "unsupported assignment target"
 .globl msg_c_dup_method
 msg_c_dup_method:  .asciz "duplicate method `{struct}.{name}`"
+.globl msg_c_dup_struct
+msg_c_dup_struct:  .asciz "duplicate struct `{name}`"
+.globl msg_c_dup_field
+msg_c_dup_field:   .asciz "duplicate field `{struct}.{name}`"
 .globl msg_sem_unknown_method
 msg_sem_unknown_method: .asciz "struct {struct} has no method `{name}`"
 .globl msg_sem_mut_receiver
