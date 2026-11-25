@@ -49,6 +49,7 @@ class LoadedProgram:
     imports: List[Tuple[str, str, Tuple[str, int]]] = field(default_factory=list)
     used_imports: set = field(default_factory=set)
     interfaces: Dict[str, vc.InterfaceDecl] = field(default_factory=dict)
+    field_meta: Dict[Tuple[str, str], vc.FieldMeta] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -102,11 +103,17 @@ def _check_vmod(root: Path) -> None:
 
 
 class Loader:
-    def __init__(self, entry_path: str) -> None:
+    def __init__(self, entry_path: str, stdlib_root: Optional[Path] = None,
+                 cwd: Optional[Path] = None) -> None:
         self.entry_arg = entry_path
         self.entry = Path(entry_path).resolve()
         self.root, self.has_vmod = _find_project_root(self.entry)
         self.module_root = self.root / "modules"
+        self.stdlib_root = (
+            Path(stdlib_root).resolve() if stdlib_root is not None
+            else Path(__file__).resolve().parents[1]
+        )
+        self.cwd = Path(cwd).resolve() if cwd is not None else Path.cwd().resolve()
         self.modules: Dict[str, ModuleInfo] = {}
         self.status: Dict[str, str] = {}
         self.stack: List[str] = []
@@ -116,15 +123,22 @@ class Loader:
     # ---------------------------------------------------------------- discovery
     def _module_files(self, name: str) -> List[Path]:
         rel = Path(*name.split("."))
+        # Lookup order: stdlib vlib, current directory, project root. The
+        # modules/ subdirectories and the entry directory are retained as
+        # compatibility fallbacks after the three primary roots.
         candidates = [
+            self.stdlib_root / rel,
+            self.cwd / rel,
             self.root / rel,
-            self.module_root / rel,
             self.entry.parent / rel,
+            self.module_root / rel,
             self.entry.parent / "modules" / rel,
+            self.cwd / "modules" / rel,
         ]
         seen: Set[Path] = set()
         found_dir = False
         for directory in candidates:
+            directory = directory.resolve()
             if not directory.is_dir() or directory in seen:
                 continue
             seen.add(directory)
@@ -132,9 +146,10 @@ class Loader:
             files = sorted(p for p in directory.glob("*.v") if p.is_file())
             if files:
                 return files
-        single = self.root / (str(rel) + ".v")
-        if single.is_file():
-            return [single]
+        for base in (self.stdlib_root, self.cwd, self.root, self.entry.parent):
+            single = base / (str(rel) + ".v")
+            if single.is_file():
+                return [single]
         if found_dir:
             raise ValueError(vc.msg("msg_module_empty", name=name))
         raise ValueError(vc.msg("msg_module_missing", name=name))
@@ -252,6 +267,7 @@ class Loader:
         aliases_all: Dict[str, str] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
         interfaces_all: Dict[str, vc.InterfaceDecl] = {}
+        field_meta_all: Dict[Tuple[str, str], vc.FieldMeta] = {}
         spans_all: Dict[int, Tuple[str, int]] = {}
         func_spans_all: Dict[str, Tuple[str, int]] = {}
         method_spans_all: Dict[Tuple[str, str], Tuple[str, int]] = {}
@@ -355,6 +371,11 @@ class Loader:
                     structs_all[qname] = [
                         (fname, resolver.type_name(ftype)) for fname, ftype in fields
                     ]
+                    for fname, _ftype in fields:
+                        meta = parsed.parser.field_meta.get((sname, fname))
+                        if meta is not None:
+                            field_meta_all[(qname, fname)] = vc.FieldMeta(
+                                meta.public, meta.mutable, meta.embed, module)
                     span = parsed.parser.decl_spans.get(("struct", sname))
                     if span:
                         decl_spans_all[("struct", qname)] = span
@@ -389,7 +410,8 @@ class Loader:
                              sorted(self.modules), consts_all, aliases_all,
                              enums_all, spans_all, dict(self.sources),
                              func_spans_all, method_spans_all, decl_spans_all,
-                             imports_all, used_imports_all, interfaces_all)
+                             imports_all, used_imports_all, interfaces_all,
+                             field_meta_all)
 
 
 class Resolver:

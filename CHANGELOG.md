@@ -2,8 +2,8 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.1 + 0.2.2 工作树（Windows 本机
-自举、C-only interface、struct/方法审查）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工作树（Windows 本机
+自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
@@ -24,11 +24,23 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.1 + 0
 - **struct/方法审查**：重复 struct 名、struct 内重复字段、结构体字面量重复字段均在
   编译期报错；结构体 `==`/`!=`/`<`/`<=`/`>`/`>=` 显式拒绝，避免 boxed `Value`
   按指针身份比较产生静默错误；`&S` 指针接收者的方法值要求根变量可变。
+- **struct 字段修饰与嵌入**：默认私有不可变，`mut:` 私有可变、`pub:` 公有只读、
+  `pub mut:` 公有可变，支持内联写法；跨模块私有读取、只读字段写入分别报
+  `private to module` 与 `cannot assign to immutable field`。裸类型名嵌入生成匿名字段，
+  支持字段/方法提升、`mut`/`&S` 提升的路径可变性检查；拒绝 `&T` 嵌入、嵌入环与
+  非 struct 嵌入。新增 C-only 成功/诊断夹具与跨模块 `module_fields`。
+- **版本命令**：新增 `vlang.py`、`vlang.sh`、`vlang.cmd`、`vlang.ps1`，版本唯一来源为
+  `vlib/compiler/version.py`；`vlang -v` 与 `vcc -v` 均输出 `vlang 0.2.2`，其余参数
+  转发给 `vlib/compiler/vcc.py`。
+- **模块查找路径**：`Loader` 按仓库标准库 `vlib/<module>`、进程当前目录
+  `<cwd>/<module>`、项目根 `<project>/<module>` 的顺序查找；入口目录与
+  `modules/` 保留为兼容回退，空目录继续向低优先级探测。`stdlib_root`/`cwd`
+  可注入，新增 `tests/run_module_lookup_tests.py` 5 项。
 
 ### Changed
 
-- C-only 157/157（41 成功 × 2 + 75 诊断/告警）、模块 45/45（15 × 2 + 15 诊断），
-  Linux TCC/GCC 与 Windows TCC/GCC 全绿；总计 405 项，`tests/` 下 223 个 `.v` 文件。
+- C-only 166/166（43 成功 × 2 + 80 诊断/告警）、模块 49/49（16 × 2 + 17 诊断），
+  Linux TCC/GCC 与 Windows TCC/GCC 全绿；总计 427 项（含版本命令 4 项、模块查找 5 项），`tests/` 下 236 个 `.v` 文件。
 - 结构体比较列为未实现特性，需要逐字段比较；README、`docs/status.md`、
   `docs/tcc-backend.md` 与 roadmap 同步限制与计数。
 

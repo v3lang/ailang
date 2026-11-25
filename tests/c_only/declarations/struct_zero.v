@@ -1,8 +1,10 @@
 struct Inner {
+mut:
 	n int
 }
 
 struct Outer {
+mut:
 	i Inner
 	b bool
 	s string

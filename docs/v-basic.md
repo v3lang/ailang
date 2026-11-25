@@ -31,7 +31,8 @@ fn main() {
 - 文件头可写 `module foo`；省略即 `main`。`main` 入口文件必须声明 `main`。
 - `import foo` 默认别名 `foo`；`import foo.bar` 默认别名 `bar`；`as` 可改别名。
 - 项目根是入口文件最近的 `v.mod` 祖先目录；没有 `v.mod` 时以入口目录为根。模块
-  位于 `<root>/<module>/*.v` 或 `<root>/modules/<module>/*.v`。
+  按标准库 `vlib/<module>`、当前目录 `<cwd>/<module>`、项目根 `<root>/<module>`
+  的顺序查找；入口目录与 `modules/<module>` 作为兼容回退。
 - 跨模块调用只能看见 `pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum`。
   结构体方法、结构体字面量、限定类型（如 `[]foo.Point`）、自动 `.str()`、
   `foo.CONST`、`foo.Type` 与 `foo.Color.member` 都可用。

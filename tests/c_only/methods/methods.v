@@ -1,9 +1,11 @@
 struct Point {
+mut:
 	x int
 	y int
 }
 
 struct Box {
+mut:
 	p Point
 }
 

@@ -196,9 +196,10 @@ entry.v
   -> 同一个 sem / viropt / CGen
 ```
 
-- **查找根**：`<root>/<module>/*.v`、`<root>/modules/<module>/*.v`、
-  `<entry_dir>/<module>/*.v`、`<entry_dir>/modules/<module>/*.v`；也接受
-  `<root>/<module>.v` 单文件模块。目录存在但没有 `.v` 报 empty，找不到报 missing。
+- **查找顺序**：标准库 `vlib/<module>/*.v`、当前目录 `<cwd>/<module>/*.v`、
+  项目根 `<root>/<module>/*.v`；入口目录与 `modules/<module>/*.v` 作为兼容回退。
+  也接受对应根下的 `<module>.v` 单文件模块。目录存在但没有 `.v` 报 empty，
+  找不到报 missing。
 - **`v.mod`**：只解析 `Module { name: '...' }` 的 `name`；最近祖先目录即项目根。
   有 `v.mod` 时，根目录所有 `.v` 聚合为 `main`；没有时只编译入口文件。
 - **可见性**：`pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum` 才进入

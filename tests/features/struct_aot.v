@@ -14,8 +14,6 @@ fn main() {
 	println(o.i.a)
 	println(o.i.b)
 	println(o.y)
-	o.i.a = 42
-	o.y = 11
 	println(o.i.a)
 	println(o.y)
 }

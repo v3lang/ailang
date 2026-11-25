@@ -23,8 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import (TYPE_TAGS, MethodDecl, array_elem_type, fixed_array_parts,
-                msg as _catalog, resolve_type)
+from vc import (TYPE_TAGS, FieldMeta, MethodDecl, array_elem_type,
+                fixed_array_parts, msg as _catalog, resolve_type)
 
 Node = tuple
 Stmt = tuple
@@ -198,11 +198,13 @@ class Analyzer:
         imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
         used_imports: Optional[set] = None,
         interfaces: Optional[Dict[str, object]] = None,
+        field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
         self.methods = methods or {}
         self.interfaces = interfaces or {}
+        self.field_meta = field_meta
         self.const_exprs = const_exprs or {}
         self.aliases = type_aliases or {}
         self.enums = enums or {}
@@ -238,6 +240,99 @@ class Analyzer:
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
+
+    # struct field metadata -----------------------------------------
+    def field_info(self, parent: str, field: str) -> FieldMeta:
+        if self.field_meta is None:
+            # Older callers that do not pass metadata keep the pre-modifier
+            # behaviour: every field is readable and assignable.
+            return FieldMeta(public=True, mutable=True, module="")
+        return self.field_meta.get((parent, field), FieldMeta())
+
+    def field_path(self, parent: str, field: str,
+                   seen: Optional[set] = None) -> Optional[List[str]]:
+        """Resolve a direct or embedded field to a path of field names."""
+        fields = self.structs.get(parent, [])
+        if field in dict(fields):
+            return [field]
+        if seen is None:
+            seen = set()
+        if parent in seen:
+            return None
+        seen.add(parent)
+        matches: List[List[str]] = []
+        for fname, ftype in fields:
+            info = self.field_info(parent, fname)
+            if info.embed and ftype in self.structs:
+                sub = self.field_path(ftype, field, seen.copy())
+                if sub is not None:
+                    matches.append([fname] + sub)
+        if len(matches) > 1:
+            raise ValueError(_msg("msg_sem_ambiguous_field",
+                                  struct=parent, field=field))
+        return matches[0] if matches else None
+
+    def check_field_path(self, parent: str, path: List[str],
+                         write: bool) -> str:
+        """Check visibility/mutability along a field path; return leaf type."""
+        cur = parent
+        ftype = ""
+        for fname in path:
+            fields = dict(self.structs.get(cur, []))
+            if fname not in fields:
+                raise ValueError(_msg("msg_sem_no_field", parent=cur, field=fname))
+            info = self.field_info(cur, fname)
+            if (not info.public and info.module != self.current_module):
+                raise ValueError(_msg("msg_sem_private_field",
+                                      struct=cur, field=fname,
+                                      module=info.module))
+            if write and not info.mutable:
+                raise ValueError(_msg("msg_sem_immutable_field",
+                                      struct=cur, field=fname))
+            ftype = fields[fname]
+            cur = ftype
+        return ftype
+
+    def check_embeds(self) -> None:
+        def walk(parent: str, stack: List[str]) -> None:
+            self.at(self.decl_spans.get(("struct", parent)))
+            if parent in stack:
+                raise ValueError(_msg("msg_sem_embed_cycle",
+                                      path=" -> ".join(stack + [parent])))
+            for fname, ftype in self.structs.get(parent, []):
+                info = self.field_info(parent, fname)
+                if not info.embed:
+                    continue
+                if ftype not in self.structs:
+                    raise ValueError(_msg("msg_sem_embed_type",
+                                          struct=parent, field=fname))
+                walk(ftype, stack + [parent])
+
+        for name in self.structs:
+            walk(name, [])
+
+    def method_path(self, parent: str, name: str,
+                    seen: Optional[set] = None) -> Tuple[List[str], Optional[MethodDecl]]:
+        """Resolve a direct or promoted method, returning its receiver path."""
+        direct = self.methods.get((parent, name))
+        if direct is not None:
+            return [], direct
+        if seen is None:
+            seen = set()
+        if parent in seen:
+            return [], None
+        seen.add(parent)
+        matches: List[Tuple[List[str], MethodDecl]] = []
+        for fname, ftype in self.structs.get(parent, []):
+            info = self.field_info(parent, fname)
+            if info.embed and ftype in self.structs:
+                path, method = self.method_path(ftype, name, seen.copy())
+                if method is not None:
+                    matches.append(([fname] + path, method))
+        if len(matches) > 1:
+            raise ValueError(_msg("msg_sem_ambiguous_method",
+                                  struct=parent, name=name))
+        return matches[0] if matches else ([], None)
 
     def at(self, span: Optional[Tuple[str, int]]) -> None:
         if span:
@@ -304,6 +399,7 @@ class Analyzer:
             if (span[0], alias) not in self.used_imports:
                 self.warn(span, "msg_warn_unused_import", name=module)
         self.check_aliases()
+        self.check_embeds()
         self.check_consts()
         for name, fields in self.structs.items():
             self.at(self.decl_spans.get(("struct", name)))
@@ -834,11 +930,14 @@ class Analyzer:
             return self.root_name(node[1])
         return None
 
-    def require_mutable_receiver(self, receiver: Node, rtype: str, name: str) -> None:
+    def require_mutable_receiver(self, receiver: Node, rtype: str, name: str,
+                                 path: Optional[List[str]] = None) -> None:
         root = self.root_name(receiver)
         sym = self.lookup(root) if root is not None else None
         if root is None or sym is None or not sym.mutable:
             raise ValueError(_msg("msg_sem_mut_receiver", struct=rtype, name=name))
+        if path:
+            self.check_field_path(rtype, path, True)
 
     def check_method_args(self, rtype: str, name: str, method: MethodDecl, args: list) -> None:
         if len(args) != len(method.params):
@@ -873,9 +972,10 @@ class Analyzer:
             parent_type = self.expr_type(target[1])
             field = str(target[2])
             if _known(parent_type):
-                found = dict(self.structs.get(parent_type, [])).get(field)
-                if found is None:
+                path = self.field_path(parent_type, field)
+                if path is None:
                     raise ValueError(_msg("msg_sem_no_field", parent=parent_type, field=field))
+                found = self.check_field_path(parent_type, path, True)
                 if not self.compatible(found, value_type):
                     raise ValueError(_msg("msg_sem_field_assign", actual=value_type, parent=parent_type, field=field, expected=found))
             return
@@ -1045,6 +1145,11 @@ class Analyzer:
                 seen_fields.add(fname)
                 if fname not in fields:
                     raise ValueError(_msg("msg_sem_no_field", parent=sid, field=fname))
+                info = self.field_info(sid, fname)
+                if not info.public and info.module != self.current_module:
+                    raise ValueError(_msg("msg_sem_private_field",
+                                          struct=sid, field=fname,
+                                          module=info.module))
                 vtype = self.expr_type(value)
                 if not self.compatible(fields[fname], vtype):
                     raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
@@ -1162,14 +1267,16 @@ class Analyzer:
             field = str(node[2])
             if not _known(parent):
                 return ""
-            fields = dict(self.structs.get(parent, []))
-            if field not in fields:
-                method = self.methods.get((parent, field))
+            path = self.field_path(parent, field)
+            if path is None:
+                mpath, method = self.method_path(parent, field)
                 if method is not None:
+                    if mpath:
+                        self.check_field_path(parent, mpath, False)
                     if (method.module and method.module != self.current_module
                             and not method.public):
                         raise ValueError(_msg("msg_sem_private_method",
-                                              struct=parent, name=field,
+                                              struct=method.struct, name=field,
                                               module=method.module))
                     if method.mutable:
                         raise ValueError(_msg("msg_sem_method_value_mut",
@@ -1180,9 +1287,11 @@ class Analyzer:
                         if root is None or sym is None or not sym.mutable:
                             raise ValueError(_msg("msg_sem_method_value_ptr",
                                                   name=field))
+                        if mpath:
+                            self.check_field_path(parent, mpath, True)
                     return "fn"
                 raise ValueError(_msg("msg_sem_no_field", parent=parent, field=field))
-            return fields[field]
+            return self.check_field_path(parent, path, False)
         if kind == "push":
             base = self.expr_type(node[1])
             value = self.expr_type(node[2])
@@ -1289,15 +1398,20 @@ class Analyzer:
             if rtype not in self.structs:
                 raise ValueError(_msg("msg_sem_bad_receiver", name=name, type=rtype))
             method = self.methods.get((rtype, name))
+            path: List[str] = []
+            if method is None:
+                path, method = self.method_path(rtype, name)
             if method is not None:
+                if path:
+                    self.check_field_path(rtype, path, False)
                 if (method.module and method.module != self.current_module
                         and not method.public):
                     raise ValueError(_msg("msg_sem_private_method",
-                                          struct=rtype, name=name,
+                                          struct=method.struct, name=name,
                                           module=method.module))
                 if method.mutable or method.pointer:
-                    self.require_mutable_receiver(receiver, rtype, name)
-                self.check_method_args(rtype, name, method, args)
+                    self.require_mutable_receiver(receiver, rtype, name, path)
+                self.check_method_args(method.struct, name, method, args)
                 return self.norm(method.ret)
             if name in AUTO_STRUCT_METHODS:
                 if name == "del":
@@ -1381,10 +1495,11 @@ def check_program(
     imports: Optional[List[Tuple[str, str, Tuple[str, int]]]] = None,
     used_imports: Optional[set] = None,
     interfaces: Optional[Dict[str, object]] = None,
+    field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
-                        imports, used_imports, interfaces)
+                        imports, used_imports, interfaces, field_meta)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

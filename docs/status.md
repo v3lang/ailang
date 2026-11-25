@@ -1,8 +1,8 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.2.1 + v0.2.2 工作树，2026-11-26。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.2 工作树，2026-11-26。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。方法值、诊断 span、未使用告警、接口与基准测试已落地；同名重载仍留待解冻批次。
+`c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令与基准测试已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -19,6 +19,7 @@
 | 切片 `a[start..end]` / 字符串切片 | 否 | 是 | 否 | 否 | `c-only` |
 | `for x in` 数组 / map / 字符串 | 否 | 是 | 否 | 否 | `c-only` |
 | 结构体方法（值 / `mut` / `&S` 接收者、可见性、自动 `str/new/del`） | 否 | 是 | 否 | 否 | `c-only` |
+| 结构体字段修饰（默认/`mut:`/`pub:`/`pub mut:`/内联）与嵌入、字段/方法提升 | 否 | 是 | 否 | 否 | `c-only` |
 | 方法值 `f := p.method`（值接收者复制、`&S` 共享、签名检查） | 否 | 是 | 否 | 否 | `c-only` |
 | 接口 `interface`（值接收者方法集、运行期标签分派、`pub interface`） | 否 | 是 | 否 | 否 | `c-only` |
 | 诊断 `file:line:col`、未使用局部变量/导入告警 | 否 | 是 | 否 | 否 | `c-only` |
@@ -282,17 +283,19 @@ pub fn (q Point) sum() int {
   `entry file must declare module main`。
 - `import <name>` 默认别名是模块名最后一段；`import foo.bar` 用 `bar` 调用，也支持
   `import foo.bar as b`。同一文件重复别名在解析期报错。
-- 查找根按顺序为 `<project>/<module>/*.v`、`<project>/modules/<module>/*.v`、
-  `<entry_dir>/<module>/*.v`、`<entry_dir>/modules/<module>/*.v`；模块目录必须存在
-  至少一个 `.v` 文件，也接受 `<project>/<module>.v` 单文件模块。
+- 查找顺序为仓库标准库 `vlib/<module>/*.v`、当前目录 `<cwd>/<module>/*.v`、
+  项目根 `<project>/<module>/*.v`；入口目录 `<entry_dir>/<module>/*.v` 与
+  `modules/<module>/*.v` 作为兼容回退。模块目录必须存在至少一个 `.v` 文件，
+  也接受对应根下的 `<module>.v` 单文件模块。
 - `v.mod` 从入口文件向上查找最近祖先；存在时该项目根同时聚合根目录全部 `.v` 为
   `main`。`v.mod` 只解析 `Module { name: '...' }` 的 `name`，缺失或空名分别报错；
   依赖字段暂不参与编译。
 - 模块目录内所有文件必须声明同一个模块名，否则报 mixed-module 诊断。同名模块只加载
   一次；加载栈检测循环，输出完整链路，例如 `main -> a -> b -> a`。
 - 跨模块可见 `pub fn`、`pub struct`、`pub const`、`pub type` 与 `pub enum`；未 `pub` 的
-  函数/结构体/常量/类型/enum 分别报 `is not pub`。字段和方法随结构体可见，`pub`
-  字段与 `pub` 方法尚未细分。
+  函数/结构体/常量/类型/enum 分别报 `is not pub`。方法可见性按 `pub` 方法检查，字段
+  可见性按字段修饰检查：默认私有、跨模块读报 `private to module`；`pub` 字段可跨模块
+  只读；`pub mut` 字段可跨模块读写。
 - 所有声明在合并 AST 时限定为 `<module>.<name>`（`main` 保持裸名）；类型注解、
   结构体字面量、方法接收者、`S.new()`、自动 `.str()`、`foo.CONST`、`foo.Type`、
   `foo.Color.member` 与结构体方法一起改写。
@@ -332,6 +335,41 @@ for i, c in 'abc' { }  // i 是字节下标
 - 数组与字符串的索引是 `int`。
 - map 的单变量形式给键，双变量形式给键和值。
 - `break` / `continue` 与普通 `for` 一致。
+
+### 结构体字段修饰与嵌入
+
+```v
+pub struct User {
+	id int        // 私有、不可变
+mut:
+	name string   // 私有、可变
+pub:
+	code int      // 公有、只读
+pub mut:
+	age int       // 公有、可变
+	Person        // 匿名嵌入字段
+}
+```
+
+- 字段默认私有且不可变；`mut:`、`pub:`、`pub mut:` 分组修饰作用于后续字段，直到
+  下一个修饰块。内联写法 `mut b int`、`pub c int`、`pub mut d int` 只覆盖当前字段，
+  可与分组混用。未实现 `__global` 字段。
+- 同一模块内可读写私有字段；跨模块读私有字段报
+  `field ... is private to module ...`，写 `pub` 只读字段报
+  `cannot assign to immutable field ...`，`pub mut` 字段可写。结构体字面量可以按名
+  初始化任意字段，只有赋值目标才检查可变性。
+- 裸类型名单独占一行表示嵌入字段，例如 `Person` 实际存储为名为 `Person`、类型为
+  `Person` 的普通字段。访问 `u.name` 时若 `User` 没有直接 `name`，递归进入嵌入字段，
+  生成 `u.Person.name`；直接字段优先于嵌入字段。
+- 方法提升：`u.label()` 在 `User` 没有 `label` 时沿嵌入路径找到 `Person.label()`；
+  值、`mut` 和 `&S` 方法都支持提升。`mut`/`&S` 方法提升要求根变量和路径上每个字段
+  均可变；值方法复制叶子结构体，`&S` 方法绑定路径上的叶子接收者。
+- 嵌入字段仍受普通字段的可见性和可变性约束。结构体字面量仍写
+  `Person: Person{...}`，不会把 `name:` 自动展开到外层 `User` 字面量。
+- 嵌入必须独占一行；`&T` 嵌入报 `embedding `&T` is not supported`，嵌入环报
+  `embedded struct cycle: A -> B -> A`，嵌入非 struct 类型报
+  `embedded field ... is not a struct`。普通值递归字段（如 `next Node`）不是嵌入，
+  仍按指针链生成。
 
 ### 结构体方法
 
@@ -378,7 +416,7 @@ fn main() {
   冲突，暂不可用。赋值目标不是变量/字段/下标（如 `p.scaled(2).x = 9`）会报错。
   自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。结构体 `==` / `!=` /
   `<` / `<=` / `>` / `>=` 暂不支持，编译期报 `struct ... does not support ... comparison`，
-  需要逐字段比较；也不支持字段级 `mut`/`pub` 块、结构体嵌入与泛型结构体。
+  需要逐字段比较；泛型结构体与字段级 `__global` 尚未实现。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
@@ -497,15 +535,18 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 173 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息 |
+| `make test` | 182 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 157 | 41 个成功用例各跑优化开关；75 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 157/157 |
-| `make test-modules` | 45 | 15 个模块成功用例在优化开/关下运行；15 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 45/45 |
+| `make test-c-only` | 166 | 43 个成功用例各跑优化开关；80 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 166/166 |
+| `make test-modules` | 49 | 16 个模块成功用例在优化开/关下运行；17 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 49/49 |
 
-当前总回归：`173 + 23 + 7 + 157 + 45 = 405` 项；`tests/` 下共 223 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 166 + 49 = 427` 项；`tests/` 下共 236 个 `.v` 文件。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
-记录一次 Windows TCC/GCC 快照。
+记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
+`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.2.2`，并拒绝多余的版本参数。
+`tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
+优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
 `declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放
@@ -519,7 +560,9 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 `declarations/decl_enums.v` 覆盖 enum 打印/`str`/`int`/零值/比较/结构体字段/map 键/数组/`for-in`，
 `declarations/decl_consts.v` 覆盖常量依赖、字符串拼接、数组/map/结构体/enum 常量与插值，
 `declarations/decl_types.v` 覆盖标量/struct/数组/map/enum 别名、别名字段、参数与返回类型、
-别名的 struct 方法；`control_flow/defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
+别名的 struct 方法；`declarations/field_modifiers.v` 覆盖分组与内联字段修饰、
+`declarations/embed_fields.v` 覆盖两级嵌入、字段提升、值/`mut`/`&S` 方法提升与路径赋值；
+`control_flow/defer_assert.v` 覆盖顶层 defer 的 LIFO、返回值先求值、自然
 结束与显式 return 路径，以及 assert 成功路径；`control_flow/optionals.v` 覆盖
 `?int` / `!int` 返回、`error('msg')`、`?` / `!` 传播与单表达式 `or {}` 的成功/失败
 分支，`diag_opt_*.v/.err` 锁定可选参数/字段、传播前缀、回退类型与普通函数返回
@@ -527,7 +570,9 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
-`str`、限定类型数组、跨文件结构体、传递导入、零值结构体与 `pub const/type/enum`；失败用例用 `expect.err`
-锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、入口模块、
+`str`、限定类型数组、跨文件结构体、传递导入、零值结构体、`pub const/type/enum` 与
+`module_fields` 的跨模块字段可见性/嵌入/方法提升；失败用例用 `expect.err`
+锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
+只读 `pub` 字段写入、入口模块、
 重复声明、`v.mod` 缺失/空名与未导入类型。`tests/run_module_tests.py` 对成功用例跑
 优化开/关两种生成模式，并分别用 TCC/GCC 编译执行。

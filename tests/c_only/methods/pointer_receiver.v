@@ -1,4 +1,5 @@
 struct Counter {
+mut:
 	n int
 }
 

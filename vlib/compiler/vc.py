@@ -20,6 +20,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from bisect import bisect_right
 from typing import Dict, List, Optional, Tuple
 
 # User-facing text lives in messages.inc, shared with the assembly runtime and
@@ -103,6 +104,16 @@ class Tok:
     val: object
     pos: int
     digits: int = 0
+    line: int = 1
+
+
+@dataclass
+class FieldMeta:
+    """Per-field access metadata for C-only structs."""
+    public: bool = False
+    mutable: bool = False
+    embed: bool = False
+    module: str = "main"
 
 
 @dataclass
@@ -359,6 +370,12 @@ def lex(src: str, source_path: str = "") -> List[Tok]:
             toks.append(Tok("p", c, i))
             i += 1
     toks.append(Tok("eof", "", n))
+    starts = [0]
+    for idx, ch in enumerate(src):
+        if ch == "\n":
+            starts.append(idx + 1)
+    for tok in toks:
+        tok.line = bisect_right(starts, tok.pos)
     return toks
 
 
@@ -377,6 +394,7 @@ class Parser:
         self.func_spans: Dict[str, Tuple[str, int]] = {}
         self.method_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
         self.structs: Dict[str, List[Tuple[str, str]]] = {}
+        self.field_meta: Dict[Tuple[str, str], FieldMeta] = {}
         self.interfaces: Dict[str, InterfaceDecl] = {}
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
         self.func_returns: Dict[str, str] = {}
@@ -710,13 +728,65 @@ class Parser:
         self.take_p("{")
         fields: List[Tuple[str, str]] = []
         seen: set = set()
+        group_public = False
+        group_mutable = False
         while not self.at("p", "}"):
-            fname = str(self.take("id").val)
+            mark_public: Optional[bool] = None
+            mark_mutable: Optional[bool] = None
+            while True:
+                if self.at("kw", "pub"):
+                    self.pos += 1
+                    if self.at("kw", "mut"):
+                        self.pos += 1
+                        if self.at("p", ":"):
+                            self.pos += 1
+                            group_public = True
+                            group_mutable = True
+                            continue
+                        mark_public = True
+                        mark_mutable = True
+                        break
+                    if self.at("p", ":"):
+                        self.pos += 1
+                        group_public = True
+                        group_mutable = False
+                        continue
+                    mark_public = True
+                    break
+                if self.at("kw", "mut"):
+                    self.pos += 1
+                    if self.at("p", ":"):
+                        self.pos += 1
+                        group_public = False
+                        group_mutable = True
+                        continue
+                    mark_mutable = True
+                    break
+                break
+            if self.at("p", "&"):
+                self.pos += 1
+                etype = str(self.take("id").val)
+                raise ValueError(msg("msg_c_embed_pointer", struct=etype))
+            first = self.take("id")
+            fname = str(first.val)
+            nxt = self.cur()
+            embedded = (
+                nxt.line > first.line
+                or (nxt.kind == "p" and nxt.val in ("}", ","))
+                or (nxt.kind == "kw" and nxt.val in ("mut", "pub"))
+            )
+            if embedded:
+                ftype = fname
+            else:
+                ftype = self.parse_type()
             if fname in seen:
                 raise ValueError(msg("msg_c_dup_field", struct=name, name=fname))
             seen.add(fname)
-            ftype = self.parse_type()
             fields.append((fname, ftype))
+            self.field_meta[(name, fname)] = FieldMeta(
+                public=group_public if mark_public is None else mark_public,
+                mutable=group_mutable if mark_mutable is None else mark_mutable,
+                embed=embedded, module=self.module)
             if self.at("p", ","):
                 self.pos += 1
         self.take_p("}")

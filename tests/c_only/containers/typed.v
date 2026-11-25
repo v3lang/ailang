@@ -1,4 +1,5 @@
 struct Box {
+mut:
 	n int
 	tags []string
 	index map[string]int

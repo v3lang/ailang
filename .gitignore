@@ -4,6 +4,12 @@
 *.obj
 *.exe.tmp
 
+# dist ouput
+vlang.win.exe
+vlang.linux
+verify/vlang.win.exe
+verify/vlang.linux
+
 # generated test artifacts
 /tests/features/out.txt
 /tests/tmp/

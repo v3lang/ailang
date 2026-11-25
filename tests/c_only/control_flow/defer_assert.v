@@ -14,6 +14,7 @@ fn counter() int {
 }
 
 struct P {
+mut:
 	x int
 }
 

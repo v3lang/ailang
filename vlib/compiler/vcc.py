@@ -21,6 +21,8 @@ import tempfile
 from pathlib import Path
 from typing import NoReturn
 
+from version import VERSION
+
 ROOT = Path(__file__).resolve().parents[2]
 VTCC = ROOT / "vlib" / "compiler" / "vtcc.py"
 ASM_DRIVER = ROOT / "vlib" / "compiler" / "vcc-asm.sh"
@@ -111,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="vcc",
         description="vlang compiler driver: TCC/C by default, GAS AOT with --asm",
     )
+    parser.add_argument("-v", "--version", action="version", version=f"vlang {VERSION}")
     parser.add_argument("src", help="input .v file")
     parser.add_argument("-o", "--out", help="output executable")
     parser.add_argument(

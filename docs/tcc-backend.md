@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 157/157、模块 45/45；Windows 可用 `build_win.ps1` 本机自举解释器**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 166/166、模块 49/49；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -59,8 +59,9 @@
   运行时 `v_str_*` 按字节处理：ASCII 大小写、空分隔符逐字节 `split`、`substr`
   夹取边界、`replace` 全替换、`index` 用 `strstr` 返回 `-1`。
 - **模块与 `v.mod`**：`modules.load(entry)` 在 `vtcc.generate()` 的单文件分支前运行：
-  `Parser` 读头部 `module` / `import`，按 `<root>/<module>/*.v`、
-  `<root>/modules/<module>/*.v` 等查找根递归加载，`visiting` 栈检测循环；`v.mod`
+  `Parser` 读头部 `module` / `import`，按 `vlib/<module>/*.v`、当前目录
+  `<cwd>/<module>/*.v`、项目根 `<root>/<module>/*.v` 的顺序递归加载，
+  `modules/` 与入口目录作为兼容回退；`visiting` 栈检测循环；`v.mod`
   从入口向上找最近祖先并作为项目根，有 `v.mod` 时聚合根目录 `.v` 为 `main`。
   合并时把声明限定为 `module.name`，`Resolver` 改写调用、类型、结构体字面量和方法
   接收者；`pub` 函数/结构体进入导出表，未导入、私有与重复声明在加载期报错。
@@ -78,6 +79,11 @@
 - 结构体在 C 里生成 `S_<id>`，字段全部是 `Value`；生成 `v_new_<id>()` 与
   `v_make_<id>(...)`，省略字段用 `v_zero(tag)` 初始化（`map` 字段为空 map，
   `[]T` 为空数组，`[N]T` 为长度 N 的固定数组，嵌套固定数组逐槽递归）。
+- 字段元数据由 Parser 按 `(struct, field)` 记录 `FieldMeta(public, mutable,
+  embed, module)`，模块合并时按限定名复制；`sem` 用 `field_path` 把 `u.name`
+  解析为 `u.Person.name`，`CGen.field_lvalue` 生成嵌套 `S_x` 指针链，字段赋值和
+  方法提升都复用这条路径。嵌入字段在 C 里就是名为 `Person` 的普通字段，不额外
+  改布局；`&T` 嵌入、嵌入环与非 struct 嵌入在解析或语义阶段拒绝。
 - 方法按 `fn_m_<id>_<name>` 生成，接收者是第一个 `Value` 参数；值接收者额外生成
   `v_copy_<id>(Value)` 做浅拷贝，`mut` 接收者直接传原结构体。
 - 每个结构体额外生成内部 `v_auto_str_<id>`（默认 `S{field: value, ...}`）；没有显式
@@ -237,6 +243,13 @@ for i, x in s {
 - 结构体方法：`fn (p S) name(...)` 为值接收者，方法内不可变，调用时复制结构体；
   `fn (mut p S) name(...)` 直接修改调用方，调用点必须是 `mut` 根变量下的变量、
   字段或下标。方法可链式调用，也可在数组/切片元素、map 值上调用。
+- 字段修饰：默认私有不可变；`mut:` 私有可变、`pub:` 公有只读、`pub mut:` 公有可变，
+  内联修饰只覆盖当前字段。同模块可读写私有字段，跨模块读私有字段报
+  `private to module`，写只读字段报 `cannot assign to immutable field`。结构体
+  字面量可按名初始化任意字段，写入才检查可变性。
+- 方法提升：`u.label()` 在 `User` 无 `label` 时沿嵌入字段递归查找；值方法复制叶子
+  结构体，`mut`/`&S` 方法要求根变量与路径字段均可变。方法值提升通过 `v_bind_*`
+  绑定嵌入接收者。
 - 接口：`interface Name { method(params) Ret ... }` 在 Parser 中生成
   `InterfaceDecl`/`InterfaceMethod`；方法签名不需要接收者，解析时分号可省。`sem`
   校验接口方法类型、实参数量/类型，并在赋值、函数实参和 `return` 时用
@@ -291,12 +304,14 @@ for i, x in s {
   `VMSG_OPT_MISSING_RETURN`。`?` 与 `!` 共用运行期表示，`err` 绑定、多语句 `or`
   块、可选局部变量/容器元素尚未实现。
 - 模块：每个文件可声明 `module foo`；`import foo` 默认别名 `foo`，`import foo.bar`
-  默认别名 `bar`，`as` 可覆盖。查找根为项目根/入口目录下的 `<module>/*.v` 或
-  `modules/<module>/*.v`，也支持单文件 `<module>.v`；`v.mod` 最近祖先目录为项目根，
+  默认别名 `bar`，`as` 可覆盖。查找顺序为标准库 `vlib/<module>/*.v`、当前目录
+  `<cwd>/<module>/*.v`、项目根 `<root>/<module>/*.v`，入口目录与
+  `modules/<module>/*.v` 作为兼容回退；也支持单文件 `<module>.v`。`v.mod` 最近祖先目录为项目根，
   存在时聚合根目录 `.v` 为 `main`。模块目录必须同名，循环导入输出完整链路；
   跨模块导出 `pub fn` / `pub struct` / `pub const` / `pub type` / `pub enum`。
-  限定名在合并 AST 中统一为 `foo.name`，C 侧把点号替换为 `__`。字段/方法的 `pub`
-  细分与依赖字段尚未实现。
+  限定名在合并 AST 中统一为 `foo.name`，C 侧把点号替换为 `__`。字段按
+  `FieldMeta` 的模块名检查跨模块可见性，`pub mut` 可跨模块写；方法按 `pub`
+  检查。`v.mod` 依赖字段尚未实现。
 - 这些语法是 `c-only`；解释器、Legacy AOT、`vgen` 未实现，能力矩阵见
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
@@ -384,16 +399,16 @@ python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py
-# 60 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 166 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py --cc gcc
-# 60 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 166 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
-# 45 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 49 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_module_tests.py --cc gcc
-# 45 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 49 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -407,10 +422,10 @@ python tests\run_module_tests.py --cc gcc
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
 TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4、Windows
-TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 157/157（含字符串插值、11 个
+TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 166/166（含字符串插值、11 个
 字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套
-容器、方法值、接口与诊断位置）；模块专项在四套工具链上均为 45/45（15 个成功用例
-× 优化开关 + 15 个诊断）。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项在四套工具链上均为 49/49（16 个成功用例
+× 优化开关 + 17 个诊断）。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

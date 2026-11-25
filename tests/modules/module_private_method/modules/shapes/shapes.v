@@ -1,6 +1,7 @@
 module shapes
 
 pub struct Square {
+pub:
 	side int
 }
 

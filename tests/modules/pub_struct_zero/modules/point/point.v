@@ -1,6 +1,7 @@
 module point
 
 pub struct Point {
+pub mut:
 	x int
 	y int
 }

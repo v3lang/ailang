@@ -204,6 +204,8 @@ msg_toomanyargs:   .asciz "too many command line arguments"
 vc_prefix:         .asciz "vc: error: "
 .globl msg_usage_vc
 msg_usage_vc:      .asciz "usage: vc.py <file.v>   (assembly goes to stdout)"
+.globl msg_cli_version_extra
+msg_cli_version_extra: .asciz "vlang: error: -v/--version takes no extra arguments"
 .globl msg_aot_expected
 msg_aot_expected:  .asciz "expected {expected}, got {got}"
 .globl msg_aot_eof
@@ -319,6 +321,18 @@ msg_sem_return_type: .asciz "cannot return {actual} from {expected} function"
 msg_sem_loop_control: .asciz "`{kind}` outside a loop"
 .globl msg_sem_no_field
 msg_sem_no_field:  .asciz "struct {parent} has no field `{field}`"
+.globl msg_sem_private_field
+msg_sem_private_field: .asciz "field `{field}` of {struct} is private to module {module}"
+.globl msg_sem_immutable_field
+msg_sem_immutable_field: .asciz "cannot assign to immutable field {struct}.{field}"
+.globl msg_sem_ambiguous_field
+msg_sem_ambiguous_field: .asciz "ambiguous field `{field}` in {struct}"
+.globl msg_sem_ambiguous_method
+msg_sem_ambiguous_method: .asciz "ambiguous method `{name}` in {struct}"
+.globl msg_sem_embed_cycle
+msg_sem_embed_cycle: .asciz "embedded struct cycle: {path}"
+.globl msg_sem_embed_type
+msg_sem_embed_type: .asciz "embedded field `{field}` of {struct} is not a struct"
 .globl msg_sem_dup_field_init
 msg_sem_dup_field_init: .asciz "duplicate field `{field}` in struct literal {struct}"
 .globl msg_sem_struct_cmp
@@ -407,6 +421,8 @@ msg_c_dup_method:  .asciz "duplicate method `{struct}.{name}`"
 msg_c_dup_struct:  .asciz "duplicate struct `{name}`"
 .globl msg_c_dup_field
 msg_c_dup_field:   .asciz "duplicate field `{struct}.{name}`"
+.globl msg_c_embed_pointer
+msg_c_embed_pointer: .asciz "embedding `&{struct}` is not supported; use a named field"
 .globl msg_sem_unknown_method
 msg_sem_unknown_method: .asciz "struct {struct} has no method `{name}`"
 .globl msg_sem_mut_receiver

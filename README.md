@@ -1,6 +1,6 @@
 简体中文 | [English](README.en.md)
 
-# vlang — V 语言最小实现（v0.2.1，C/TCC 默认）
+# vlang — V 语言最小实现（v0.2.2，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -8,9 +8,18 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.2.1**（质量收口：CI、诊断 span、告警、方法值、基准）。
-解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
+当前开发版本为 **v0.2.2**（Windows 自举、C-only interface、struct/方法审查、
+字段修饰与嵌入）。解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
 复用同一 AST。
+
+命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
+
+```sh
+./vlang.sh -v          # vlang 0.2.2
+./vlang.sh examples/basics/hello.v
+```
+
+Windows 对应 `vlang.cmd -v` / `pwsh -File vlang.ps1 -v`。
 
 解释器二进制只用 `write / read / open / close / exit` 五个系统调用，
 没有 `printf`、没有 `malloc`、没有 `crt0`，入口是 `_start`，用 `ld` 直接链接。
@@ -143,8 +152,9 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `.index()`；参数数量/类型在编译期检查，运行期按字节处理。
 - 模块系统：`.v` 文件可声明 `module foo`，用 `import foo` / `import foo as alias`
   引入；顶层 `pub fn`、`pub struct`、`pub interface`、`pub const`、`pub type`、`pub enum`
-  才能跨模块使用。查找根为入口所在项目根的
-  `<module>/*.v`、`modules/<module>/*.v`，支持带点模块名 `foo.bar`（默认别名
+  才能跨模块使用。查找顺序为仓库标准库 `vlib/<module>`、当前目录
+  `<cwd>/<module>`、项目根 `<project>/<module>`；入口目录与 `modules/<module>`
+  作为兼容回退。支持带点模块名 `foo.bar`（默认别名
   `bar`）。`v.mod` 的最近祖先目录是项目根；有 `v.mod` 时主模块聚合根目录所有
   `.v`。循环导入、缺失/空模块、同目录模块名混杂、重复别名和重复声明在加载期
   报错。模块内名称统一限定为 `foo.name`，C 标识符把 `.` 转成 `__`。
@@ -170,6 +180,19 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 - 结构体比较：不支持 `==` / `!=` / `<` / `<=` / `>` / `>=`，编译期报
   `struct ... does not support ... comparison`，需要逐字段比较。
 - 结构体声明检查重复结构体名和重复字段名；字面量重复字段在语义阶段报错，不再静默覆盖。
+- 结构体字段修饰：字段默认私有且不可变；`mut:` 块声明私有可变字段，`pub:` 块声明
+  公有只读字段，`pub mut:` 块声明公有可变字段；也可内联写作 `mut b int`、`pub c int`、
+  `pub mut d int`。同一模块内可读写私有字段；跨模块读私有字段报
+  `field ... is private to module ...`，写 `pub` 只读字段报
+  `cannot assign to immutable field ...`，`pub mut` 字段可写。结构体字面量可按字段名
+  初始化任意字段，赋值才受可变性检查约束。未实现 `__global` 字段。
+- 结构体嵌入：单独占一行的裸类型名（如 `Person`）是匿名字段，存储为名为 `Person`
+  的普通字段；`u.name` 在 `User` 没有直接 `name` 时递归进入嵌入字段，生成
+  `u.Person.name`。嵌入字段同样受上面的可见性/可变性约束，字面量仍写作
+  `Person: Person{...}`，不会把 `name:` 自动展开进外层字面量。方法提升支持值、`mut`
+  与 `&S` 接收者：`u.label()` 会在嵌入路径上找到 `Person.label()`；`mut`/`&S` 提升
+  要求根变量和路径字段均可变。`&T` 嵌入、嵌入环、嵌入非 struct 类型在解析或语义阶段
+  报错；普通值递归字段（如 `next Node`）仍按指针链处理，不当作嵌入。
 - 接口：`interface Speaker { speak() string }` 声明方法集合；`mut s Speaker = Dog{}`
   把实现该集合的结构体赋给接口（也支持显式 `s Speaker = Dog{}`、函数参数和返回值）。
   实参必须为值接收者、非 `mut`/非 `&S`，且方法名、参数类型和返回类型完全一致；
@@ -276,10 +299,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 173 项回归；C 后端 23/23；IR 7/7；C-only 157/157；模块 45/45 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 49/49 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 157/157、模块 45/45（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 166/166、模块 49/49（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -372,8 +395,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 157/157，模块专项 45/45（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
-w64devkit GCC 15.2 已全绿）。`make test` 仍为 173/173。
+专项 166/166，模块专项 49/49（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
+w64devkit GCC 15.2 已全绿）。`make test` 仍为 182/182。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
@@ -481,7 +504,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 157/157、模块 45/45。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 166/166、模块 49/49。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，
@@ -493,11 +516,11 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 ## 测试
 
 ```sh
-make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 = 173
+make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 + 版本 4 + 模块查找 5 = 182
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 157 项（41 个成功用例 × 优化开关 + 75 个诊断/告警用例；先检查诊断目录）
-make test-modules # 模块 45 项（15 个成功用例 × 优化开关 + 15 个加载/可见性诊断）
+make test-c-only # C-only 166 项（43 个成功用例 × 优化开关 + 80 个诊断/告警用例；先检查诊断目录）
+make test-modules # 模块 49 项（16 个成功用例 × 优化开关 + 17 个加载/可见性诊断）
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh
@@ -517,12 +540,18 @@ python tests\run_ir_tests.py
 # 7 passed；IR 统计逐项断言，并用 --no-opt 做输出一致性对照
 
 python tests\run_c_only_tests.py
-# 157 passed；41 个成功用例 × 优化开关 + 75 个诊断/告警用例
+# 166 passed；43 个成功用例 × 优化开关 + 80 个诊断/告警用例
 
 python tests\run_module_tests.py
-# 45 passed；15 个成功用例 × 优化开关 + 15 个模块诊断
+# 49 passed；16 个成功用例 × 优化开关 + 17 个模块诊断
 python tests\run_module_tests.py --cc gcc
-# 43 passed；w64devkit GCC 15.2
+# 49 passed；w64devkit GCC 15.2
+
+python tests\run_version_tests.py
+# 4 passed；vlang -v / --version、vcc -v 与多余参数拒绝
+
+python tests\run_module_lookup_tests.py
+# 5 passed；vlib、当前目录、项目根优先级与 modules/ 兼容回退
 
 python tests\run_benchmarks.py
 # TCC 与 GCC 的编译耗时、fib/字符串/数组/map 运行时间、产物体积

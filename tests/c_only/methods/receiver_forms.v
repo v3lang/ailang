@@ -1,4 +1,5 @@
 struct Box {
+mut:
 	n int
 }
 

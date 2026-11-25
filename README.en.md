@@ -1,6 +1,6 @@
 English | [简体中文](README.md)
 
-# vlang — Minimal V Language Implementation (v0.2.1, C/TCC by default)
+# vlang — Minimal V Language Implementation (v0.2.2, C/TCC by default)
 
 The default compilation path is **shared front end → C99 → TinyCC**: `vc.py` lexes
 and parses the source into an AST, `vtcc.py` lowers it to C, and the `vcc` driver
@@ -10,10 +10,20 @@ libc-free x86-64 runtime in GNU as (Intel syntax)** is also maintained for Linux
 static ELF, Windows PE32+, and experimental BSD / macOS targets. It serves the
 interpreter and the freestanding legacy mode.
 
-The current development version is **v0.2.1** (quality close-out: CI, diagnostic
-spans, warnings, method values, benchmarks). The interpreter is still
+The current development version is **v0.2.2** (Windows bootstrap, C-only
+interfaces, struct/method review, field modifiers, and embedding). The interpreter is still
 tree-walking: read source → lex → recursive-descent AST → walk and evaluate.
 The C backend reuses the same AST directly.
+
+The command-line entry point is `vlang`, and the version has a single source in
+`vlib/compiler/version.py`:
+
+```sh
+./vlang.sh -v          # vlang 0.2.2
+./vlang.sh examples/basics/hello.v
+```
+
+On Windows use `vlang.cmd -v` or `pwsh -File vlang.ps1 -v`.
 
 The interpreter binary uses only five system calls — `write / read / open / close /
 exit` — with no `printf`, no `malloc`, and no `crt0`. Its entry point is `_start`,
@@ -195,10 +205,12 @@ landed:
   and runtime processing is byte-based.
 - Module system: a `.v` file may declare `module foo` and import another module
   with `import foo` / `import foo as alias`. Only top-level `pub fn`, `pub struct`,
-  `pub const`, `pub type`, and `pub enum` are visible across modules. Lookup roots
-  are `<module>/*.v` and `modules/<module>/*.v` relative to the project root of the
-  entry file; dotted module names such as `foo.bar` are supported (default alias
-  `bar`). The nearest ancestor directory containing `v.mod` is the project root;
+  `pub const`, `pub type`, and `pub enum` are visible across modules. Lookup order
+  is the bundled standard library `vlib/<module>`, the current directory
+  `<cwd>/<module>`, and the project root `<project>/<module>`; the entry directory
+  and `modules/<module>` remain compatibility fallbacks. Dotted module names such
+  as `foo.bar` are supported (default alias `bar`). The nearest ancestor directory
+  containing `v.mod` is the project root;
   when `v.mod` exists, the main module aggregates every `.v` file in the root
   directory. Circular imports, missing/empty modules, mixed module names in one
   directory, duplicate aliases, and duplicate declarations are reported during
@@ -241,6 +253,27 @@ landed:
   time (`struct ... does not support ... comparison`); compare fields explicitly.
 - Struct declarations reject duplicate struct and field names; duplicate fields
   in a struct literal are a semantic error instead of silently overwriting.
+- Struct field modifiers: fields are private and immutable by default; `mut:`
+  declares private mutable fields, `pub:` declares public read-only fields, and
+  `pub mut:` declares public mutable fields. The inline forms `mut b int`,
+  `pub c int`, and `pub mut d int` are also accepted. A module may read and write
+  its own private fields; cross-module reads of private fields report
+  `field ... is private to module ...`, writes to `pub` fields report
+  `cannot assign to immutable field ...`, and `pub mut` fields are writable.
+  Struct literals may initialize any field by name; only assignment is subject
+  to the mutability check. `__global` fields are not implemented.
+- Struct embedding: a bare type name on its own line (such as `Person`) is an
+  anonymous field, stored as an ordinary field named `Person`. When `User` has
+  no direct `name`, `u.name` recurses into the embedded field and becomes
+  `u.Person.name`. Embedded fields obey the same visibility and mutability
+  rules, and a literal still writes `Person: Person{...}` rather than
+  flattening `name:` into the outer literal. Method promotion supports value,
+  `mut`, and `&S` receivers: `u.label()` finds `Person.label()` through the
+  embedded path, and `mut`/`&S` promotion requires both the root variable and
+  the path fields to be mutable. `&T` embedding, embedding cycles, and
+  embedding a non-struct type are rejected during parsing or semantic
+  analysis; an ordinary recursive value field such as `next Node` remains
+  supported and is not treated as embedding.
 - Interfaces: `interface Speaker { speak() string }` declares a method set, and
   `mut s Speaker = Dog{}` assigns a struct that implements it (explicit
   `s Speaker = Dog{}`, parameters, and return values are also supported). The
@@ -366,10 +399,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 173 regressions; C backend 23/23; IR 7/7; C-only 157/157; modules 45/45 |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 166/166; modules 49/49 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 157/157, modules 45/45 (TCC and GCC) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 166/166, modules 49/49 (TCC and GCC) |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -475,9 +508,9 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 157/157 and
-modules 45/45 (Linux TCC/GCC and Windows TCC/GCC; Windows w64devkit GCC 15.2 is
-now fully green). `make test` remains 173/173. See
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 166/166 and
+modules 49/49 (Linux TCC/GCC and Windows TCC/GCC; Windows w64devkit GCC 15.2 is
+now fully green). `make test` remains 182/182. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
 in the first C/TCC version, no same-name overloads, interface methods use value
 receivers only, method values only on non-`mut` receivers, no struct `==`
@@ -596,7 +629,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 157/157, modules 45/45.
+  23/23, IR 7/7, C-only 166/166, modules 49/49.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
   existing zero-libc runtime; `tests/run_vgen_tests.sh` passes all 21 source
@@ -612,11 +645,11 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
 ## Tests
 
 ```sh
-make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 = 173
+make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 + version 4 + module lookup 5 = 182
 make test-tcc    # C/TCC 23 items (requires tcc; TCC=gcc can validate generated C with gcc first)
 make test-ir     # IR optimization 7 items (6 semantic cases + --no-opt consistency; requires tcc)
-make test-c-only # C-only 157 items (41 success cases × optimization on/off + 75 diagnostic/warning cases; checks the diagnostic directory first)
-make test-modules # modules 45 items (15 success cases × optimization on/off + 15 load/visibility diagnostics)
+make test-c-only # C-only 166 items (43 success cases × optimization on/off + 80 diagnostic/warning cases; checks the diagnostic directory first)
+make test-modules # modules 49 items (16 success cases × optimization on/off + 17 load/visibility diagnostics)
 pwsh -File build_win.ps1   # native Windows build of bin\v001.exe
 ./build_win.sh   # cross-build bin/v001.exe on POSIX
 ./tests/run_tests.sh
@@ -636,12 +669,18 @@ python tests\run_ir_tests.py
 # 7 passed; asserts each IR statistic and compares output with --no-opt
 
 python tests\run_c_only_tests.py
-# 157 passed; 41 success cases × optimization on/off + 75 diagnostic/warning cases
+# 166 passed; 43 success cases × optimization on/off + 80 diagnostic/warning cases
 
 python tests\run_module_tests.py
-# 45 passed; 15 success cases × optimization on/off + 15 module diagnostics
+# 49 passed; 16 success cases × optimization on/off + 17 module diagnostics
 python tests\run_module_tests.py --cc gcc
-# 45 passed; w64devkit GCC 15.2
+# 49 passed; w64devkit GCC 15.2
+
+python tests\run_version_tests.py
+# 4 passed; vlang -v / --version, vcc -v, and extra-argument rejection
+
+python tests\run_module_lookup_tests.py
+# 5 passed; vlib, current directory, project root priority, modules/ fallback
 
 python tests\run_benchmarks.py
 # TCC and GCC compile time, fib/string/array/map run time, artifact size

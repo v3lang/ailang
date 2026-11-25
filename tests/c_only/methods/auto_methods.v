@@ -26,10 +26,12 @@ struct Seed {
 }
 
 struct Marker {
+mut:
 	value int
 }
 
 struct Group {
+mut:
 	title  string
 	people []Person
 	lookup map[string]Person

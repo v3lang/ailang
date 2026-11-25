@@ -23,8 +23,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from vc import (TYPE_TAGS, InterfaceDecl, InterfaceMethod, MethodDecl, Parser,
-                array_elem_type, fixed_array_parts, format_diagnostic,
+from vc import (TYPE_TAGS, FieldMeta, InterfaceDecl, InterfaceMethod, MethodDecl,
+                Parser, array_elem_type, fixed_array_parts, format_diagnostic,
                 format_position, lex, msg, resolve_type, split_map_type)
 import sem
 import viropt
@@ -63,11 +63,13 @@ class CGen:
                  const_types: Optional[Dict[str, str]] = None,
                  type_aliases: Optional[Dict[str, str]] = None,
                  enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
-                 interfaces: Optional[Dict[str, object]] = None) -> None:
+                 interfaces: Optional[Dict[str, object]] = None,
+                 field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None) -> None:
         self.funcs = funcs
         self.aliases = type_aliases or {}
         self.enums = enums or {}
         self.interfaces = interfaces or {}
+        self.field_meta = field_meta
         self.enum_ids = {name: i for i, name in enumerate(sorted(self.enums))}
         self.const_exprs = const_exprs or {}
         self.const_types = {name: self.norm(t)
@@ -120,6 +122,93 @@ class CGen:
 
     def c_field(self, name: str) -> str:
         return "f_" + name
+
+    def field_info(self, parent: str, field: str) -> FieldMeta:
+        if self.field_meta is None:
+            return FieldMeta(public=True, mutable=True, module="")
+        return self.field_meta.get((parent, field), FieldMeta())
+
+    def field_path(self, parent: str, field: str,
+                   seen: Optional[set] = None) -> Optional[List[str]]:
+        fields = self.struct_defs.get(parent, [])
+        if field in dict(fields):
+            return [field]
+        if seen is None:
+            seen = set()
+        if parent in seen:
+            return None
+        seen.add(parent)
+        matches: List[List[str]] = []
+        for fname, ftype in fields:
+            info = self.field_info(parent, fname)
+            if info.embed and ftype in self.struct_defs:
+                sub = self.field_path(ftype, field, seen.copy())
+                if sub is not None:
+                    matches.append([fname] + sub)
+        if len(matches) > 1:
+            self.err(msg("msg_sem_ambiguous_field",
+                         struct=parent, field=field))
+        return matches[0] if matches else None
+
+    def field_type(self, parent: str, path: List[str]) -> str:
+        cur = parent
+        ftype = ""
+        for fname in path:
+            ftype = dict(self.struct_defs.get(cur, [])).get(fname, "")
+            if not ftype:
+                self.err(msg("msg_sem_no_field", parent=cur, field=fname))
+            cur = ftype
+        return ftype
+
+    def field_get_path(self, base: str, parent: str, path: List[str]) -> str:
+        cur = base
+        cur_type = parent
+        for fname in path:
+            ftype = dict(self.struct_defs.get(cur_type, [])).get(fname, "")
+            if not ftype:
+                self.err(msg("msg_sem_no_field", parent=cur_type, field=fname))
+            sid = self.struct_ids[cur_type]
+            cur = (f"v_cast(((S_{sid} *)({cur}).u.p)->{self.c_field(fname)}, "
+                   f"{self.field_tag(ftype)})")
+            cur_type = ftype
+        return cur
+
+    def field_lvalue(self, base: str, parent: str, path: List[str]) -> str:
+        cur_type = parent
+        ptr = f"((S_{self.struct_ids[cur_type]} *)({base}).u.p)"
+        for idx, fname in enumerate(path):
+            ftype = dict(self.struct_defs.get(cur_type, [])).get(fname, "")
+            if not ftype:
+                self.err(msg("msg_sem_no_field", parent=cur_type, field=fname))
+            if idx == len(path) - 1:
+                return f"{ptr}->{self.c_field(fname)}"
+            ptr = (f"((S_{self.struct_ids.get(ftype, 0)} *)"
+                   f"({ptr}->{self.c_field(fname)}).u.p)")
+            cur_type = ftype
+        self.err(msg("msg_sem_bad_target", kind="field"))
+        return ""
+
+    def method_path(self, parent: str, name: str,
+                    seen: Optional[set] = None) -> Tuple[List[str], Optional[MethodDecl]]:
+        direct = self.methods.get((parent, name))
+        if direct is not None:
+            return [], direct
+        if seen is None:
+            seen = set()
+        if parent in seen:
+            return [], None
+        seen.add(parent)
+        matches: List[Tuple[List[str], MethodDecl]] = []
+        for fname, ftype in self.struct_defs.get(parent, []):
+            info = self.field_info(parent, fname)
+            if info.embed and ftype in self.struct_defs:
+                path, method = self.method_path(ftype, name, seen.copy())
+                if method is not None:
+                    matches.append(([fname] + path, method))
+        if len(matches) > 1:
+            self.err(msg("msg_sem_ambiguous_method",
+                         struct=parent, name=name))
+        return matches[0] if matches else ([], None)
 
     def c_func(self, name: str) -> str:
         return "fn_" + name.replace(".", "__")
@@ -246,11 +335,12 @@ class CGen:
             return ""
         if kind == "field":
             parent = self.norm(self.type_of(node[1]))
-            if parent in self.struct_defs:
-                for fname, ftype in self.struct_defs[parent]:
-                    if fname == node[2]:
-                        return ftype
-            if (parent, str(node[2])) in self.methods:
+            field = str(node[2])
+            path = self.field_path(parent, field) if parent in self.struct_defs else None
+            if path is not None:
+                return self.field_type(parent, path)
+            mpath, method = self.method_path(parent, field)
+            if method is not None:
                 return "fn"
             return ""
         if kind == "methodcall":
@@ -602,24 +692,21 @@ class CGen:
         parent = self.norm(self.type_of(node[1]))
         if parent not in self.struct_defs:
             self.err(msg("msg_aot_infer_struct", field=node[2]))
-        ftype = ""
-        for fname, ft in self.struct_defs[parent]:
-            if fname == str(node[2]):
-                ftype = ft
-                break
-        if not ftype:
-            method = self.methods.get((parent, str(node[2])))
-            if method is not None:
-                sid = self.struct_ids[parent]
-                recv = self.expr(node[1])
-                if not method.pointer:
-                    recv = f"v_copy_{sid}({recv})"
-                return f"v_fn_new({self.c_bind(method)}, {recv})"
-            self.err(msg("msg_aot_unknown_field", field=node[2], parent=parent))
-        tag = self.field_tag(ftype)
-        sid = self.struct_ids[parent]
-        p = self.expr(node[1])
-        return f"v_cast(((S_{sid} *)({p}).u.p)->{self.c_field(str(node[2]))}, {tag})"
+        field = str(node[2])
+        path = self.field_path(parent, field)
+        if path is not None:
+            return self.field_get_path(self.expr(node[1]), parent, path)
+        mpath, method = self.method_path(parent, field)
+        if method is not None:
+            recv = self.expr(node[1])
+            if mpath:
+                recv = self.field_get_path(recv, parent, mpath)
+            if not method.pointer:
+                sid = self.struct_ids[method.struct]
+                recv = f"v_copy_{sid}({recv})"
+            return f"v_fn_new({self.c_bind(method)}, {recv})"
+        self.err(msg("msg_aot_unknown_field", field=node[2], parent=parent))
+        return "v_void()"
 
     def struct_lit(self, node: list) -> str:
         name = self.norm(str(node[1]))
@@ -668,12 +755,14 @@ class CGen:
                     self.err(msg("msg_sem_enum_method", enum=rtype, name=name))
                 return f"v_to_str({self.expr(receiver)})"
             self.err(msg("msg_sem_enum_method", enum=rtype, name=name))
-        method = self.methods.get((rtype, name))
+        path, method = self.method_path(rtype, name)
         if method is not None:
             recv = self.expr(receiver)
+            if path:
+                recv = self.field_get_path(recv, rtype, path)
             args = self.args_for(method.param_types, node[3])
             if not method.mutable and not method.pointer:
-                sid = self.struct_ids[rtype]
+                sid = self.struct_ids[method.struct]
                 recv = f"v_copy_{sid}({recv})"
             return f"{self.c_method(method)}({', '.join([recv] + args)})"
         if rtype == "string":
@@ -949,21 +1038,18 @@ class CGen:
                 self.emit(f"Value {self.c_name(name)} = {self.expr(value)};")
             return
         if tkind == "field":
-            parent = self.type_of(target[1])
+            parent = self.norm(self.type_of(target[1]))
             if parent not in self.struct_defs:
                 self.err(msg("msg_aot_infer_struct", field=target[2]))
-            ftype = ""
-            for fname, ft in self.struct_defs[parent]:
-                if fname == str(target[2]):
-                    ftype = ft
-                    break
-            if not ftype:
+            field = str(target[2])
+            path = self.field_path(parent, field)
+            if path is None:
                 self.err(msg("msg_aot_unknown_field", field=target[2], parent=parent))
-            sid = self.struct_ids[parent]
-            p = self.expr(target[1])
+            ftype = self.field_type(parent, path)
             tag = self.field_tag(ftype)
             val = self.value_for(ftype, value)
-            self.emit(f"((S_{sid} *)({p}).u.p)->{self.c_field(str(target[2]))} = v_cast({val}, {tag});")
+            lv = self.field_lvalue(self.expr(target[1]), parent, path)
+            self.emit(f"{lv} = v_cast({val}, {tag});")
             return
         if tkind == "index":
             base = self.expr(target[1])
@@ -1613,6 +1699,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         decl_spans = loaded.decl_spans
         imports = loaded.imports
         used_imports = loaded.used_imports
+        field_meta = loaded.field_meta
     else:
         parser = Parser(lex(src, source_name), source_name)
         funcs = parser.parse_program()
@@ -1634,6 +1721,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
             for module, alias in parser.imports
         ]
         used_imports = {(source_name, alias) for alias in parser.used_imports}
+        field_meta = parser.field_meta
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
     methods = normalize_methods(methods, type_aliases)
@@ -1642,7 +1730,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         funcs, structs, func_params, func_returns,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
-        decl_spans, imports, used_imports, interfaces)
+        decl_spans, imports, used_imports, interfaces, field_meta)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -1650,7 +1738,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         methods = viropt.optimize_methods(methods, stats)
     return CGen(funcs, structs, source_path, methods,
                 func_params, func_returns, const_exprs, const_types,
-                type_aliases, enums, interfaces).program()
+                type_aliases, enums, interfaces, field_meta).program()
 
 
 def main() -> int:
