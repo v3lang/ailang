@@ -203,6 +203,9 @@ def main(argv: list[str] | None = None) -> int:
             return 2
 
         cc_cmd = [compiler] + compiler_flags(args.release) + ["-o", str(out), str(c_out)]
+        if not IS_WINDOWS:
+            # `fn C.sqrt` and friends resolve to libm on Unix-like hosts.
+            cc_cmd.append("-lm")
         cc_env = os.environ.copy()
         compiler_dir = str(Path(compiler).resolve().parent)
         if os.sep in compiler or (os.altsep and os.altsep in compiler):

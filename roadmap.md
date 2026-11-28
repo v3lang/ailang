@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本、`tests/conformance/` 官方对照 12 例（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 + conformance 12 项 = 439）
+> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本、`tests/conformance/` 官方对照 12 例、C FFI MVP 与 `vlib/math|os|strings|arrays`（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 61 项 + conformance 12 项 = 451）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：执行中 + 可勾选检查清单，2026-11-29
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -11,7 +11,7 @@
 > 目标：先把 v0.2.2 收口成可发布基线，再做“最小标准库 + C FFI”纵切，最后补共享前端、类型系统与语言核心。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
-### 批次 A：v0.2.2 收口（进行中）
+### 批次 A：v0.2.2 收口（已完成）
 
 - [x] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能 — Linux TCC 0.9.27 / GCC 13.3：C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11（`2fc977d`）
 - [x] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
@@ -20,11 +20,12 @@
 
 ### 批次 B：最小标准库 + C FFI（v0.3 前置）
 
-- [ ] C FFI MVP：`#include`、`fn C.xxx`、整数/浮点/字符串/指针映射、链接参数
-- [ ] `vlib/math`：`abs/min/max/sqrt/pow` + 用例
-- [ ] `vlib/os`：args/env/exit/read_file/write_file/temp_dir + 用例
-- [ ] `vlib/strings`、`vlib/arrays`：不依赖泛型的常用函数 + 用例
-- [ ] 端到端：`import math` / `import os` 经 vlib/当前目录/项目根查找并编译运行
+- [x] C FFI MVP：`#include`、`fn C.xxx`（无函数体声明 + `Value` 包装器）、`int/i8..u64/f32/f64/bool/string/voidptr/void` 映射、`-lm` 链接参数
+- [x] `vlib/math`：`pi/abs/abs_int/min/max/sqrt/pow/floor/ceil` + `vlib_math` 用例（`sqrt/pow/floor/ceil` 走 `C.*`）
+- [x] `vlib/os`：`args/getenv/exit/temp_dir/read_file/write_file` + `vlib_os` 用例
+- [x] `vlib/strings`、`vlib/arrays`：不依赖泛型的常用函数 + `vlib_strings` / `vlib_arrays` 用例
+- [x] 端到端：`import math` / `import os` 经 vlib 查找并编译运行；`ffi_math` 直接 `C.sqrt` 用例
+- [x] 回归：模块 61/61（Windows TCC/GCC、Linux gcc 13.3）、C-only 166/166、IR 7/7、conformance 12/12；Linux TCC 待复跑
 
 ### 批次 C：共享前端与类型检查（v0.3）
 
@@ -59,9 +60,9 @@
 | 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；无 sum type、无泛型、无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无泛型/sum type/控制流收窄 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
-| 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
+| 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall；C FFI 首批（整数/浮点/字符串/`voidptr`）与 `vlib/math|os|strings|arrays` | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；FFI 无变参/回调/结构体按值；标准库函数无泛型 |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 + conformance 12 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 61 项 + conformance 12 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
 | 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 12 例 | C 后端类型检查弱；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
@@ -460,8 +461,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 ### v0.3.0 — 类型系统与 hosted 后端（P2）
 
 - [x] 接口：声明、实现检查、接口方法调用（首版，值接收者）
-- [ ] 最小 C FFI：`#include`、`fn C.xxx`、整数/浮点/字符串/指针映射、链接参数（v0.3 前置批次 B）
-- [ ] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
+- [x] 最小 C FFI：`#include`、`fn C.xxx`、整数/浮点/字符串/`voidptr` 映射、`-lm` 链接参数（v0.3 前置批次 B）
+- [x] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
 - [x] `tests/conformance/` 最小入口：12 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A，`tests/conformance/README.md`）
 - [ ] sum type：声明、构造、`match` 收窄
 - [ ] 泛型：声明、约束、单态化、泛型容器/函数

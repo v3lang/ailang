@@ -1125,3 +1125,13 @@ static Value v_write_file(Value path, Value data, int append_mode) {
     fclose(f);
     return v_bool(1);
 }
+
+/* C FFI shims: plain C strings in/out, used by `vlib/os` through `fn C.*`. */
+char *v_ffi_read_file(const char *path) {
+    Value v = v_read_file(v_str((char *)path));
+    return (char *)v.u.p;
+}
+
+int v_ffi_write_file(const char *path, const char *text) {
+    return (int)v_to_i(v_write_file(v_str((char *)path), v_str((char *)text), 0));
+}

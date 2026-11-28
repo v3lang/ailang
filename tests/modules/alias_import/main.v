@@ -1,5 +1,5 @@
 module main
-import math as m
+import vmath as m
 
 fn main() {
 	println(m.add(10, 20))

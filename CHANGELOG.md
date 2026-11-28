@@ -17,8 +17,17 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
   enum、defer、`!T` 结果、接口、嵌套容器）。`tests/run_conformance_tests.py`
   比较 stdout 逻辑行与退出码；`--update` 从官方 V 重新生成 golden，
   `--golden-only` 供无官方 V 的 CI 运行。官方 V 实时差分 12/12，golden-only 12/12。
-- **`make test-conformance`**：接入 `make test`，C-only 166 + 模块 49 + 其余 194
-  = 439 项；`tests/` 下 248 个 `.v` 文件。
+- **C FFI MVP**：`#include <header>` / `#include "header"` 按模块聚合去重；`fn C.name(...)`
+  只声明不写函数体，CGen 生成 `extern` 原型与 `Value` 包装器；支持
+  `int/i8..u64/f32/f64/bool/string/voidptr` 参数与返回、`void` 返回；`C.` 前缀不经模块限定；
+  Linux/macOS 链接追加 `-lm`。新增 `ffi_math` 与非法 FFI 类型/`#include` 诊断用例。
+- **最小标准库 `vlib`**：`math`（`pi/abs/abs_int/min/max/sqrt/pow/floor/ceil`，浮点走 FFI）、
+  `os`（`args/getenv/exit/temp_dir/read_file/write_file`）、`strings`（`repeat/join/contains/
+  starts_with/ends_with/index_of/trim_space/to_upper/to_lower/split/replace`）、
+  `arrays`（`sum/min/max/contains/index_of/reverse`，`[]int`）；四个 `vlib_*` 用例覆盖端到端
+  `import`。
+- **`make test-conformance`**：接入 `make test`，C-only 166 + 模块 61 + 其余 182 + TCC 23 +
+  IR 7 + conformance 12 = 451 项；`tests/` 下 255 个 `.v` 文件。
 - **conformance 可指定 C 编译器**：`--cc gcc` 透传给 `vlang.py`；Linux golden-only
   与 Windows 官方 V 差分均为 12/12。
 
@@ -26,8 +35,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 
 - **`vcc.py` 本地 GCC 探测按平台选择文件名**：Windows 只找 `gcc.exe`，Linux/macOS
   只找 `gcc`，避免 WSL 误用 `third/pygcc/.../gcc.exe` 导致 `cc1` 缺失。
-- `roadmap.md` 批次 A 勾掉 conformance 入口，记录首批 12 例及已知语法分歧；
-  `docs/status.md` 测试表与总数更新到 439。
+- `roadmap.md` 批次 A 勾掉 conformance 入口，批次 B 勾掉 FFI 与最小标准库；
+  `docs/status.md` 测试表与总数更新到 451，并新增 C FFI / `vlib` 说明。
 
 ## [0.2.2] - 2026-11-26
 

@@ -1,0 +1,56 @@
+module strings
+
+pub fn repeat(s string, n int) string {
+	mut out := ''
+	for i := 0; i < n; i++ {
+		out = out + s
+	}
+	return out
+}
+
+pub fn join(items []string, sep string) string {
+	mut out := ''
+	for i, item in items {
+		if i > 0 {
+			out = out + sep
+		}
+		out = out + item
+	}
+	return out
+}
+
+pub fn contains(s string, needle string) bool {
+	return s.contains(needle)
+}
+
+pub fn starts_with(s string, prefix string) bool {
+	return s.starts_with(prefix)
+}
+
+pub fn ends_with(s string, suffix string) bool {
+	return s.ends_with(suffix)
+}
+
+pub fn index_of(s string, needle string) int {
+	return s.index(needle)
+}
+
+pub fn trim_space(s string) string {
+	return s.trim_space()
+}
+
+pub fn to_upper(s string) string {
+	return s.to_upper()
+}
+
+pub fn to_lower(s string) string {
+	return s.to_lower()
+}
+
+pub fn split(s string, sep string) []string {
+	return s.split(sep)
+}
+
+pub fn replace(s string, before string, after string) string {
+	return s.replace(before, after)
+}

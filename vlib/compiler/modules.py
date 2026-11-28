@@ -50,6 +50,7 @@ class LoadedProgram:
     used_imports: set = field(default_factory=set)
     interfaces: Dict[str, vc.InterfaceDecl] = field(default_factory=dict)
     field_meta: Dict[Tuple[str, str], vc.FieldMeta] = field(default_factory=dict)
+    includes: List[str] = field(default_factory=list)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -209,6 +210,8 @@ class Loader:
 
     # ---------------------------------------------------------------- merge/resolve
     def _qualify(self, module: str, name: str) -> str:
+        if name.startswith("C."):
+            return name
         return name if module == "main" else f"{module}.{name}"
 
     def _merge(self) -> LoadedProgram:
@@ -224,6 +227,7 @@ class Loader:
         export_types: Dict[str, Set[str]] = {}
         export_consts: Dict[str, Set[str]] = {}
         export_interfaces: Dict[str, Set[str]] = {}
+        includes_all: List[str] = []
         for name, info in self.modules.items():
             funcs: Set[str] = set()
             structs: Set[str] = set()
@@ -238,6 +242,9 @@ class Loader:
                 types.update(parsed.parser.type_aliases)
                 consts.update(parsed.parser.const_exprs)
                 interfaces.update(parsed.parser.interfaces)
+                for inc in parsed.parser.includes:
+                    if inc not in includes_all:
+                        includes_all.append(inc)
             module_names[name] = funcs
             module_structs[name] = structs
             module_enums[name] = enums
@@ -411,7 +418,7 @@ class Loader:
                              enums_all, spans_all, dict(self.sources),
                              func_spans_all, method_spans_all, decl_spans_all,
                              imports_all, used_imports_all, interfaces_all,
-                             field_meta_all)
+                             field_meta_all, includes=includes_all)
 
 
 class Resolver:
@@ -513,6 +520,8 @@ class Resolver:
         return t
 
     def call_name(self, name: str) -> str:
+        if name.startswith("C."):
+            return name
         if "." in name:
             if name.startswith(self.module + "."):
                 member = name[len(self.module) + 1:]

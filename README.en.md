@@ -216,6 +216,18 @@ landed:
   directory, duplicate aliases, and duplicate declarations are reported during
   loading. Names inside a module are qualified as `foo.name`, and C identifiers
   replace `.` with `__`.
+- C FFI: `#include <math.h>` / `#include "foo.h"` are aggregated across modules
+  and de-duplicated. `fn C.sqrt(x f64) f64` is a body-less declaration; the C
+  backend emits an `extern` prototype and a `Value` wrapper. Parameters/results
+  may be `int/i8..u64/f32/f64/bool/string/voidptr`, and `void` is allowed as a
+  result type. Strings map to `const char*` and a null result becomes the empty
+  string. Linux/macOS link with `-lm`; variadics, callbacks, and C structs by
+  value are not supported yet.
+- Bundled `vlib`: `math` (`pi/abs/min/max/sqrt/pow/floor/ceil`), `os`
+  (`args/getenv/exit/temp_dir/read_file/write_file`), `strings`
+  (`repeat/join/contains/trim_space/split/replace`, and more), and `arrays`
+  (`sum/min/max/contains/index_of/reverse`, `[]int`). `vlib/<module>` wins over
+  the current directory, so a local module with the same name must be renamed.
 - Declarations: `const NAME = expr` / `const ( A = 1 B = 2 )` creates read-only
   global constants whose type is inferred from the expression. Literals,
   arrays/maps, struct literals, enum members, and other constants may participate
@@ -399,10 +411,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 166/166; modules 49/49 |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 166/166; modules 61/61 (gcc 13.3; Linux TCC rerun pending) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 166/166, modules 49/49 (TCC and GCC) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 166/166, modules 61/61 (TCC and GCC) |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -509,8 +521,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
 optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 166/166 and
-modules 49/49 (Linux TCC/GCC and Windows TCC/GCC; Windows w64devkit GCC 15.2 is
-now fully green). `make test` remains 182/182. See
+modules 61/61 on Windows TCC/GCC and Linux gcc 13.3 (Linux TCC rerun pending;
+Windows w64devkit GCC 15.2 is now fully green). `make test` remains 182/182. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
 in the first C/TCC version, no same-name overloads, interface methods use value
 receivers only, method values only on non-`mut` receivers, no struct `==`
@@ -590,6 +602,8 @@ vlib/compiler/vtcc.py   C99 backend (reuses vc.py's lex/Parser)
 vlib/compiler/modules.py module discovery, v.mod, recursive loading, cycle detection, qualified-name resolution and AST merging
 vlib/compiler/viropt.py expression three-address IR + statement-level constant propagation/dead branches/unreachable removal
 vlib/compiler/crt/funcs.c  C runtime (generated C includes it with `#include "funcs.c"`)
+vlib/math/os/strings/arrays  Minimal standard library (FFI, builtins, or pure V)
+vlib/README.md  Standard-library API, constraints, and module checklist
 vcc.sh          default POSIX entry, delegates to vlib/compiler/vcc.py
 vcc.ps1         default PowerShell entry (-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands)
 vcc.cmd         default Windows GNU-style entry (-o / --release)
@@ -629,7 +643,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 166/166, modules 49/49.
+  23/23, IR 7/7, C-only 166/166, modules 61/61.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
   existing zero-libc runtime; `tests/run_vgen_tests.sh` passes all 21 source

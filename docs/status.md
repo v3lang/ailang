@@ -1,8 +1,9 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.2.2 工作树，2026-11-26。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.2 工作树，2026-11-29。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令与基准测试已落地；同名重载仍留待解冻批次。
+`c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI
+与最小标准库已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -24,6 +25,8 @@
 | 接口 `interface`（值接收者方法集、运行期标签分派、`pub interface`） | 否 | 是 | 否 | 否 | `c-only` |
 | 诊断 `file:line:col`、未使用局部变量/导入告警 | 否 | 是 | 否 | 否 | `c-only` |
 | 模块 `module` / `import` / `pub` / `v.mod` / 别名 / 循环导入 | 否 | 是 | 否 | 否 | `c-only` |
+| C FFI `#include` / `fn C.name` / 整数/浮点/字符串/`voidptr` 包装器 | 否 | 是 | 否 | 否 | `c-only` |
+| 标准库 `vlib/math`、`os`、`strings`、`arrays` | 否 | 是 | 否 | 否 | `c-only` |
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
@@ -308,6 +311,51 @@ pub fn (q Point) sum() int {
   `modules.load()`，合并完成后仍由同一个 `sem` / `viropt` / `CGen` 处理；
   解释器、AOT、`vgen` 不走这条路径。
 
+### C FFI
+
+```v
+module math
+
+#include <math.h>
+
+fn C.sqrt(x f64) f64
+fn C.pow(x f64, y f64) f64
+
+pub fn sqrt(x f64) f64 {
+	return C.sqrt(x)
+}
+```
+
+- `#include <header>` / `#include "header"` 在 `module` 行之后声明；所有模块的 include
+  按加载顺序聚合去重，生成在 `#include "funcs.c"` 之前。
+- `fn C.name(args) ret` 只声明、不写函数体（可写或不写末尾 `;`）。参数/返回类型限定为
+  `int`、`i8..u64`、`f32/f64`、`bool`、`string`、`voidptr`，返回可为 `void`；其他类型
+  报 `unsupported C FFI type`。变参函数暂不支持。
+- CGen 为每个声明生成 `extern` 原型和 `Value fn_C__name(Value...)` 包装器：整数/浮点
+  从 `Value` 拆箱后按 C 类型传参，字符串传 `const char*`，返回按 V 类型重新装箱；
+  `string` 返回的空指针按空串处理。
+- `C.name` 是规范名，不经模块限定；在模块内调用不会被改写成 `<module>.C.name`，
+  `Resolver.call_name` 对 `C.` 前缀直接放行。函数体内 `C.name(...)` 与普通函数调用同形。
+- `vcc.py` 在 Linux/macOS 链接阶段追加 `-lm`；Windows TCC/GCC 由运行时库直接解析
+  `sqrt`/`pow`。
+- 首批 shim 由 `crt/funcs.c` 提供：`v_ffi_read_file` / `v_ffi_write_file` 用普通 C
+  字符串包装现有 `read_file` / `write_file`，供 `vlib/os` 通过 FFI 暴露同名 API。
+
+### 标准库 `vlib`
+
+首批标准库只依赖现有语言能力；因为编译器还没有泛型，容器函数按具体元素类型提供。
+
+| 模块 | API |
+|------|-----|
+| `math` | `pi`、`abs(f64)`、`abs_int(int)`、`min/max(int,int)`、`sqrt/pow/floor/ceil(f64)`，浮点函数走 `C.*` |
+| `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)` |
+| `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace` |
+| `arrays` | `sum/min/max/contains/index_of/reverse`，当前固定为 `[]int` |
+
+`vlib/<module>` 优先于当前目录和项目根，因此用户自己的 `math` 模块需要改名（测试里的
+本地 `math` 已改为 `vmath`）。`os.read_file` / `os.write_file` 通过 C shim 复用核心
+`read_file`/`write_file`，避免模块内同名调用递归到自身。
+
 ### 切片
 
 ```v
@@ -539,10 +587,10 @@ fn main() {
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 166 | 43 个成功用例各跑优化开关；80 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 166/166 |
-| `make test-modules` | 49 | 16 个模块成功用例在优化开/关下运行；17 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 49/49 |
+| `make test-modules` | 61 | 21 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC/GCC 与 Linux gcc 13.3 均 61/61，Linux TCC 待复跑 |
 | `make test-conformance` | 12 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 166 + 49 + 12 = 439` 项；`tests/` 下共 248 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 166 + 61 + 12 = 451` 项；`tests/` 下共 255 个 `.v` 文件。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.2.2`，并拒绝多余的版本参数。
@@ -578,8 +626,9 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
 `str`、限定类型数组、跨文件结构体、传递导入、零值结构体、`pub const/type/enum` 与
-`module_fields` 的跨模块字段可见性/嵌入/方法提升；失败用例用 `expect.err`
+`module_fields` 的跨模块字段可见性/嵌入/方法提升；新增 `vlib_math` / `vlib_strings` /
+`vlib_arrays` / `vlib_os` 四个标准库用例和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、
-重复声明、`v.mod` 缺失/空名与未导入类型。`tests/run_module_tests.py` 对成功用例跑
+重复声明、`v.mod` 缺失/空名、未导入类型与非法 FFI 类型/`#include`。`tests/run_module_tests.py` 对成功用例跑
 优化开/关两种生成模式，并分别用 TCC/GCC 编译执行。

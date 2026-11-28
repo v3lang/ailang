@@ -484,6 +484,16 @@ msg_sem_not_lvalue: .asciz "assignment target is not a variable, field or index"
 .globl msg_aot_method_c_only
 msg_aot_method_c_only: .asciz "struct methods are C-only; use the C backend"
 
+/* ---- C FFI ----------------------------------------------------------- */
+.globl msg_ffi_hash
+msg_ffi_hash: .asciz "unsupported directive after `#`; only `#include` is allowed"
+.globl msg_ffi_include
+msg_ffi_include: .asciz "FFI include must be written as \"header\" or <header>"
+.globl msg_ffi_variadic
+msg_ffi_variadic: .asciz "C FFI variadic declarations are not supported"
+.globl msg_ffi_type
+msg_ffi_type: .asciz "unsupported C FFI type `{type}`"
+
 .globl msg_warn_unused_var
 msg_warn_unused_var: .asciz "unused variable `{name}`"
 .globl msg_warn_unused_import

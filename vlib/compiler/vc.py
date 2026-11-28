@@ -152,6 +152,7 @@ TYPE_TAGS = {
     "i8": 10, "i16": 11, "i32": 12, "i64": 13,
     "u8": 14, "u16": 15, "u32": 16, "u64": 17,
     "f32": 18, "f64": 19, "byte": 14, "rune": 12,
+    "voidptr": 20,
 }
 
 
@@ -401,6 +402,7 @@ class Parser:
         self.methods: Dict[Tuple[str, str], MethodDecl] = {}
         self.module = "main"
         self.imports: List[Tuple[str, str]] = []
+        self.includes: List[str] = []
         self.import_aliases: Dict[str, str] = {}
         self.import_spans: Dict[str, Tuple[str, int]] = {}
         self.used_imports: set = set()
@@ -556,6 +558,9 @@ class Parser:
         self.parse_module_header()
         while not self.at("eof"):
             decl_pos = self.cur().pos
+            if self.at("p", "#"):
+                self.parse_include()
+                continue
             public = False
             if self.at("kw", "pub"):
                 self.pos += 1
@@ -606,18 +611,53 @@ class Parser:
                     self.pub_methods.add(key)
                 continue
             name = str(self.take("id").val)
+            if name == "C" and self.at("p", "."):
+                self.pos += 1
+                name = "C." + str(self.take("id").val)
             self.func_spans[name] = (self.source_path, decl_pos)
             params, param_types = self.parse_params()
             rettype = ""
             if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
                 rettype = self.parse_type()
-            body = self.parse_block()
+            if name.startswith("C."):
+                if self.at("p", ";"):
+                    self.pos += 1
+                    body: list = []
+                elif self.at("p", "{"):
+                    body = self.parse_block()
+                else:
+                    body = []
+            else:
+                body = self.parse_block()
             self.func_params[name] = param_types
             self.func_returns[name] = rettype
             funcs[name] = (params, body)
             if public:
                 self.pub_funcs.add(name)
         return funcs
+
+    def parse_include(self) -> None:
+        """Parse `#include <header>` or `#include "header"`."""
+        self.take_p("#")
+        word = str(self.take("id").val)
+        if word != "include":
+            raise ValueError(msg("msg_ffi_hash"))
+        if self.at("str"):
+            header = str(self.take("str").val)
+            self.includes.append(f'"{header}"')
+            return
+        if self.at("p", "<"):
+            self.pos += 1
+            parts: List[str] = []
+            while not self.at("p", ">"):
+                if self.at("eof"):
+                    raise ValueError(msg("msg_ffi_include"))
+                parts.append(str(self.cur().val))
+                self.pos += 1
+            self.take_p(">")
+            self.includes.append("<" + "".join(parts) + ">")
+            return
+        raise ValueError(msg("msg_ffi_include"))
 
     def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
         self.take_p("(")
@@ -1269,6 +1309,19 @@ class Parser:
                     raise ValueError(msg("msg_enum_no_member", enum=name, name=member))
                 self.pos += 2
                 return ("enumval", name, member)
+            if (name == "C" and self.pos + 2 < len(self.toks)
+                    and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"
+                    and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
+                member = str(self.toks[self.pos + 1].val)
+                self.pos += 3
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                return ("call", "C." + member, args)
             if (name in self.import_aliases and self.pos + 2 < len(self.toks)
                     and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
                     and self.toks[self.pos + 1].kind == "id"

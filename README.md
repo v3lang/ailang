@@ -158,6 +158,15 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `bar`）。`v.mod` 的最近祖先目录是项目根；有 `v.mod` 时主模块聚合根目录所有
   `.v`。循环导入、缺失/空模块、同目录模块名混杂、重复别名和重复声明在加载期
   报错。模块内名称统一限定为 `foo.name`，C 标识符把 `.` 转成 `__`。
+- C FFI：`#include <math.h>` / `#include "foo.h"` 按模块聚合去重；`fn C.sqrt(x f64) f64`
+  只声明不写函数体，C 后端生成 `extern` 原型与 `Value` 包装器。参数/返回支持
+  `int/i8..u64/f32/f64/bool/string/voidptr`，返回可为 `void`；字符串映射为
+  `const char*`，空指针按空串处理。Linux/macOS 链接自动加 `-lm`；变参、回调与
+  C 结构体按值尚未支持。
+- 标准库 `vlib`：`math`（`pi/abs/min/max/sqrt/pow/floor/ceil`）、`os`（`args/getenv/
+  exit/temp_dir/read_file/write_file`）、`strings`（`repeat/join/contains/trim_space/
+  split/replace` 等）、`arrays`（`sum/min/max/contains/index_of/reverse`，`[]int`）。
+  `vlib/<module>` 优先于当前目录，因此本地同名模块需改名。
 - 声明：`const NAME = expr` / `const ( A = 1 B = 2 )` 生成只读全局常量，类型由表达式
   推断，允许字面量、数组/map、结构体字面量、enum 成员、其他常量参与算术/比较/
   逻辑/字符串拼接及内建转换，不允许调用用户函数或引用普通变量；常量依赖按拓扑序
@@ -299,10 +308,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 49/49 |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 61/61（gcc 13.3；Linux TCC 待复跑） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 166/166、模块 49/49（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 166/166、模块 61/61（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -395,8 +404,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 166/166，模块专项 49/49（Linux TCC/GCC 与 Windows TCC/GCC；Windows 本机
-w64devkit GCC 15.2 已全绿）。`make test` 仍为 182/182。
+专项 166/166，模块专项 61/61（Windows TCC/GCC 与 Linux gcc 13.3；Linux TCC 待复跑；
+Windows 本机 w64devkit GCC 15.2 已全绿）。`make test` 仍为 182/182。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
@@ -473,6 +482,8 @@ vlib/compiler/vtcc.py   C99 后端（复用 vc.py 的 lex/Parser）
 vlib/compiler/modules.py 模块发现、v.mod、递归加载、循环检测、限定名解析与 AST 合并
 vlib/compiler/viropt.py 表达式三地址 IR + 语句级常量传播/死分支/不可达删除
 vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入）
+vlib/math/os/strings/arrays  最小标准库（首批 API，FFI/内建/纯 V 组合）
+vlib/README.md   标准库 API、约束与新增模块流程
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）
 vcc.cmd         默认 Windows GNU 风格入口（-o / --release）
@@ -504,7 +515,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 166/166、模块 49/49。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 166/166、模块 61/61。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，

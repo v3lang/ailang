@@ -64,8 +64,10 @@ class CGen:
                  type_aliases: Optional[Dict[str, str]] = None,
                  enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
                  interfaces: Optional[Dict[str, object]] = None,
-                 field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None) -> None:
+                 field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
+                 includes: Optional[List[str]] = None) -> None:
         self.funcs = funcs
+        self.includes = list(includes or [])
         self.aliases = type_aliases or {}
         self.enums = enums or {}
         self.interfaces = interfaces or {}
@@ -1194,6 +1196,71 @@ class CGen:
         self.emit("}")
 
     # ---------------------------------------------------------------- program
+    FFI_CTYPES = {
+        "int": "int", "i8": "signed char", "i16": "short", "i32": "int",
+        "i64": "long long", "u8": "unsigned char", "u16": "unsigned short",
+        "u32": "unsigned int", "u64": "unsigned long long",
+        "byte": "unsigned char", "rune": "int",
+        "f32": "float", "f64": "double", "bool": "int",
+        "string": "const char*", "voidptr": "void*", "void": "void",
+    }
+
+    def ffi_c_type(self, t: str) -> str:
+        t = self.norm(t)
+        if t not in self.FFI_CTYPES:
+            self.err(msg("msg_ffi_type", type=t or "<missing>"))
+        return self.FFI_CTYPES[t]
+
+    def ffi_arg(self, value: str, t: str) -> str:
+        t = self.norm(t)
+        ctype = self.ffi_c_type(t)
+        if t == "string":
+            return f"(const char*)({value}).u.p"
+        if t == "voidptr":
+            return f"(void*)({value}).u.p"
+        if t == "bool":
+            return f"(int)v_truth({value})"
+        if t in ("f32", "f64"):
+            return f"({ctype})v_to_d({value})"
+        return f"({ctype})v_to_i({value})"
+
+    def ffi_function(self, name: str, params: List[str]) -> None:
+        """Emit a C prototype plus a boxed-Value wrapper for `fn C.name`."""
+        types = [p for _p, p in self.func_param_types.get(name, [])]
+        if len(types) != len(params):
+            types = ["" for _ in params]
+        cname = name[2:]
+        cparams = ", ".join(self.ffi_c_type(t) for t in types) or "void"
+        cret = self.ffi_c_type(self.func_returns.get(name, "void"))
+        if self.norm(self.func_returns.get(name, "")) == "string":
+            cret = "char*"
+        self.emit(f"extern {cret} {cname}({cparams});")
+        decl = ", ".join(f"Value a{i}" for i in range(len(params))) or "void"
+        self.emit(f"Value {self.c_func(name)}({decl}) {{")
+        self.indent += 1
+        args = ", ".join(self.ffi_arg(f"a{i}", t) for i, t in enumerate(types))
+        call = f"{cname}({args})"
+        if cret == "void":
+            self.emit(f"{call};")
+            self.emit("return v_void();")
+        elif self.norm(self.func_returns.get(name, "")) == "string":
+            self.emit(f"const char* r = {call};")
+            self.emit('return v_str(r ? (char*)r : (char*)"");')
+        elif self.norm(self.func_returns.get(name, "")) == "voidptr":
+            self.emit(f"void* r = {call};")
+            self.emit("return v_obj(20, r);")
+        elif self.norm(self.func_returns.get(name, "")) == "bool":
+            self.emit(f"int r = {call};")
+            self.emit("return v_bool(r);")
+        elif self.norm(self.func_returns.get(name, "")) in ("f32", "f64"):
+            self.emit(f"double r = (double){call};")
+            self.emit("return v_float(r);")
+        else:
+            self.emit(f"long long r = (long long){call};")
+            self.emit("return v_int(r);")
+        self.indent -= 1
+        self.emit("}")
+
     def function(self, name: str, params: List[str], body: list) -> None:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
@@ -1584,7 +1651,9 @@ class CGen:
         self.emit("}")
 
     def program(self) -> str:
-        out = ['#include "funcs.c"', ""]
+        out = [f"#include {inc}" for inc in self.includes]
+        out.append('#include "funcs.c"')
+        out.append("")
         # Forward declarations
         out.append("static Value v_zero(long long tag);")
         for name in self.struct_defs:
@@ -1611,7 +1680,10 @@ class CGen:
                 self.emit(f"static Value {self.c_bind(method)}(Value, Value *, long long);")
         # Functions
         for name, (params, body) in self.funcs.items():
-            self.function(name, params, body)
+            if name.startswith("C."):
+                self.ffi_function(name, params)
+            else:
+                self.function(name, params, body)
         # Methods
         for method in self.methods.values():
             self.method_function(method)
@@ -1700,6 +1772,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         imports = loaded.imports
         used_imports = loaded.used_imports
         field_meta = loaded.field_meta
+        includes = loaded.includes
     else:
         parser = Parser(lex(src, source_name), source_name)
         funcs = parser.parse_program()
@@ -1722,6 +1795,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         ]
         used_imports = {(source_name, alias) for alias in parser.used_imports}
         field_meta = parser.field_meta
+        includes = parser.includes
     if "main" not in funcs:
         raise ValueError(msg("msg_nomain"))
     methods = normalize_methods(methods, type_aliases)
@@ -1738,7 +1812,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         methods = viropt.optimize_methods(methods, stats)
     return CGen(funcs, structs, source_path, methods,
                 func_params, func_returns, const_exprs, const_types,
-                type_aliases, enums, interfaces, field_meta).program()
+                type_aliases, enums, interfaces, field_meta,
+                includes=includes).program()
 
 
 def main() -> int:

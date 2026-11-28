@@ -129,7 +129,10 @@ def main() -> int:
                         print(f"      got: {gen_err.strip()!r}")
                         failures += 1
                         continue
-                p = run([cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)], env=cc_env)
+                cmd = [cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)]
+                if not IS_WINDOWS:
+                    cmd.append("-lm")
+                p = run(cmd, env=cc_env)
                 if p.returncode != 0:
                     print(f"FAIL(compile, {tag}) {case.name}: {p.stderr.strip()}")
                     failures += 1

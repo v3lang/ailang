@@ -1,6 +1,6 @@
 module main
-import math
+import vmath
 
 fn main() {
-	println(math.add(twice(2), 3))
+	println(vmath.add(twice(2), 3))
 }

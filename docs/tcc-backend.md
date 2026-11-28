@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 166/166、模块 49/49；Windows 可用 `build_win.ps1` 本机自举解释器**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 166/166，模块专项 Windows TCC/GCC 61/61、Linux gcc 13.3 61/61（Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -316,6 +316,32 @@ for i, x in s {
   [status.md](status.md)。Legacy AOT 对方法声明显式报
   `struct methods are C-only; use the C backend`。
 
+## C FFI 与 `vlib`
+
+`fn C.name(args) ret` 是声明而非 V 函数：parser 接受点号函数名，`C.*` 不解析函数体，
+sem 只检查参数/返回类型并跳过返回路径检查，modules 合并时保持规范名 `C.name`，
+`Resolver.call_name` 对 `C.` 前缀直接放行。CGen 生成两层：
+
+```c
+extern double sqrt(double);
+Value fn_C__sqrt(Value a0) {
+    double r = (double)sqrt((double)v_to_d(a0));
+    return v_float(r);
+}
+```
+
+- `#include <header>` / `#include "header"` 由 parser 收集，模块合并时按加载顺序去重，
+  生成在 `#include "funcs.c"` 之前，因此头文件声明可先于 `Value` 运行时。
+- 类型映射：`int`→`int`、`i8..u64`→对应 C 整型、`f32/f64`→`float/double`、
+  `bool`→`int`、`string` 参数→`const char*`、`string` 返回→`char*`（空指针转空串）、
+  `voidptr`→`void*`、`void` 仅作返回。整数/浮点从 `Value` 拆箱，返回值重新装箱。
+- `vcc.py` 在非 Windows 链接阶段追加 `-lm`；Windows TCC/GCC 由 CRT 直接解析数学符号。
+- `vlib/math` 的 `sqrt/pow/floor/ceil` 走 FFI，`abs/min/max/pi` 用纯 V；`vlib/os` 的
+  `read_file/write_file` 通过 `crt/funcs.c` 的 `v_ffi_read_file` / `v_ffi_write_file`
+  普通 C 字符串 shim 复用核心 IO，避免模块内同名递归。
+- 限制：无变参、回调、C 结构体按值/指针字段、`#flag` 自定义链接参数；`string` 返回
+  的生命周期由运行时分配，暂不回收。
+
 ## 优化策略：TCC 默认，release 换优化器
 
 TCC 的价值是**编译快、依赖少、跨平台**，不是深度优化。实测 Windows TCC 0.9.27
@@ -405,10 +431,10 @@ python tests\run_c_only_tests.py --cc gcc
 # 166 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
-# 49 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 61 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_module_tests.py --cc gcc
-# 49 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 61 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -424,8 +450,9 @@ Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux �
 TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4、Windows
 TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 166/166（含字符串插值、11 个
 字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套
-容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项在四套工具链上均为 49/49（16 个成功用例
-× 优化开关 + 17 个诊断）。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项 Windows TCC/GCC 为 61/61，
+Linux gcc 13.3 为 61/61（21 个成功用例 × 优化开关 + 19 个诊断，含 FFI 与四个 `vlib`
+用例），Linux TCC 待复跑。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

@@ -35,6 +35,7 @@ NUMERIC = {
 }
 FLOATS = {"f32", "f64"}
 INTEGERS = NUMERIC - FLOATS
+FFI_TYPES = NUMERIC | {"bool", "string", "voidptr", "void"}
 AUTO_STRUCT_METHODS = {"str", "new", "del"}
 STRING_METHODS = {
     # name: (arity, return type, expected argument types)
@@ -55,6 +56,7 @@ TAG_TYPES = {
     10: "i8", 11: "i16", 12: "i32", 13: "i64",
     14: "u8", 15: "u16", 16: "u32", 17: "u64",
     18: "f32", 19: "f64",
+    20: "voidptr",
 }
 
 
@@ -425,6 +427,9 @@ class Analyzer:
             self.at(self.func_spans.get(name))
             self.func_pos = self.current_pos
             sig = self.sigs[name]
+            if name.startswith("C."):
+                self.check_ffi(sig)
+                continue
             self.ret_type = sig.ret
             self.current_module = name.rsplit(".", 1)[0] if "." in name else "main"
             self.loop_depth = 0
@@ -453,6 +458,15 @@ class Analyzer:
             self.stmts(method.body)
             self.require_return(method.body, self.ret_type)
             self.pop()
+
+    def check_ffi(self, sig: "FnSig") -> None:
+        """Validate the parameter/return types a C declaration may use."""
+        for _pname, ptype in sig.params:
+            if ptype == "void" or ptype not in FFI_TYPES:
+                raise ValueError(_msg("msg_ffi_type", type=ptype or "<missing>"))
+        ret = sig.ret or "void"
+        if ret != "void" and ret not in FFI_TYPES:
+            raise ValueError(_msg("msg_ffi_type", type=ret))
 
     def _type_exists(self, t: str) -> bool:
         if not t or t == "void" or t == "any":
