@@ -1,10 +1,46 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.1` + v0.2.2 工作树 + C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-26，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项）
+> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 = 427）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
-> 文档状态：规划稿 + 可勾选检查清单，2026-11-24
+> 文档状态：执行中 + 可勾选检查清单，2026-11-29
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 > 当前执行口径：**只推进 C/TCC 后端；解释器、Legacy AOT、`vgen` 冻结在共享子集**。清单中的“四端一致”项在解冻前只按 C-only 验收，解冻后补跑另外三端。
+
+## 0. 当前执行计划（2026-11-29）
+
+> 目标：先把 v0.2.2 收口成可发布基线，再做“最小标准库 + C FFI”纵切，最后补共享前端、类型系统与语言核心。
+> 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
+
+### 批次 A：v0.2.2 收口（进行中）
+
+- [ ] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能（Linux GCC 已通过 C-only 166/166、模块 49/49、IR 7/7；Linux TCC 与解释器、功能套件待补）
+- [ ] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
+- [ ] 建 `tests/conformance/` 最小入口：先收 ≥10 个官方 V 0.5.2 样例，差分 stdout 与退出码
+- [ ] 提交本计划与基线更新（commit 后把哈希补到本项）
+
+### 批次 B：最小标准库 + C FFI（v0.3 前置）
+
+- [ ] C FFI MVP：`#include`、`fn C.xxx`、整数/浮点/字符串/指针映射、链接参数
+- [ ] `vlib/math`：`abs/min/max/sqrt/pow` + 用例
+- [ ] `vlib/os`：args/env/exit/read_file/write_file/temp_dir + 用例
+- [ ] `vlib/strings`、`vlib/arrays`：不依赖泛型的常用函数 + 用例
+- [ ] 端到端：`import math` / `import os` 经 vlib/当前目录/项目根查找并编译运行
+
+### 批次 C：共享前端与类型检查（v0.3）
+
+- [ ] 抽 `front/`：lexer/parser/AST/span，C 后端先接入
+- [ ] 解释器消费同一 AST；`vc.py`、`vgen` 重复解析器冻结/降级
+- [ ] 类型检查器：表达式/函数签名/赋值兼容/接口实现/控制流收窄
+- [ ] `tests/conformance/` 覆盖共享前端与类型检查
+
+### 批次 D：语言核心（v0.3–v0.4）
+
+- [ ] sum type：声明、构造、`match` 收窄、`is/as`
+- [ ] 泛型：声明、约束、单态化、泛型容器/函数
+- [ ] 闭包与函数值、函数类型
+- [ ] `comptime` 基础、attributes、`unsafe`
+- [ ] 多返回值、默认参数、可变参数
+- [ ] 1,000 行、10 模块、泛型容器 CLI 可编译
 
 ## 1. 结论先行
 
@@ -16,17 +52,17 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.2.1 + C/TCC
+### 2.1 当前基线 v0.2.2 + C/TCC
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测 | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；无 sum type、无泛型、无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体无字段级 `mut`/`pub`、嵌入、`==` 比较；模块无 `pub` 字段、依赖字段 |
-| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无可见性 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；无 sum type、无泛型、无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
+| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无泛型/sum type/控制流收窄 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 | 无 `v` CLI、无包管理、无 `fmt`/`vet`/`doc`、无 LSP/调试器；`v.mod` 只解析项目名 |
-| 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺长跑、模糊、性能、安全测试 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
+| 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺官方 conformance、长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
 
@@ -326,7 +362,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 | 标准库/生态 | `os/time/strings/arrays/maps/json2/net/http/tls/crypto/log/flag`、SQLite | 仅少量内建 IO；无模块化标准库 | v0.4–v0.5 |
 | 工具链/质量 | `v` CLI、`fmt/vet/doc/test`、LSP、调试、包管理、conformance、soak | `vcc` 驱动、四套回归、消息目录 | v0.6–v1.0 |
 
-## 5.2 当前版本（v0.2.1）已验收
+## 5.2 v0.2.1 基线已验收（历史）
 
 以下项已经落地并有回归/文档证据；新增能力继续往本清单追加，不覆盖历史。
 
@@ -364,6 +400,17 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；Windows GCC
 的 C 回归与 IR 已通过，C-only 与模块因宿主内存本轮未完成。
 
+### v0.2.2 增量已验收（2026-11-29，`50d33e3`）
+
+- [x] 结构体字段修饰与嵌入：默认私有不可变、`mut:`、`pub:`、`pub mut:`、内联修饰；字段/方法提升；`&T` 嵌入、嵌入环、非 struct 嵌入诊断
+- [x] 版本命令：`version.py` 单一来源，`vlang -v` / `--version` / `vcc -v` 输出 `vlang 0.2.2`，多余参数拒绝
+- [x] 模块查找：`vlib/<module>` → 当前目录 → 项目根；入口目录与 `modules/` 兼容回退；空目录继续低优先级
+- [x] 回归：C-only 166/166（TCC/GCC）、模块 49/49（TCC/GCC）、TCC 23/23、IR 7/7、Windows 20/20、功能 11/11，总计 427
+- [x] 文档与技能同步：README/EN、CHANGELOG、status、tcc-backend、DESIGN、v-basic、platforms、i18n、`v-fullstack-dev` 2.0.54
+- [ ] Linux 全矩阵在 `50d33e3` 上重跑
+- [ ] 创建 `v0.2.2` annotated tag 与 release notes
+- [ ] `tests/conformance/` 最小官方对照入口
+
 ## 5.3 版本检查清单
 
 勾选规则：**没有测试、文档和明确 commit 证据的项不得打勾**。每完成一个工作包，勾选对应
@@ -397,15 +444,24 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 基准脚本与 `baseline.json`：编译耗时、fib/字符串/数组/map、C/可执行体积
 - [x] README、CHANGELOG、status、tcc-backend 与 roadmap 同步到 v0.2.1
 
-### v0.2.2 工作树 — Windows 自举 / 接口 / struct 审查（2026-11-26）
+### v0.2.2 — Windows 自举 / 接口 / 字段修饰 / 版本 / 模块查找（2026-11-29）
 
 - [x] Windows 本机自举 `build_win.ps1`（w64devkit `as`/`ld` + `pewrap.py`），`make win-ps`
 - [x] 接口：声明、实现检查、接口方法调用、跨模块 `pub interface`；C-only 152/152、模块 45/45
 - [x] struct 审查：重复结构体/字段、字面量重复字段诊断；结构体比较显式拒绝；`&S` 方法值不可变接收者诊断；C-only 157/157
+- [x] 结构体字段修饰与嵌入：默认私有不可变、`mut:`/`pub:`/`pub mut:`/内联；字段与方法提升；`&T` 嵌入、嵌入环、非 struct 嵌入诊断；C-only 166/166、模块 49/49
+- [x] 版本命令：`version.py` 单一来源，`vlang -v` / `--version` / `vcc -v` 输出 `vlang 0.2.2`，多余参数拒绝（4/4）
+- [x] 模块查找：vlib → 当前目录 → 项目根，入口目录与 `modules/` 兼容回退；`run_module_lookup_tests.py` 5/5
+- [x] 回归总计 427；TCC 23/23、IR 7/7、Windows 20/20、功能 11/11
+- [ ] Linux TCC/GCC 全矩阵在 `50d33e3` 上重跑
+- [ ] 创建 `v0.2.2` annotated tag 与 release notes
 
 ### v0.3.0 — 类型系统与 hosted 后端（P2）
 
 - [x] 接口：声明、实现检查、接口方法调用（首版，值接收者）
+- [ ] 最小 C FFI：`#include`、`fn C.xxx`、整数/浮点/字符串/指针映射、链接参数（v0.3 前置批次 B）
+- [ ] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
+- [ ] `tests/conformance/` 最小入口：≥10 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A）
 - [ ] sum type：声明、构造、`match` 收窄
 - [ ] 泛型：声明、约束、单态化、泛型容器/函数
 - [ ] `comptime` 基础、attributes、`unsafe`
@@ -560,6 +616,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 | 生态空白 | 没有包、没有示例，外部不用 | P6 先做 10 个高质量模板/示例，再谈注册中心 |
 
 ## 9. 最近 30 天的可执行清单
+
+> 本节是 2026-11-24 的历史清单，已被第 0 节“当前执行计划（2026-11-29）”取代；未完成项以第 0 节为准。
 
 **第 1 周：冻结基线**
 
