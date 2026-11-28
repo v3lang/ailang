@@ -16,7 +16,7 @@
 - [ ] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能（Linux GCC 已通过 C-only 166/166、模块 49/49、IR 7/7；Linux TCC 与解释器、功能套件待补）
 - [ ] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
 - [ ] 建 `tests/conformance/` 最小入口：先收 ≥10 个官方 V 0.5.2 样例，差分 stdout 与退出码
-- [ ] 提交本计划与基线更新（commit 后把哈希补到本项）
+- [x] 提交本计划与基线更新（`b2912a7`）
 
 ### 批次 B：最小标准库 + C FFI（v0.3 前置）
 
