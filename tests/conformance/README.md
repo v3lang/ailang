@@ -1,0 +1,90 @@
+# 官方 V 对照测试（conformance）
+
+这组用例把同一份 `.v` 源码同时交给官方 V 0.5.2 与 vlang，比较**标准输出**
+（按逻辑行归一化，忽略 CRLF 与末尾换行）和**退出码**。目标不是覆盖 V 的全部
+语法，而是先固定两边都支持、语义应一致的最小交集，作为后续共享前端/类型检查的
+回归网。
+
+## 目录
+
+```
+tests/conformance/
+  cases/
+    hello.v             hello.out
+    arithmetic.v        arithmetic.out
+    ...
+  README.md
+```
+
+- `cases/<name>.v`：输入用例，必须是官方 V 与 vlang 都能编译的源码。
+- `cases/<name>.out`：官方 V 生成的 golden 标准输出，UTF-8 + LF。
+- `cases/<name>.exit`：仅当退出码非 0 时存在，保存期望退出码。
+
+golden 是**提交进仓库的基准**，没有官方 V 的 CI 也能跑。
+
+## 使用
+
+```bash
+# 默认：没有官方 V 时只对 golden 跑 vlang（CI 门禁）
+python3 tests/run_conformance_tests.py --golden-only
+
+# Linux 上显式用系统 GCC，避开 Windows 版 w64devkit
+python3 tests/run_conformance_tests.py --golden-only --cc gcc
+
+# 有官方 V：同时验证 golden 未过期，并做实时差分
+V_OFFICIAL=/path/to/v python3 tests/run_conformance_tests.py
+
+# 显式指定官方 V（Windows）
+python tests/run_conformance_tests.py --official-v H:\v\v.exe
+
+# 官方语义有变化、人工复核后重新生成 golden
+python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
+```
+
+`make test` 调用 `--golden-only`，因此不要求安装官方 V；`make test-conformance`
+可单独重跑。
+
+## 当前用例（12）
+
+| 用例 | 覆盖点 |
+|---|---|
+| `hello.v` | 最小入口、`println` |
+| `arithmetic.v` | 优先级、整除/取模、移位、比较 |
+| `control_flow.v` | 三段 `for`、`while` 形式、`break`/`continue` |
+| `strings.v` | `len`、大小写、查找、替换、切片、拼接、比较 |
+| `arrays.v` | 动态数组、`<<`、`sort`/`sorted`、切片 |
+| `structs.v` | 结构体字面量、可变字段、字段访问 |
+| `methods.v` | 值/`mut` 接收者、方法调用 |
+| `enum_match.v` | enum 声明、常量、比较 |
+| `defer_order.v` | `defer` 的 LIFO 顺序 |
+| `optionals.v` | `!int`、`error(...)`、`or {}` |
+| `interfaces.v` | 接口声明、实现、接口参数派发 |
+| `nested_containers.v` | `map` 套数组、数组套 `map` |
+
+## golden 更新规则
+
+1. 先改 `.v`，确认它在官方 V 与 vlang 两边都能编译。
+2. 用官方 V 0.5.2（commit `7647ce1`，与 `roadmap.md` 对齐目标一致）运行
+   `--update`，生成 `.out`。
+3. 人工检查 `.out` 是否符合预期；`--update` 不是自动接受差异。
+4. 提交 `.v` 与 `.out`，并在 `roadmap.md`/`docs/status.md` 记录用例数。
+
+## 已知语法分歧（暂不收进首批）
+
+这些写法在官方 V 0.5.2 与当前 vlang 子集之间至少一边不通过，先记录，后续按
+`roadmap.md` 第 D 批处理，不混进首批 golden：
+
+- `for i in 0 .. 5`：官方支持范围 `for-in`；vlang 目前只支持三段 `for` 与
+  数组/map/字符串 `for-in`。首批改用 `for i := 0; i < 5; i = i + 1`。
+- `match c { .red { ... } }`：官方支持 enum 简写分支；vlang 目前只接受
+  `match c { Color.red { ... } }`，而官方不接受后者。首批改用 `if` 比较 enum。
+- `Speaker(Dog{})`：官方支持接口显式转换；vlang 目前用
+  `mut s Speaker = Dog{}`，官方不接受该声明形式。首批改用接口参数
+  `call(Dog{})` 的隐式转换。
+- `?T` 返回 `error(...)`：V 0.5.2 已把 Option/Result 拆开，错误必须用 `!T`；
+  vlang 两者都支持。首批统一用 `!int` + `error(...)`。
+- `print('$i ')`：官方 0.5.2 的 golden 输出字面量 `$i`，vlang 会插值；首批改为
+  `print(i)` + `print(' ')`，避免把插值写法差异当成回归。
+
+后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
+生成对应用例。

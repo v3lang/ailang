@@ -3,3 +3,8 @@
 *.py text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+
+# Conformance sources and goldens are compared byte-for-byte; keep LF everywhere.
+tests/conformance/**/*.v text eol=lf
+tests/conformance/**/*.out text eol=lf
+tests/conformance/README.md text eol=lf

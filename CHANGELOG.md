@@ -8,6 +8,27 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased] - 2026-11-29
+
+### Added
+
+- **官方 V conformance 入口**：`tests/conformance/cases/` 12 个官方 V 0.5.2
+  （`7647ce1`）对照用例（hello、算术、控制流、字符串、数组、结构体、方法、
+  enum、defer、`!T` 结果、接口、嵌套容器）。`tests/run_conformance_tests.py`
+  比较 stdout 逻辑行与退出码；`--update` 从官方 V 重新生成 golden，
+  `--golden-only` 供无官方 V 的 CI 运行。官方 V 实时差分 12/12，golden-only 12/12。
+- **`make test-conformance`**：接入 `make test`，C-only 166 + 模块 49 + 其余 194
+  = 439 项；`tests/` 下 248 个 `.v` 文件。
+- **conformance 可指定 C 编译器**：`--cc gcc` 透传给 `vlang.py`；Linux golden-only
+  与 Windows 官方 V 差分均为 12/12。
+
+### Changed
+
+- **`vcc.py` 本地 GCC 探测按平台选择文件名**：Windows 只找 `gcc.exe`，Linux/macOS
+  只找 `gcc`，避免 WSL 误用 `third/pygcc/.../gcc.exe` 导致 `cc1` 缺失。
+- `roadmap.md` 批次 A 勾掉 conformance 入口，记录首批 12 例及已知语法分歧；
+  `docs/status.md` 测试表与总数更新到 439。
+
 ## [0.2.2] - 2026-11-26
 
 ### Added

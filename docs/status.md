@@ -535,18 +535,25 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 182 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找 |
+| `make test` | 194 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找、conformance golden |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 166 | 43 个成功用例各跑优化开关；80 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 166/166 |
 | `make test-modules` | 49 | 16 个模块成功用例在优化开/关下运行；17 个加载/可见性/`v.mod` 诊断；Linux TCC/gcc 与 Windows TCC/GCC 均 49/49 |
+| `make test-conformance` | 12 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 166 + 49 = 427` 项；`tests/` 下共 236 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 166 + 49 + 12 = 439` 项；`tests/` 下共 248 个 `.v` 文件。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.2.2`，并拒绝多余的版本参数。
 `tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
 优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
+`tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
+差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
+`--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
+可显式指定 Linux 系统 GCC。首批 12 例，
+覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
+接口与嵌套容器；已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
 `declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放

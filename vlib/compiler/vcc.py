@@ -65,8 +65,9 @@ def find_tcc() -> str | None:
 
 
 def find_local_gcc() -> str | None:
+    names = ("gcc.exe",) if IS_WINDOWS else ("gcc",)
     for bin_dir in LOCAL_W64DEVKIT:
-        for name in ("gcc.exe", "gcc"):
+        for name in names:
             candidate = bin_dir / name
             if candidate.is_file():
                 return str(candidate)

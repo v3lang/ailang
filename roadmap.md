@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 = 427）
+> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本、`tests/conformance/` 官方对照 12 例（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 + conformance 12 项 = 439）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：执行中 + 可勾选检查清单，2026-11-29
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -15,7 +15,7 @@
 
 - [x] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能 — Linux TCC 0.9.27 / GCC 13.3：C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11（`2fc977d`）
 - [x] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
-- [ ] 建 `tests/conformance/` 最小入口：先收 ≥10 个官方 V 0.5.2 样例，差分 stdout 与退出码
+- [x] 建 `tests/conformance/` 最小入口：12 个官方 V 0.5.2（`7647ce1`）样例，差分 stdout 与退出码；golden 已提交，可 `--golden-only` 无官方 V 运行
 - [x] 提交本计划与基线更新（`b2912a7`）
 
 ### 批次 B：最小标准库 + C FFI（v0.3 前置）
@@ -61,8 +61,8 @@
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享子集四端一致，`c-only` 显式标注；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vc.py` 与 `vgen` 各自解析源码；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；无 C FFI |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
-| 工程 | One Policy 文档、四端回归、单一诊断目录 | C 后端类型检查弱；测试以小型用例为主，缺官方 conformance、长跑、模糊、性能、安全测试 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 166 项 + 模块 49 项 + conformance 12 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
+| 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 12 例 | C 后端类型检查弱；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
 
@@ -409,7 +409,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 文档与技能同步：README/EN、CHANGELOG、status、tcc-backend、DESIGN、v-basic、platforms、i18n、`v-fullstack-dev` 2.0.54
 - [x] Linux 全矩阵在 `50d33e3` 上重跑（Linux TCC 0.9.27 / GCC 13.3：C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11，`2fc977d`）
 - [x] 创建 `v0.2.2` annotated tag 与 release notes
-- [ ] `tests/conformance/` 最小官方对照入口
+- [x] `tests/conformance/` 最小官方对照入口（12 例；golden-only 12/12，官方 V 0.5.2 实时差分 12/12）
+- [x] `make test` 接入 conformance：182 + 23 + 7 + 166 + 49 + 12 = 439 项
 
 ## 5.3 版本检查清单
 
@@ -461,7 +462,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 接口：声明、实现检查、接口方法调用（首版，值接收者）
 - [ ] 最小 C FFI：`#include`、`fn C.xxx`、整数/浮点/字符串/指针映射、链接参数（v0.3 前置批次 B）
 - [ ] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
-- [ ] `tests/conformance/` 最小入口：≥10 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A）
+- [x] `tests/conformance/` 最小入口：12 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A，`tests/conformance/README.md`）
 - [ ] sum type：声明、构造、`match` 收窄
 - [ ] 泛型：声明、约束、单态化、泛型容器/函数
 - [ ] `comptime` 基础、attributes、`unsafe`

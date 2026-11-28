@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-version test-module-lookup test-tcc test-ir test-c-only test-modules tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
+.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-modules tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
 
 tools:
 	python3 scripts/setup_tools.py
@@ -43,12 +43,16 @@ test: $(BIN)
 	./tests/run_message_tests.sh
 	python3 ./tests/run_version_tests.py
 	python3 ./tests/run_module_lookup_tests.py
+	python3 ./tests/run_conformance_tests.py --golden-only
 
 test-version:
 	python3 ./tests/run_version_tests.py
 
 test-module-lookup:
 	python3 ./tests/run_module_lookup_tests.py
+
+test-conformance:
+	python3 ./tests/run_conformance_tests.py --golden-only
 
 test-tcc: $(BIN)
 	./tests/run_tcc_tests.sh
