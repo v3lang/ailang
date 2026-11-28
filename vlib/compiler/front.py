@@ -1,0 +1,1361 @@
+#!/usr/bin/env python3
+"""Shared V-subset front end: lexer, parser, AST nodes, type helpers, spans.
+
+This module is the single source of truth for `lex()` and `Parser` used by the
+C/TCC backend (`vtcc.py`), the module loader (`modules.py`), the semantic checker
+(`sem.py`), and the legacy Python AOT code generator (`vc.py`).  Interpreter/vgen
+remain frozen on the shared subset and do not consume this Python AST yet.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from bisect import bisect_right
+from typing import Dict, List, Optional, Tuple
+
+# User-facing text lives in messages.inc, shared with the assembly runtime and
+# translated as one file. front.py parses the .asciz bodies; symbol names stay
+# stable. V001_MESSAGES lets a translated catalog be selected without editing
+# this source file.
+MESSAGE_FILE = os.environ.get("V001_MESSAGES", "messages.inc")
+
+
+def load_messages() -> Dict[str, str]:
+    selected = Path(MESSAGE_FILE)
+    path = selected if selected.is_absolute() else Path(__file__).resolve().with_name(MESSAGE_FILE)
+    catalog: Dict[str, str] = {}
+    pattern = re.compile(r'\s*([A-Za-z_][A-Za-z0-9_]*):\s*\.asciz\s+("(?:\\.|[^"\\])*")\s*$')
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = pattern.match(line)
+        if m:
+            catalog[m.group(1)] = ast.literal_eval(m.group(2))
+    required = ("vc_prefix", "msg_usage_vc", "msg_aot_expected", "msg_undef_var")
+    missing = [key for key in required if key not in catalog]
+    if missing:
+        raise RuntimeError(f"message catalog {path} is missing: {', '.join(missing)}")
+    return catalog
+
+
+MESSAGES = load_messages()
+
+
+def msg(key: str, **kwargs: object) -> str:
+    """Return a catalog entry, optionally filling {name} placeholders."""
+    text = MESSAGES[key]
+    return text.format(**kwargs) if kwargs else text
+
+
+def msg_suffix(key: str, value: object) -> str:
+    """Compose a shared prefix with a runtime value, e.g. 'undefined variable: x'."""
+    return msg(key) + msg("colon") + str(value)
+
+
+def format_position(pos: Optional[Tuple[str, int]],
+                    sources: Optional[Dict[str, str]] = None) -> str:
+    if not pos:
+        return ""
+    source_path, offset = pos
+    text = (sources or {}).get(source_path, "")
+    if not text:
+        try:
+            text = Path(source_path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+    line = text.count("\n", 0, offset) + 1
+    col = offset - text.rfind("\n", 0, offset)
+    return f"{source_path}:{line}:{col}: "
+
+
+def format_diagnostic(exc: BaseException) -> str:
+    """Return a `file:line:col: ` prefix when the exception carries a position."""
+    pos = getattr(exc, "pos", None)
+    if not pos:
+        return ""
+    return format_position(pos, {pos[0]: getattr(exc, "source_text", "")})
+
+
+FRAME_SLOTS = 64        # locals per function
+TEMP_SLOTS = 64         # expression temporaries per frame
+FRAME_BYTES = (FRAME_SLOTS + TEMP_SLOTS) * 16
+
+# ---------------------------------------------------------------- lexer
+
+MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", "<<", ">>")
+KEYWORDS = {
+    "fn", "if", "else", "for", "return", "mut", "true", "false",
+    "break", "continue", "struct", "interface", "in", "module", "import",
+    "pub", "as", "const", "enum", "type", "match", "defer", "assert", "or",
+    "none",
+}
+
+
+@dataclass
+class Tok:
+    kind: str
+    val: object
+    pos: int
+    digits: int = 0
+    line: int = 1
+
+
+@dataclass
+class FieldMeta:
+    """Per-field access metadata for C-only structs."""
+    public: bool = False
+    mutable: bool = False
+    embed: bool = False
+    module: str = "main"
+
+
+@dataclass
+class MethodDecl:
+    struct: str
+    name: str
+    recv: str
+    mutable: bool
+    params: List[str]
+    param_types: List[Tuple[str, str]]
+    ret: str
+    body: list
+    pointer: bool = False
+    public: bool = False
+    module: str = "main"
+
+
+@dataclass
+class InterfaceMethod:
+    name: str
+    params: List[str]
+    param_types: List[Tuple[str, str]]
+    ret: str = ""
+
+
+@dataclass
+class InterfaceDecl:
+    name: str
+    methods: List[InterfaceMethod]
+    public: bool = False
+    module: str = "main"
+
+
+TYPE_TAGS = {
+    "int": 0, "string": 1, "bool": 2,
+    "i8": 10, "i16": 11, "i32": 12, "i64": 13,
+    "u8": 14, "u16": 15, "u32": 16, "u64": 17,
+    "f32": 18, "f64": 19, "byte": 14, "rune": 12,
+    "voidptr": 20,
+}
+
+
+def fixed_array_parts(t: str) -> Optional[Tuple[int, str]]:
+    """Split `[N]T` into (N, T); return None for dynamic arrays/other types."""
+    if not t.startswith("["):
+        return None
+    i = 1
+    while i < len(t) and t[i].isdigit():
+        i += 1
+    if i == 1 or i >= len(t) or t[i] != "]":
+        return None
+    return int(t[1:i]), t[i + 1:]
+
+
+def array_elem_type(t: str) -> str:
+    """Element type of `[]T` or `[N]T`; empty for non-array types."""
+    if t.startswith("[]"):
+        return t[2:]
+    parts = fixed_array_parts(t)
+    return parts[1] if parts else ""
+
+
+def split_map_type(t: str) -> Optional[Tuple[str, str]]:
+    """Split `map[K]V` into (K, V); return None for non-map types."""
+    if not t.startswith("map["):
+        return None
+    depth = 0
+    for i, ch in enumerate(t):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                if i + 1 >= len(t):
+                    return None
+                return t[4:i], t[i + 1:]
+    return None
+
+
+def resolve_type(t: str, aliases: Dict[str, str], seen: Optional[List[str]] = None) -> str:
+    """Expand `type Foo = Bar` aliases recursively, keeping containers intact."""
+    if not t:
+        return t
+    if t[0] in "?!":
+        return t[0] + resolve_type(t[1:], aliases, seen)
+    if t.startswith("[]"):
+        return "[]" + resolve_type(t[2:], aliases, seen)
+    fixed = fixed_array_parts(t)
+    if fixed:
+        return f"[{fixed[0]}]{resolve_type(fixed[1], aliases, seen)}"
+    mapped = split_map_type(t)
+    if mapped:
+        return f"map[{resolve_type(mapped[0], aliases, seen)}]{resolve_type(mapped[1], aliases, seen)}"
+    target = aliases.get(t)
+    if target is None:
+        return t
+    path = list(seen or [])
+    if t in path:
+        raise ValueError(msg("msg_type_cycle", name=t))
+    path.append(t)
+    return resolve_type(target, aliases, path)
+
+
+def _read_interp_expr(src: str, i: int, n: int) -> Tuple[str, int]:
+    """Read the body of `${...}` starting at `{`; return (raw, next_index)."""
+    depth = 1
+    j = i + 1
+    while j < n:
+        ch = src[j]
+        if ch in "'\"":
+            quote = ch
+            j += 1
+            while j < n and src[j] != quote:
+                if src[j] == "\\":
+                    j += 2
+                else:
+                    j += 1
+            j += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return src[i + 1:j], j + 1
+        j += 1
+    raise ValueError(msg("msg_badstr"))
+
+
+def lex_raw_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
+    """Decode `r'...'` / `r"..."`: no escapes, no interpolation."""
+    start = i
+    j = i + 2
+    while j < n and src[j] != quote:
+        j += 1
+    if j >= n:
+        raise ValueError(msg("msg_badstr"))
+    return Tok("str", src[i + 2:j], start), j + 1
+
+
+def lex_string(src: str, i: int, n: int, quote: str) -> Tuple[Tok, int]:
+    """Decode a quoted string; `$name` / `${expr}` produce an `istr` token."""
+    start = i
+    i += 1
+    buf: List[str] = []
+    parts: List[Tuple[str, str]] = []
+
+    def flush() -> None:
+        if buf:
+            parts.append(("lit", "".join(buf)))
+            buf.clear()
+
+    while i < n and src[i] != quote:
+        ch = src[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = src[i + 1]
+            mapping = {"n": "\n", "t": "\t", "r": "\r", "0": "\0",
+                       "\\": "\\", "'": "'", '"': '"', "$": "$"}
+            buf.append(mapping.get(nxt, nxt))
+            i += 2
+            continue
+        if ch == "$":
+            if i + 1 < n and src[i + 1] == "{":
+                raw, end = _read_interp_expr(src, i + 1, n)
+                if not raw.strip():
+                    raise ValueError(msg("msg_badstr"))
+                flush()
+                parts.append(("expr", raw.strip()))
+                i = end
+                continue
+            if i + 1 < n and (src[i + 1].isalpha() or src[i + 1] == "_"):
+                j = i + 1
+                while j < n and (src[j].isalnum() or src[j] == "_"):
+                    j += 1
+                while (j + 1 < n and src[j] == "."
+                       and (src[j + 1].isalpha() or src[j + 1] == "_")):
+                    k = j + 1
+                    while k < n and (src[k].isalnum() or src[k] == "_"):
+                        k += 1
+                    j = k
+                flush()
+                parts.append(("expr", src[i + 1:j]))
+                i = j
+                continue
+        buf.append(ch)
+        i += 1
+    if i >= n:
+        raise ValueError(msg("msg_badstr"))
+    i += 1
+    flush()
+    if any(kind == "expr" for kind, _ in parts):
+        return Tok("istr", parts, start), i
+    text = "".join(text for _, text in parts)
+    return Tok("str", text, start), i
+
+
+def lex(src: str, source_path: str = "") -> List[Tok]:
+    toks: List[Tok] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        c = src[i]
+        if c in " \t\r\n":
+            i += 1
+            continue
+        if src.startswith("//", i):
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if c in "'\"":
+            try:
+                tok, i = lex_string(src, i, n, c)
+            except ValueError as exc:
+                if not hasattr(exc, "pos"):
+                    exc.pos = (source_path, i)
+                raise
+            toks.append(tok)
+            continue
+        if c == "r" and i + 1 < n and src[i + 1] in "'\"":
+            try:
+                tok, i = lex_raw_string(src, i, n, src[i + 1])
+            except ValueError as exc:
+                if not hasattr(exc, "pos"):
+                    exc.pos = (source_path, i)
+                raise
+            toks.append(tok)
+            continue
+        if c.isdigit():
+            start = i
+            if src.startswith("0x", i) or src.startswith("0X", i):
+                i += 2
+                while i < n and (src[i].isdigit() or src[i].lower() in "abcdef"):
+                    i += 1
+                value = int(src[start:i], 16)
+            else:
+                while i < n and src[i].isdigit():
+                    i += 1
+                value = int(src[start:i], 10)
+            raw = src[start:i]
+            toks.append(Tok("int", value, start, len(raw) if not raw.lower().startswith("0x") else 0))
+            continue
+        if c.isalpha() or c == "_":
+            start = i
+            while i < n and (src[i].isalnum() or src[i] == "_"):
+                i += 1
+            word = src[start:i]
+            toks.append(Tok("kw" if word in KEYWORDS else "id", word, start))
+            continue
+        for op in MULTI_OPS:
+            if src.startswith(op, i):
+                toks.append(Tok("p", op, i))
+                i += len(op)
+                break
+        else:
+            toks.append(Tok("p", c, i))
+            i += 1
+    toks.append(Tok("eof", "", n))
+    starts = [0]
+    for idx, ch in enumerate(src):
+        if ch == "\n":
+            starts.append(idx + 1)
+    for tok in toks:
+        tok.line = bisect_right(starts, tok.pos)
+    return toks
+
+
+# --------------------------------------------------------------- parser
+# AST nodes are tuples: (kind, ...)
+
+class Parser:
+    def __init__(self, toks: List[Tok], source_path: str = "") -> None:
+        self.toks = toks
+        self.pos = 0
+        self.source_path = source_path
+        # id(node) -> (file, byte offset); declaration positions are keyed by
+        # name because parsers can be merged across modules.
+        self.spans: Dict[int, Tuple[str, int]] = {}
+        self.decl_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
+        self.func_spans: Dict[str, Tuple[str, int]] = {}
+        self.method_spans: Dict[Tuple[str, str], Tuple[str, int]] = {}
+        self.structs: Dict[str, List[Tuple[str, str]]] = {}
+        self.field_meta: Dict[Tuple[str, str], FieldMeta] = {}
+        self.interfaces: Dict[str, InterfaceDecl] = {}
+        self.func_params: Dict[str, List[Tuple[str, str]]] = {}
+        self.func_returns: Dict[str, str] = {}
+        self.methods: Dict[Tuple[str, str], MethodDecl] = {}
+        self.module = "main"
+        self.imports: List[Tuple[str, str]] = []
+        self.includes: List[str] = []
+        self.import_aliases: Dict[str, str] = {}
+        self.import_spans: Dict[str, Tuple[str, int]] = {}
+        self.used_imports: set = set()
+        self.pub_funcs: set = set()
+        self.pub_structs: set = set()
+        self.pub_interfaces: set = set()
+        self.pub_methods: set = set()
+        self.const_exprs: Dict[str, list] = {}
+        self.type_aliases: Dict[str, str] = {}
+        self.enums: Dict[str, List[Tuple[str, int]]] = {}
+        self.pub_consts: set = set()
+        self.pub_types: set = set()
+        self.pub_enums: set = set()
+
+    # helpers -----------------------------------------------------
+    def cur(self) -> Tok:
+        return self.toks[self.pos]
+
+    def at(self, kind: str, val: Optional[str] = None) -> bool:
+        tok = self.cur()
+        return tok.kind == kind and (val is None or tok.val == val)
+
+    def take(self, kind: str, val: Optional[str] = None) -> Tok:
+        if not self.at(kind, val):
+            raise ValueError(msg("msg_aot_expected", expected=(val or kind), got=repr(self.cur().val)))
+        tok = self.cur()
+        self.pos += 1
+        return tok
+
+    def take_p(self, val: str) -> None:
+        self.take("p", val)
+
+    def mark_at(self, node: list, pos: int) -> list:
+        """Remember the source offset where an AST node started."""
+        self.spans[id(node)] = (self.source_path, pos)
+        return node
+
+    # program -----------------------------------------------------
+    def parse_module_name(self) -> str:
+        parts = [str(self.take("id").val)]
+        while self.at("p", "."):
+            self.pos += 1
+            parts.append(str(self.take("id").val))
+        return ".".join(parts)
+
+    def parse_module_header(self) -> None:
+        if self.at("kw", "module"):
+            self.pos += 1
+            self.module = self.parse_module_name()
+        while self.at("kw", "import"):
+            start = self.cur().pos
+            self.pos += 1
+            module = self.parse_module_name()
+            alias = module.rsplit(".", 1)[-1]
+            if self.at("kw", "as"):
+                self.pos += 1
+                alias = str(self.take("id").val)
+            if alias in self.import_aliases:
+                raise ValueError(msg("msg_module_dup_alias", name=alias))
+            self.imports.append((module, alias))
+            self.import_aliases[alias] = module
+            self.import_spans[alias] = (self.source_path, start)
+
+    def parse_const_item(self) -> Tuple[str, list]:
+        name = str(self.take("id").val)
+        self.take_p("=")
+        if name in self.const_exprs:
+            raise ValueError(msg("msg_const_dup", name=name))
+        value = self.parse_expr()
+        self.const_exprs[name] = value
+        return name, value
+
+    def parse_const_decl(self) -> None:
+        self.take("kw", "const")
+        if self.at("p", "("):
+            self.pos += 1
+            if self.at("p", ")"):
+                raise ValueError(msg("msg_const_empty"))
+            while not self.at("p", ")"):
+                self.parse_const_item()
+                if self.at("p", ",") or self.at("p", ";"):
+                    self.pos += 1
+            self.take_p(")")
+            return
+        self.parse_const_item()
+
+    def parse_type_decl(self) -> None:
+        self.take("kw", "type")
+        if self.at("p", "("):
+            self.pos += 1
+            while not self.at("p", ")"):
+                self.parse_type_item()
+                if self.at("p", ",") or self.at("p", ";"):
+                    self.pos += 1
+            self.take_p(")")
+            return
+        self.parse_type_item()
+
+    def parse_type_item(self) -> str:
+        name = str(self.take("id").val)
+        if name in self.type_aliases or name in self.structs or name in self.enums:
+            raise ValueError(msg("msg_type_dup", name=name))
+        if not self.at("p", "="):
+            raise ValueError(msg("msg_type_needs_eq", name=name))
+        self.pos += 1
+        self.type_aliases[name] = self.parse_type()
+        return name
+
+    def parse_enum_decl(self) -> None:
+        self.take("kw", "enum")
+        name = str(self.take("id").val)
+        if name in self.enums or name in self.structs or name in self.type_aliases:
+            raise ValueError(msg("msg_enum_dup", name=name))
+        self.take_p("{")
+        members: List[Tuple[str, int]] = []
+        seen: set = set()
+        value = 0
+        while not self.at("p", "}"):
+            mname = str(self.take("id").val)
+            if mname in seen:
+                raise ValueError(msg("msg_enum_member_dup", enum=name, name=mname))
+            seen.add(mname)
+            if self.at("p", "="):
+                self.pos += 1
+                negative = False
+                if self.at("p", "-"):
+                    self.pos += 1
+                    negative = True
+                if not self.at("int"):
+                    raise ValueError(msg("msg_enum_value", enum=name, name=mname))
+                value = int(self.take("int").val)
+                if negative:
+                    value = -value
+            members.append((mname, value))
+            value += 1
+            if self.at("p", ",") or self.at("p", ";"):
+                self.pos += 1
+        self.take_p("}")
+        if not members:
+            raise ValueError(msg("msg_enum_empty", name=name))
+        self.enums[name] = members
+
+    def parse_program(self) -> Dict[str, Tuple[List[str], list]]:
+        funcs: Dict[str, Tuple[List[str], list]] = {}
+        try:
+            return self._parse_program(funcs)
+        except ValueError as exc:
+            if not hasattr(exc, "pos"):
+                exc.pos = (self.source_path, self.cur().pos)
+            raise
+
+    def _parse_program(self, funcs: Dict[str, Tuple[List[str], list]]) -> Dict[str, Tuple[List[str], list]]:
+        self.parse_module_header()
+        while not self.at("eof"):
+            decl_pos = self.cur().pos
+            if self.at("p", "#"):
+                self.parse_include()
+                continue
+            public = False
+            if self.at("kw", "pub"):
+                self.pos += 1
+                public = True
+            if self.at("kw", "struct"):
+                self.parse_struct_decl()
+                name = next(reversed(self.structs))
+                self.decl_spans[("struct", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_structs.add(name)
+                continue
+            if self.at("kw", "interface"):
+                self.parse_interface_decl(public)
+                name = next(reversed(self.interfaces))
+                self.decl_spans[("interface", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_interfaces.add(name)
+                continue
+            if self.at("kw", "const"):
+                before = set(self.const_exprs)
+                self.parse_const_decl()
+                for name in set(self.const_exprs) - before:
+                    self.decl_spans[("const", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_consts.update(set(self.const_exprs) - before)
+                continue
+            if self.at("kw", "enum"):
+                self.parse_enum_decl()
+                name = next(reversed(self.enums))
+                self.decl_spans[("enum", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_enums.add(name)
+                continue
+            if self.at("kw", "type"):
+                before = set(self.type_aliases)
+                self.parse_type_decl()
+                for name in set(self.type_aliases) - before:
+                    self.decl_spans[("type", name)] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_types.update(set(self.type_aliases) - before)
+                continue
+            self.take("kw", "fn")
+            if self.at("p", "("):
+                self.parse_method_decl(public)
+                key = next(reversed(self.methods))
+                self.method_spans[key] = (self.source_path, decl_pos)
+                if public:
+                    self.pub_methods.add(key)
+                continue
+            name = str(self.take("id").val)
+            if name == "C" and self.at("p", "."):
+                self.pos += 1
+                name = "C." + str(self.take("id").val)
+            self.func_spans[name] = (self.source_path, decl_pos)
+            params, param_types = self.parse_params()
+            rettype = ""
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+                rettype = self.parse_type()
+            if name.startswith("C."):
+                if self.at("p", ";"):
+                    self.pos += 1
+                    body: list = []
+                elif self.at("p", "{"):
+                    body = self.parse_block()
+                else:
+                    body = []
+            else:
+                body = self.parse_block()
+            self.func_params[name] = param_types
+            self.func_returns[name] = rettype
+            funcs[name] = (params, body)
+            if public:
+                self.pub_funcs.add(name)
+        return funcs
+
+    def parse_include(self) -> None:
+        """Parse `#include <header>` or `#include "header"`."""
+        self.take_p("#")
+        word = str(self.take("id").val)
+        if word != "include":
+            raise ValueError(msg("msg_ffi_hash"))
+        if self.at("str"):
+            header = str(self.take("str").val)
+            self.includes.append(f'"{header}"')
+            return
+        if self.at("p", "<"):
+            self.pos += 1
+            parts: List[str] = []
+            while not self.at("p", ">"):
+                if self.at("eof"):
+                    raise ValueError(msg("msg_ffi_include"))
+                parts.append(str(self.cur().val))
+                self.pos += 1
+            self.take_p(">")
+            self.includes.append("<" + "".join(parts) + ">")
+            return
+        raise ValueError(msg("msg_ffi_include"))
+
+    def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
+        self.take_p("(")
+        params: List[str] = []
+        param_types: List[Tuple[str, str]] = []
+        while not self.at("p", ")"):
+            pname = str(self.take("id").val)
+            ptype = ""
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+                ptype = self.parse_type()
+            params.append(pname)
+            param_types.append((pname, ptype))
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p(")")
+        return params, param_types
+
+    def parse_method_decl(self, public: bool = False) -> None:
+        """Parse `fn (p S) name(...) Ret { ... }` (C-only)."""
+        self.take_p("(")
+        mutable = False
+        pointer = False
+        if self.at("kw", "mut"):
+            self.pos += 1
+            mutable = True
+        if self.at("p", "&"):
+            self.pos += 1
+            pointer = True
+        recv = str(self.take("id").val)
+        if self.at("p", "&"):
+            self.pos += 1
+            pointer = True
+        stype = self.parse_type()
+        self.take_p(")")
+        name = str(self.take("id").val)
+        params, param_types = self.parse_params()
+        rettype = ""
+        if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+            rettype = self.parse_type()
+        body = self.parse_block()
+        key = (stype, name)
+        if key in self.methods:
+            raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
+        self.methods[key] = MethodDecl(
+            stype, name, recv, mutable, params, param_types, rettype, body,
+            pointer, public, self.module
+        )
+
+    def parse_type(self) -> str:
+        """Parse a type annotation used by functions, fields and zero values."""
+        if self.at("p", "?") or self.at("p", "!"):
+            prefix = str(self.take("p").val)
+            return prefix + self.parse_type()
+        if self.at("p", "["):
+            self.pos += 1
+            if self.at("int"):
+                n = int(self.take("int").val)
+                self.take_p("]")
+                if n <= 0:
+                    raise ValueError(msg("msg_aot_fixed_len"))
+                return f"[{n}]{self.parse_type()}"
+            self.take_p("]")
+            return "[]" + self.parse_type()
+        if self.at("id"):
+            name = str(self.take("id").val)
+            while self.at("p", ".") and self.pos + 1 < len(self.toks) and self.toks[self.pos + 1].kind == "id":
+                self.pos += 1
+                name += "." + str(self.take("id").val)
+            if name.split(".", 1)[0] in self.import_aliases:
+                self.used_imports.add(name.split(".", 1)[0])
+            if name == "map" and self.at("p", "["):
+                self.pos += 1
+                key = self.parse_type()
+                self.take_p("]")
+                val = self.parse_type()
+                return f"map[{key}]{val}"
+            return name
+        raise ValueError(msg("msg_aot_expected", expected="type", got=repr(self.cur().val)))
+
+    def zero_expr(self, ptype: str) -> list:
+        resolved = resolve_type(ptype, self.type_aliases)
+        if resolved != ptype:
+            return self.zero_expr(resolved)
+        if ptype.startswith("?") or ptype.startswith("!"):
+            return ("zeroopt", ptype[1:])
+        if ptype.startswith("[]"):
+            return ("typedarray", ptype, [])
+        fixed = fixed_array_parts(ptype)
+        if fixed:
+            return ("fixedarray", fixed[0], fixed[1], [])
+        if ptype.startswith("map["):
+            return ("map", [])
+        if ptype in TYPE_TAGS:
+            return ("zero", TYPE_TAGS[ptype])
+        if ptype in self.enums:
+            return ("enumval", ptype, self.enums[ptype][0][0])
+        if ptype in self.structs:
+            return ("structlit", ptype, [])
+        if ptype in self.interfaces:
+            return ("zeroiface", ptype)
+        raise ValueError(msg("msg_aot_fieldtype", type=ptype))
+
+    def parse_struct_decl(self) -> None:
+        self.take("kw", "struct")
+        name = str(self.take("id").val)
+        if name in self.structs:
+            raise ValueError(msg("msg_c_dup_struct", name=name))
+        self.take_p("{")
+        fields: List[Tuple[str, str]] = []
+        seen: set = set()
+        group_public = False
+        group_mutable = False
+        while not self.at("p", "}"):
+            mark_public: Optional[bool] = None
+            mark_mutable: Optional[bool] = None
+            while True:
+                if self.at("kw", "pub"):
+                    self.pos += 1
+                    if self.at("kw", "mut"):
+                        self.pos += 1
+                        if self.at("p", ":"):
+                            self.pos += 1
+                            group_public = True
+                            group_mutable = True
+                            continue
+                        mark_public = True
+                        mark_mutable = True
+                        break
+                    if self.at("p", ":"):
+                        self.pos += 1
+                        group_public = True
+                        group_mutable = False
+                        continue
+                    mark_public = True
+                    break
+                if self.at("kw", "mut"):
+                    self.pos += 1
+                    if self.at("p", ":"):
+                        self.pos += 1
+                        group_public = False
+                        group_mutable = True
+                        continue
+                    mark_mutable = True
+                    break
+                break
+            if self.at("p", "&"):
+                self.pos += 1
+                etype = str(self.take("id").val)
+                raise ValueError(msg("msg_c_embed_pointer", struct=etype))
+            first = self.take("id")
+            fname = str(first.val)
+            nxt = self.cur()
+            embedded = (
+                nxt.line > first.line
+                or (nxt.kind == "p" and nxt.val in ("}", ","))
+                or (nxt.kind == "kw" and nxt.val in ("mut", "pub"))
+            )
+            if embedded:
+                ftype = fname
+            else:
+                ftype = self.parse_type()
+            if fname in seen:
+                raise ValueError(msg("msg_c_dup_field", struct=name, name=fname))
+            seen.add(fname)
+            fields.append((fname, ftype))
+            self.field_meta[(name, fname)] = FieldMeta(
+                public=group_public if mark_public is None else mark_public,
+                mutable=group_mutable if mark_mutable is None else mark_mutable,
+                embed=embedded, module=self.module)
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p("}")
+        self.structs[name] = fields
+
+    def parse_interface_decl(self, public: bool = False) -> None:
+        """Parse `interface Name { method(params) Ret ... }` (C-only)."""
+        self.take("kw", "interface")
+        name = str(self.take("id").val)
+        self.take_p("{")
+        methods: List[InterfaceMethod] = []
+        seen: set = set()
+        while not self.at("p", "}"):
+            if self.at("kw", "mut") or self.at("p", "&"):
+                raise ValueError(msg("msg_c_interface_mut", name=name))
+            mname = str(self.take("id").val)
+            params, param_types = self.parse_params()
+            rettype = ""
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+                rettype = self.parse_type()
+            if mname in seen:
+                raise ValueError(msg("msg_c_dup_method", struct=name, name=mname))
+            seen.add(mname)
+            methods.append(InterfaceMethod(mname, params, param_types, rettype))
+            if self.at("p", ";"):
+                self.pos += 1
+        self.take_p("}")
+        self.interfaces[name] = InterfaceDecl(name, methods, public, self.module)
+
+    def parse_block(self) -> list:
+        self.take_p("{")
+        stmts: List[list] = []
+        while not self.at("p", "}"):
+            if self.at("eof"):
+                raise ValueError(msg("msg_aot_eof"))
+            stmts.append(self.parse_stmt())
+        self.take_p("}")
+        return stmts
+
+    def parse_match(self, as_stmt: bool) -> list:
+        self.pos += 1  # match
+        subject = self.parse_expr()
+        self.take_p("{")
+        branches: List[tuple] = []
+        while not self.at("p", "}"):
+            if self.at("kw", "else"):
+                self.pos += 1
+                branches.append(("branch", None, self.parse_block()))
+                continue
+            patterns = [self.parse_match_pattern()]
+            while self.at("p", ","):
+                self.pos += 1
+                patterns.append(self.parse_match_pattern())
+            branches.append(("branch", patterns, self.parse_block()))
+        self.take_p("}")
+        return ("matchstmt" if as_stmt else "match", subject, branches)
+
+    def parse_match_pattern(self) -> list:
+        low = self.parse_or()
+        if self.at("p", "...") or self.at("p", ".."):
+            self.pos += 1
+            high = self.parse_or()
+            return ("range", low, high)
+        return low
+
+    def parse_stmt(self) -> list:
+        start = self.cur().pos
+        return self.mark_at(self._parse_stmt(), start)
+
+    def _parse_stmt(self) -> list:
+        if self.at("p", "{"):
+            return ("block", self.parse_block())
+        if self.at("kw", "if"):
+            self.pos += 1
+            cond = self.parse_expr()
+            then = self.parse_block()
+            other = None
+            if self.at("kw", "else"):
+                self.pos += 1
+                other = self.parse_stmt() if self.at("kw", "if") else ("block", self.parse_block())
+            return ("if", cond, then, other)
+        if self.at("kw", "match"):
+            return self.parse_match(True)
+        if self.at("kw", "defer"):
+            self.pos += 1
+            if self.at("p", "{"):
+                return ("defer", self.parse_block())
+            return ("defer", [self.parse_stmt()])
+        if self.at("kw", "assert"):
+            self.pos += 1
+            cond = self.parse_expr()
+            message = None
+            if self.at("p", ","):
+                self.pos += 1
+                message = self.parse_expr()
+            return ("assert", cond, message)
+        if self.at("kw", "for"):
+            self.pos += 1            # C-only: for x in xs / for i, x in xs
+            if self.at("id"):
+                save = self.pos
+                names = [str(self.take("id").val)]
+                if self.at("p", ","):
+                    self.pos += 1
+                    if self.at("id"):
+                        names.append(str(self.take("id").val))
+                    else:
+                        names = []
+                if names and self.at("kw", "in"):
+                    self.pos += 1
+                    iterable = self.parse_expr()
+                    body = self.parse_block()
+                    return ("forin", names, iterable, body)
+                self.pos = save
+            if self.at("p", "{"):
+                return ("for", None, ("bool", True), None, self.parse_block())
+            first = self.parse_simple()
+            if first[0] == "vardecl":
+                # The induction variable of a three-part for must be mutable.
+                first = ("vardecl", first[1], first[2], True) + tuple(first[4:])
+            if self.at("p", ";"):
+                self.pos += 1
+                if self.at("p", ";"):
+                    cond = ("bool", True)
+                else:
+                    cond = self.parse_expr()
+                self.take_p(";")
+                post = self.parse_simple()
+                return ("for", first, cond, post, self.parse_block())
+            if first[0] != "expr":
+                raise ValueError(msg("msg_aot_forcond"))
+            return ("for", None, first[1], None, self.parse_block())
+        if self.at("kw", "return"):
+            self.pos += 1
+            if self.at("p", "}") or self.at("p", ";"):
+                return ("return", None)
+            return ("return", self.parse_expr())
+        if self.at("kw", "break"):
+            self.pos += 1
+            return ("break",)
+        if self.at("kw", "continue"):
+            self.pos += 1
+            return ("cont",)
+        if self.at("kw", "mut"):
+            self.pos += 1
+            name = str(self.take("id").val)
+            if self.is_type_start():
+                ptype = self.parse_type()
+                if self.at("p", ":=") or self.at("p", "="):
+                    self.pos += 1
+                    return ("vardecl", name, self.parse_expr(), True, ptype)
+                return ("vardecl", name, self.zero_expr(ptype), True, ptype)
+            self.take_p(":=" if self.at("p", ":=") else "=")
+            return ("vardecl", name, self.parse_expr(), True)
+        return self.parse_simple()
+
+    def is_type_start(self, offset: int = 0) -> bool:
+        def type_at(pos: int) -> bool:
+            if pos >= len(self.toks):
+                return False
+            tok = self.toks[pos]
+            if tok.kind == "id":
+                name = str(tok.val)
+                if name in TYPE_TAGS or name in self.structs or name == "map":
+                    return True
+                if name in self.interfaces or name in self.type_aliases or name in self.enums:
+                    return True
+                if name[:1].isupper():
+                    return True
+                if name in self.import_aliases:
+                    j = pos + 1
+                    while (j + 1 < len(self.toks) and self.toks[j].kind == "p"
+                           and self.toks[j].val == "." and self.toks[j + 1].kind == "id"):
+                        j += 2
+                    return j > pos + 1
+            if tok.kind == "p" and tok.val in ("?", "!"):
+                return type_at(pos + 1)
+            if tok.kind == "p" and tok.val == "[":
+                if pos + 1 < len(self.toks) and self.toks[pos + 1].kind == "p" and self.toks[pos + 1].val == "]":
+                    return type_at(pos + 2)
+                if (pos + 2 < len(self.toks) and self.toks[pos + 1].kind == "int"
+                        and self.toks[pos + 2].kind == "p" and self.toks[pos + 2].val == "]"):
+                    return type_at(pos + 3)
+            return False
+
+        return type_at(self.pos + offset)
+
+    def parse_simple(self) -> list:
+        if self.at("id") and self.is_type_start(1):
+            name = str(self.take("id").val)
+            ptype = self.parse_type()
+            if self.at("p", ":=") or self.at("p", "="):
+                self.pos += 1
+                return ("vardecl", name, self.parse_expr(), False, ptype)
+            return ("vardecl", name, self.zero_expr(ptype), False, ptype)
+        if self.at("id"):
+            start = self.pos
+            target = self.parse_postfix()
+            if self.at("p", "="):
+                self.pos += 1
+                return ("set", target, self.parse_expr())
+            self.pos = start
+            nxt = self.toks[self.pos + 1] if self.pos + 1 < len(self.toks) else None
+            if nxt and nxt.kind == "id" and str(nxt.val) in TYPE_TAGS:
+                name = str(self.take("id").val)
+                tag = TYPE_TAGS[str(self.cur().val)]
+                self.pos += 1
+                return ("vardecl", name, ("zero", tag), False)
+            if nxt and nxt.kind == "p" and nxt.val in (":=", "="):
+                name = str(self.take("id").val)
+                decl = self.cur().val == ":="
+                self.pos += 1
+                expr = self.parse_expr()
+                return ("vardecl", name, expr, False) if decl else ("assign", name, expr)
+            if nxt and nxt.kind == "p" and nxt.val in ("++", "--"):
+                name = str(self.take("id").val)
+                delta = 1 if self.cur().val == "++" else -1
+                self.pos += 1
+                return ("inc", name, delta)
+        return ("expr", self.parse_expr())
+
+    # expressions -------------------------------------------------
+    def parse_expr(self) -> list:
+        return self.parse_or()
+
+    def parse_or(self) -> list:
+        node = self.parse_and()
+        while self.at("p", "||"):
+            self.pos += 1
+            node = ("bin", "||", node, self.parse_and())
+        return node
+
+    def parse_and(self) -> list:
+        node = self.parse_eq()
+        while self.at("p", "&&"):
+            self.pos += 1
+            node = ("bin", "&&", node, self.parse_eq())
+        return node
+
+    def parse_eq(self) -> list:
+        node = self.parse_cmp()
+        while self.at("p", "==") or self.at("p", "!="):
+            op = str(self.take("p").val)
+            node = ("bin", op, node, self.parse_cmp())
+        return node
+
+    def parse_cmp(self) -> list:
+        node = self.parse_shift()
+        while (
+            self.at("p", "<") or self.at("p", "<=") or self.at("p", ">")
+            or self.at("p", ">=") or self.at("kw", "in")
+        ):
+            if self.at("kw", "in"):
+                self.pos += 1
+                node = ("in", node, self.parse_shift())
+            else:
+                op = str(self.take("p").val)
+                node = ("bin", op, node, self.parse_shift())
+        return node
+
+    def parse_shift(self) -> list:
+        node = self.parse_sum()
+        while self.at("p", "<<") or self.at("p", ">>"):
+            op = str(self.take("p").val)
+            node = ("bin", op, node, self.parse_sum())
+        return node
+
+    def parse_sum(self) -> list:
+        node = self.parse_mul()
+        while self.at("p", "+") or self.at("p", "-"):
+            op = str(self.take("p").val)
+            node = ("bin", op, node, self.parse_mul())
+        return node
+
+    def parse_mul(self) -> list:
+        node = self.parse_unary()
+        while self.at("p", "*") or self.at("p", "/") or self.at("p", "%"):
+            op = str(self.take("p").val)
+            node = ("bin", op, node, self.parse_unary())
+        return node
+
+    def parse_unary(self) -> list:
+        if self.at("p", "-") or self.at("p", "!"):
+            op = str(self.take("p").val)
+            return ("un", op, self.parse_unary())
+        return self.parse_postfix()
+
+    def expr_type_name(self, node: list) -> str:
+        if node[0] == "var":
+            return str(node[1])
+        if node[0] == "field":
+            base = self.expr_type_name(node[1])
+            if base:
+                return base + "." + str(node[2])
+        return ""
+
+    def parse_postfix(self) -> list:
+        node = self.parse_primary()
+        while True:
+            if self.at("p", "?") or self.at("p", "!"):
+                node = ("propagate", node, str(self.take("p").val))
+            elif self.at("kw", "or"):
+                self.pos += 1
+                stmts = self.parse_block()
+                if len(stmts) == 1 and stmts[0][0] == "expr":
+                    node = ("orblock", node, stmts[0][1])
+                else:
+                    node = ("orblockx", node, stmts)
+            elif self.at("p", "."):
+                self.pos += 1
+                name = str(self.take("id").val)
+                if self.at("p", "("):
+                    if name == "push":
+                        self.pos += 1
+                        arg = self.parse_expr()
+                        self.take_p(")")
+                        node = ("push", node, arg)
+                    else:
+                        self.pos += 1
+                        args: List[list] = []
+                        while not self.at("p", ")"):
+                            args.append(self.parse_expr())
+                            if self.at("p", ","):
+                                self.pos += 1
+                        self.take_p(")")
+                        node = ("methodcall", node, name, args)
+                elif name == "len":
+                    node = ("len", node)
+                else:
+                    node = ("field", node, name)
+            elif self.at("p", "["):
+                self.pos += 1
+                if self.at("p", ".."):
+                    self.pos += 1
+                    start = ("int", 0)
+                    end = ("len", node) if self.at("p", "]") else self.parse_expr()
+                    self.take_p("]")
+                    node = ("slice", node, start, end)
+                else:
+                    first = self.parse_expr()
+                    if self.at("p", ".."):
+                        self.pos += 1
+                        end = ("len", node) if self.at("p", "]") else self.parse_expr()
+                        self.take_p("]")
+                        node = ("slice", node, first, end)
+                    else:
+                        self.take_p("]")
+                        node = ("index", node, first)
+            elif self.at("p", "{"):
+                stype = self.expr_type_name(node)
+                terminal = stype.rsplit(".", 1)[-1] if stype else ""
+                if not terminal or not terminal[:1].isupper():
+                    return node
+                self.pos += 1
+                inits: List[Tuple[str, list]] = []
+                while not self.at("p", "}"):
+                    fname = str(self.take("id").val)
+                    self.take_p(":")
+                    inits.append((fname, self.parse_expr()))
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p("}")
+                node = ("structlit", stype, inits)
+            else:
+                return node
+
+    def parse_primary(self) -> list:
+        tok = self.cur()
+        if tok.kind == "kw" and tok.val == "match":
+            return self.parse_match(False)
+        if tok.kind == "id" and tok.val == "map":
+            save = self.pos
+            try:
+                ptype = self.parse_type()
+                if self.at("p", "{"):
+                    self.pos += 1
+                    pairs: List[Tuple[list, list]] = []
+                    while not self.at("p", "}"):
+                        key = self.parse_expr()
+                        self.take_p(":")
+                        pairs.append((key, self.parse_expr()))
+                        if self.at("p", ","):
+                            self.pos += 1
+                    self.take_p("}")
+                    return ("maptyped", ptype, pairs)
+            except ValueError:
+                pass
+            self.pos = save
+        if tok.kind == "int":
+            self.pos += 1
+            if (self.pos + 1 < len(self.toks) and self.toks[self.pos].kind == "p"
+                    and self.toks[self.pos].val == "." and self.toks[self.pos + 1].kind == "int"):
+                frac = self.toks[self.pos + 1]
+                self.pos += 2
+                return ("float", int(tok.val), int(frac.val), frac.digits)
+            return ("int", int(tok.val))
+        if tok.kind == "str":
+            self.pos += 1
+            return ("str", str(tok.val))
+        if tok.kind == "istr":
+            self.pos += 1
+            nodes: List[list] = []
+            for part_kind, text in tok.val:
+                if part_kind == "lit":
+                    nodes.append(("str", str(text)))
+                    continue
+                sub = Parser(lex(str(text), self.source_path), self.source_path)
+                sub.structs = self.structs
+                sub.func_params = self.func_params
+                sub.func_returns = self.func_returns
+                sub.methods = self.methods
+                sub.module = self.module
+                sub.import_aliases = dict(self.import_aliases)
+                sub.const_exprs = self.const_exprs
+                sub.type_aliases = self.type_aliases
+                sub.enums = self.enums
+                node = sub.parse_expr()
+                if not sub.at("eof"):
+                    raise ValueError(msg("msg_aot_expected", expected="end of interpolation",
+                                         got=repr(sub.cur().val)))
+                self.used_imports.update(sub.used_imports)
+                nodes.append(node)
+            return ("istr", nodes)
+        if tok.kind == "kw" and tok.val in ("true", "false", "none"):
+            self.pos += 1
+            if tok.val == "none":
+                return ("none",)
+            return ("bool", tok.val == "true")
+        if tok.kind == "p" and tok.val == "{":
+            self.pos += 1
+            pairs: List[Tuple[list, list]] = []
+            while not self.at("p", "}"):
+                key = self.parse_expr()
+                self.take_p(":")
+                pairs.append((key, self.parse_expr()))
+                if self.at("p", ","):
+                    self.pos += 1
+            self.take_p("}")
+            return ("map", pairs)
+        if tok.kind == "p" and tok.val == "[":
+            self.pos += 1
+            if self.at("p", "]"):
+                self.pos += 1
+                save = self.pos
+                try:
+                    etype = self.parse_type()
+                    if self.at("p", "{"):
+                        return ("typedarray", "[]" + etype, self.parse_array_items())
+                except ValueError:
+                    pass
+                self.pos = save
+                return ("array", [])
+            save = self.pos
+            if self.at("int"):
+                n = int(self.take("int").val)
+                if self.at("p", "]"):
+                    self.pos += 1
+                    try:
+                        etype = self.parse_type()
+                        if self.at("p", "{"):
+                            return ("fixedarray", n, etype, self.parse_array_items())
+                    except ValueError:
+                        pass
+                self.pos = save
+            items: List[list] = []
+            while not self.at("p", "]"):
+                items.append(self.parse_expr())
+                if self.at("p", ","):
+                    self.pos += 1
+            self.take_p("]")
+            return ("array", items)
+        if tok.kind == "id":
+            self.pos += 1
+            name = str(tok.val)
+            if name in self.import_aliases:
+                self.used_imports.add(name)
+            if (name in self.enums and self.pos + 1 < len(self.toks)
+                    and self.toks[self.pos].kind == "p"
+                    and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"):
+                member = str(self.toks[self.pos + 1].val)
+                if member not in [m[0] for m in self.enums[name]]:
+                    raise ValueError(msg("msg_enum_no_member", enum=name, name=member))
+                self.pos += 2
+                return ("enumval", name, member)
+            if (name == "C" and self.pos + 2 < len(self.toks)
+                    and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"
+                    and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
+                member = str(self.toks[self.pos + 1].val)
+                self.pos += 3
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                return ("call", "C." + member, args)
+            if (name in self.import_aliases and self.pos + 2 < len(self.toks)
+                    and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"
+                    and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
+                member = str(self.toks[self.pos + 1].val)
+                self.pos += 3
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                return ("call", name + "." + member, args)
+            if self.at("p", "("):
+                self.pos += 1
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                return ("call", name, args)
+            return ("var", name)
+        if tok.kind == "p" and tok.val == "(":
+            self.pos += 1
+            node = self.parse_expr()
+            self.take_p(")")
+            return node
+        raise ValueError(msg("msg_aot_unexpected", token=repr(tok.val)))
+
+    def parse_array_items(self) -> list:
+        self.take_p("{")
+        items: List[list] = []
+        while not self.at("p", "}"):
+            items.append(self.parse_expr())
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p("}")
+        return items

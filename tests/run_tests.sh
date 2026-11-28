@@ -17,8 +17,10 @@ for src in tests/language/*/*.v; do
 
 	got_out=$("$BIN" "$src" 2>&1)
 	got_rc=$?
+	got_out=$(printf '%s\n' "$got_out" | tr -d '\r')
+	want_out_text=$(tr -d '\r' < "$want_out")
 
-	if [ "$got_out" = "$(cat "$want_out")" ] && [ "$got_rc" -eq "$want_rc" ]; then
+	if [ "$got_out" = "$want_out_text" ] && [ "$got_rc" -eq "$want_rc" ]; then
 		printf 'PASS  %-10s (rc=%s)\n' "$name" "$got_rc"
 		pass=$((pass + 1))
 	else

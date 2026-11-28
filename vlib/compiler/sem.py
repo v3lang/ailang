@@ -23,8 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from vc import (TYPE_TAGS, FieldMeta, MethodDecl, array_elem_type,
-                fixed_array_parts, msg as _catalog, resolve_type)
+from front import (TYPE_TAGS, FieldMeta, MethodDecl, array_elem_type,
+                   fixed_array_parts, msg as _catalog, resolve_type)
 
 Node = tuple
 Stmt = tuple
@@ -83,6 +83,10 @@ def _opt_base(t: str) -> str:
 def _compatible(expected: str, actual: str) -> bool:
     if not _known(expected) or not _known(actual):
         return True
+    if actual == "none":
+        return _opt_split(expected)[0] == "?"
+    if expected == "none":
+        return actual == "none"
     ep, eb = _opt_split(expected)
     ap, ab = _opt_split(actual)
     if ep:
@@ -481,7 +485,7 @@ class Analyzer:
         if fixed:
             return self._type_exists(fixed[1])
         if t.startswith("map["):
-            from vc import split_map_type
+            from front import split_map_type
             parts = split_map_type(t)
             return parts is not None and self._type_exists(parts[0]) and self._type_exists(parts[1])
         return False
@@ -585,9 +589,12 @@ class Analyzer:
         if ret and ret != "void" and not self._block_terminates(body):
             raise ValueError(_msg("msg_sem_missing_return", type=ret))
 
-    def block(self, body: list, new_scope: bool = True) -> None:
+    def block(self, body: list, new_scope: bool = True,
+              narrow: Optional[Tuple[str, str]] = None) -> None:
         if new_scope:
             self.push()
+            if narrow is not None:
+                self.declare(narrow[0], narrow[1], False, warn=False)
         self.stmts(body)
         if new_scope:
             self.pop()
@@ -758,6 +765,35 @@ class Analyzer:
         changed = (parent, str(expr[2]))
         return changed if changed in self.methods else None
 
+    def optional_narrowing(self, cond: object) -> Optional[Tuple[str, str, bool, bool]]:
+        """Describe flow narrowing from `x != none` / `x == none`.
+
+        Returns (variable, base type, narrow in true branch, narrow in false
+        branch) for a direct `?T` variable comparison, otherwise None.
+        """
+        if not isinstance(cond, tuple) or cond[0] != "bin":
+            return None
+        op = str(cond[1])
+        if op not in ("==", "!="):
+            return None
+        left, right = cond[2], cond[3]
+        if isinstance(right, tuple) and right[0] == "none":
+            target = left
+        elif isinstance(left, tuple) and left[0] == "none":
+            target = right
+        else:
+            return None
+        if not isinstance(target, tuple) or target[0] != "var":
+            return None
+        name = str(target[1])
+        sym = self.lookup(name)
+        if sym is None:
+            return None
+        prefix, base = _opt_split(self.norm(sym.type))
+        if prefix != "?":
+            raise ValueError(_msg("msg_opt_none_cmp"))
+        return name, base, op == "!=", op == "=="
+
     def stmt(self, st: Stmt) -> None:
         self.at(self.spans.get(id(st), self.func_pos))
         kind = st[0]
@@ -843,11 +879,14 @@ class Analyzer:
             ctype = self.expr_type(st[1])
             if _known(ctype) and ctype != "bool":
                 raise ValueError(_msg("msg_sem_if_cond", type=ctype))
-            self.block(st[2])
+            narrowing = self.optional_narrowing(st[1])
+            true_narrow = (narrowing[0], narrowing[1]) if narrowing and narrowing[2] else None
+            false_narrow = (narrowing[0], narrowing[1]) if narrowing and narrowing[3] else None
+            self.block(st[2], narrow=true_narrow)
             other = st[3]
             if other is not None:
                 if other[0] == "block":
-                    self.block(other[1])
+                    self.block(other[1], narrow=false_narrow)
                 else:
                     self.stmt(other)
             return
@@ -917,6 +956,10 @@ class Analyzer:
             if prefix:
                 if rtype == "error":
                     return
+                if rtype == "none":
+                    if prefix == "?":
+                        return
+                    raise ValueError(_msg("msg_opt_none_return"))
                 if not self.compatible(base, rtype):
                     raise ValueError(_msg("msg_sem_return_type", actual=rtype, expected=base))
                 return
@@ -1070,6 +1113,8 @@ class Analyzer:
             return "int"
         if kind == "bool":
             return "bool"
+        if kind == "none":
+            return "none"
         if kind == "str":
             return "string"
         if kind == "istr":
@@ -1177,6 +1222,13 @@ class Analyzer:
             op = str(node[1])
             left = self.norm(self.expr_type(node[2]))
             right = self.norm(self.expr_type(node[3]))
+            if left == "none" or right == "none":
+                if op not in ("==", "!="):
+                    raise ValueError(_msg("msg_opt_none_cmp"))
+                other = right if left == "none" else left
+                if _opt_split(other)[0] != "?":
+                    raise ValueError(_msg("msg_opt_none_cmp"))
+                return "bool"
             if left in self.enums or right in self.enums:
                 if left != right:
                     raise ValueError(_msg("msg_sem_enum_op", op=op, enum=left or right))

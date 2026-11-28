@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 
-from vc import MethodDecl
+from front import MethodDecl
 
 Node = tuple
 Stmt = tuple

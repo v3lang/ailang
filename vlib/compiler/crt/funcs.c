@@ -134,6 +134,18 @@ static Value v_opt_err(Value err) {
     return v_obj(5, o);
 }
 
+static int v_opt_ok_p(Value v) {
+    return v.tag == 5 && v.u.p && ((Opt *)v.u.p)->ok;
+}
+
+static Value v_opt_is_some(Value v) {
+    return v_bool(v_opt_ok_p(v));
+}
+
+static Value v_opt_is_none(Value v) {
+    return v_bool(!v_opt_ok_p(v));
+}
+
 static Value v_float_tag(double x, long long tag) {
     Value v;
     v.tag = tag;

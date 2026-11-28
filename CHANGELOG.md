@@ -12,11 +12,20 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 
 ### Added
 
-- **官方 V conformance 入口**：`tests/conformance/cases/` 12 个官方 V 0.5.2
+- **共享前端 `front.py`**：把 lexer、parser、AST 元组、`Tok`/span、类型辅助与
+  消息目录从 `vc.py` 抽为单一实现；`vtcc.py`、`modules.py`、`sem.py`、`viropt.py`
+  全部改为 `from front import ...`，`vc.py` 只保留 Legacy AOT `Codegen`/CLI。
+  解释器与 `vgen` 冻结在共享子集，不消费 Python AST，也不再扩展 C-only 语法。
+- **可选类型控制流收窄**：`?T` 支持 `none` 字面量、`return none`、`x != none` /
+  `x == none` 比较；`if x != none` 真分支与 `if x == none` 假分支把 `x` 收窄为 `T`，
+  分支外恢复 `?T`。C 运行时新增 `v_opt_is_some` / `v_opt_is_none`；非法比较与
+  `!T` 返回 `none` 各有独立诊断。
+- **官方 V conformance 入口**：`tests/conformance/cases/` 14 个官方 V 0.5.2
   （`7647ce1`）对照用例（hello、算术、控制流、字符串、数组、结构体、方法、
-  enum、defer、`!T` 结果、接口、嵌套容器）。`tests/run_conformance_tests.py`
-  比较 stdout 逻辑行与退出码；`--update` 从官方 V 重新生成 golden，
-  `--golden-only` 供无官方 V 的 CI 运行。官方 V 实时差分 12/12，golden-only 12/12。
+  enum、defer、`!T` 结果、接口、嵌套容器、共享前端语法、类型检查/可选收窄）。
+  `tests/run_conformance_tests.py` 比较 stdout 逻辑行与退出码；`--update` 从官方 V
+  重新生成 golden，`--golden-only` 供无官方 V 的 CI 运行。官方 V 实时差分 14/14，
+  golden-only 14/14。
 - **C FFI MVP**：`#include <header>` / `#include "header"` 按模块聚合去重；`fn C.name(...)`
   只声明不写函数体，CGen 生成 `extern` 原型与 `Value` 包装器；支持
   `int/i8..u64/f32/f64/bool/string/voidptr` 参数与返回、`void` 返回；`C.` 前缀不经模块限定；
@@ -26,17 +35,27 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
   starts_with/ends_with/index_of/trim_space/to_upper/to_lower/split/replace`）、
   `arrays`（`sum/min/max/contains/index_of/reverse`，`[]int`）；四个 `vlib_*` 用例覆盖端到端
   `import`。
-- **`make test-conformance`**：接入 `make test`，C-only 166 + 模块 61 + 其余 182 + TCC 23 +
-  IR 7 + conformance 12 = 451 项；`tests/` 下 255 个 `.v` 文件。
+- **`make test-conformance`**：接入 `make test`，C-only 170 + 模块 61 + 其余 182 + TCC 23 +
+  IR 7 + conformance 14 = 457 项；`tests/` 下 260 个 `.v` 文件。
 - **conformance 可指定 C 编译器**：`--cc gcc` 透传给 `vlang.py`；Linux golden-only
-  与 Windows 官方 V 差分均为 12/12。
+  与 Windows 官方 V 差分均为 14/14。
 
 ### Changed
 
 - **`vcc.py` 本地 GCC 探测按平台选择文件名**：Windows 只找 `gcc.exe`，Linux/macOS
   只找 `gcc`，避免 WSL 误用 `third/pygcc/.../gcc.exe` 导致 `cc1` 缺失。
-- `roadmap.md` 批次 A 勾掉 conformance 入口，批次 B 勾掉 FFI 与最小标准库；
-  `docs/status.md` 测试表与总数更新到 451，并新增 C FFI / `vlib` 说明。
+- `roadmap.md` 批次 A 勾掉 conformance 入口，批次 B 勾掉 FFI 与最小标准库，
+  批次 C 勾掉共享前端、冻结口径、类型收窄与 conformance；
+  `docs/status.md` 测试表与总数更新到 457，并新增共享前端与可选收窄说明。
+
+### Fixed
+
+- **Legacy AOT 恢复共享前端导入**：`vc.py` 从 `front.py` 导入 `FRAME_BYTES` 与
+  `FRAME_SLOTS`，修复抽取后 `NameError`；`tests/run_aot_tests.sh` 25/25。
+- **Linux 基础回归行尾兼容**：`tests/run_tests.sh` 在比较前统一去除 `\r`，避免
+  Windows 检出产生的 CRLF golden 与 WSL 输出全部误判；WSL 20/20。
+- **IR 测试选择平台编译器**：`run_ir_tests.py` 仅在 Windows 使用仓库内
+  `third/tcc/tcc.exe`；Linux 回退到 `TCC` 环境变量或 `tcc`，`TCC=gcc` 下 7/7。
 
 ## [0.2.2] - 2026-11-26
 

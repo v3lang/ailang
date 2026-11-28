@@ -2,8 +2,8 @@
 
 状态：v0.2.2 工作树，2026-11-29。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
-`c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI
-与最小标准库已落地；同名重载仍留待解冻批次。
+`c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
+最小标准库、共享 `front.py` 与 `?T` 分支收窄已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -30,11 +30,24 @@
 | 顶层 `const`、`type` 别名、`enum` | 否 | 是 | 否 | 否 | `c-only` |
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
-| `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`） | 否 | 是 | 否 | 否 | `c-only` |
+| `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`、`none` 比较与分支收窄） | 否 | 是 | 否 | 否 | `c-only` |
+| 共享前端 `front.py`（lexer/parser/AST/span，C 后端与 `vc.py` 共用） | 否 | 是 | 是（经 `vc.py` 导入） | 否 | `front` |
 | 泛型、sum type | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
+
+## 共享前端
+
+`vlib/compiler/front.py` 是 lexer、parser、AST 元组、`Tok`/span、类型辅助与
+消息目录的唯一实现。C/TCC 后端链路 `vtcc.py -> modules.py -> sem.py -> viropt.py`
+全部从 `front.py` 导入；Legacy AOT `vc.py` 删除了重复的 lexer/parser，只保留
+`Codegen` 和 CLI，也从 `front.py` 消费同一 AST。`vgen` 与汇编解释器仍冻结在共享
+子集，不消费 Python AST；它们不新增 C-only 语法。
+
+`front.py` 的 AST 仍是轻量元组（如 `("bin", op, lhs, rhs)`），span 通过
+`Tok.line`、`Parser.spans` 和诊断位置传递，不引入新的对象分配层。这样做避免了
+一次性重写后端，同时消除了 `vc.py`/`vtcc.py` 两份 lexer/parser 的漂移风险。
 
 ## C-only 语法与语义
 
@@ -49,6 +62,9 @@
 - `if` / `for` 条件必须是 `bool`；
 - 数组下标必须是整数，map 键/值类型必须匹配；
 - `return` 的值与函数返回类型兼容；
+- `?T` 的 `none` 比较与收窄：`if x != none { ... }` 的真分支、`if x == none { ... }`
+  的假分支把 `x` 视为 `T`，分支外恢复 `?T`；`none` 只能与 `?T` 比较，只能从
+  `?T` 函数返回；
 - `break` / `continue` 必须在循环内；
 - 方法接收者/参数/返回类型、`mut` 接收者是否可变、赋值目标必须是变量/字段/下标；
 - 接口方法签名、具体结构体是否实现接口、接口声明不能使用 `mut`/`&S` 接收者。
@@ -583,14 +599,16 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 194 | 解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找、conformance golden |
+| `make test` | 196 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 14 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 166 | 43 个成功用例各跑优化开关；80 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 166/166 |
+| `make test-c-only` | 170 | 44 个成功用例各跑优化开关；82 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 170/170 |
 | `make test-modules` | 61 | 21 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC/GCC 与 Linux gcc 13.3 均 61/61，Linux TCC 待复跑 |
-| `make test-conformance` | 12 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
+| `make test-conformance` | 14 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 166 + 61 + 12 = 451` 项；`tests/` 下共 255 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 170 + 61 + 14 = 457` 项；`tests/` 下共 260 个 `.v` 文件。
+共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
+后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。Linux TCC 模块仍待复跑。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.2.2`，并拒绝多余的版本参数。
@@ -599,9 +617,10 @@ fn main() {
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
 差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
 `--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
-可显式指定 Linux 系统 GCC。首批 12 例，
+可显式指定 Linux 系统 GCC。当前 14 例，
 覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
-接口与嵌套容器；已知语法分歧见 `tests/conformance/README.md`。
+接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄；
+已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
 `declarations/`、`control_flow/`、`methods/` 存放成功用例，`diagnostics/` 存放

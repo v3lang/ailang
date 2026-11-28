@@ -44,7 +44,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 `make test` 调用 `--golden-only`，因此不要求安装官方 V；`make test-conformance`
 可单独重跑。
 
-## 当前用例（12）
+## 当前用例（14）
 
 | 用例 | 覆盖点 |
 |---|---|
@@ -60,6 +60,8 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 | `optionals.v` | `!int`、`error(...)`、`or {}` |
 | `interfaces.v` | 接口声明、实现、接口参数派发 |
 | `nested_containers.v` | `map` 套数组、数组套 `map` |
+| `front_syntax.v` | 注释、十六进制、优先级、转义、raw string、`${expr}` 插值 |
+| `typecheck_flow.v` | 函数签名/赋值兼容、接口实现、`?T` 的 `none` 返回与分支收窄 |
 
 ## golden 更新规则
 
@@ -85,6 +87,10 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
   vlang 两者都支持。首批统一用 `!int` + `error(...)`。
 - `print('$i ')`：官方 0.5.2 的 golden 输出字面量 `$i`，vlang 会插值；首批改为
   `print(i)` + `print(' ')`，避免把插值写法差异当成回归。
+- `mut total int = 0`：官方 0.5.2 要求推断式 `mut total := 0`；vlang 接受显式类型。
+  用例统一用推断式。
+- `Dog{"Rex"}`：官方 0.5.2 不接受无名位置字段；vlang 接受。用例统一用
+  `Dog{name: "Rex"}`。
 
 后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
 生成对应用例。

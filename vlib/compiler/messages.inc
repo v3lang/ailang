@@ -494,6 +494,11 @@ msg_ffi_variadic: .asciz "C FFI variadic declarations are not supported"
 .globl msg_ffi_type
 msg_ffi_type: .asciz "unsupported C FFI type `{type}`"
 
+.globl msg_opt_none_cmp
+msg_opt_none_cmp: .asciz "`none` can only be compared with an `?T` value"
+.globl msg_opt_none_return
+msg_opt_none_return: .asciz "`none` can only be returned from an `?T` function; use `error(...)` for `!T`"
+
 .globl msg_warn_unused_var
 msg_warn_unused_var: .asciz "unused variable `{name}`"
 .globl msg_warn_unused_import

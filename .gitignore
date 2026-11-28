@@ -29,3 +29,8 @@ __pycache__/
 !/third/pygcc/README.md
 /third/w64devkit/*
 !/third/w64devkit/README.md
+# setup_tools.py Linux TinyCC install output
+/third/bin/*
+/third/include/*
+/third/lib/*
+/third/share/*

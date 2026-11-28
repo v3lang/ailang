@@ -404,8 +404,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 166/166，模块专项 61/61（Windows TCC/GCC 与 Linux gcc 13.3；Linux TCC 待复跑；
-Windows 本机 w64devkit GCC 15.2 已全绿）。`make test` 仍为 182/182。
+专项 170/170，模块专项 61/61，官方 conformance 14/14（Windows TCC/GCC 与 Linux gcc 13.3；
+Linux TCC 待复跑；Windows 本机 w64devkit GCC 15.2 已全绿）。基础 `make test` 182/182，
+golden-only conformance 14/14。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+`vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
@@ -515,7 +517,8 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 166/166、模块 61/61。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 170/170、模块 61/61。
+  共享前端 `front.py` 统一了 lexer/parser/AST；`vc.py` 只保留 Legacy AOT 代码生成。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
   与解释器一致。自举达到不动点：`vgen -> vgen2 -> vgen3` 的汇编逐字节相同，

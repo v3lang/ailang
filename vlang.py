@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args and args[0] in ("-v", "--version"):
         if len(args) != 1:
-            from vc import msg
+            from front import msg
             print(msg("msg_cli_version_extra"), file=sys.stderr)
             return 2
         print(f"vlang {VERSION}")

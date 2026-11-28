@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Experimental TCC/C backend for the vlang V subset.
 
-This backend reuses the parser from `vc.py` and emits a single self-contained C
-file.  It is intentionally separate from the existing freestanding GAS backend:
-the C backend is the first step toward the hosted runtime described in
-`roadmap.md`, where libc and C libraries (SQLite/TLS) become available.
+This backend consumes the shared front end from `front.py` and emits a single
+self-contained C file.  It is intentionally separate from the legacy freestanding
+GAS backend: the C backend is the first step toward the hosted runtime described
+in `roadmap.md`, where libc and C libraries (SQLite/TLS) become available.
 
 Usage:
     python vtcc.py file.v                 # emit C to stdout
@@ -23,9 +23,9 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from vc import (TYPE_TAGS, FieldMeta, InterfaceDecl, InterfaceMethod, MethodDecl,
-                Parser, array_elem_type, fixed_array_parts, format_diagnostic,
-                format_position, lex, msg, resolve_type, split_map_type)
+from front import (TYPE_TAGS, FieldMeta, InterfaceDecl, InterfaceMethod, MethodDecl,
+                   Parser, array_elem_type, fixed_array_parts, format_diagnostic,
+                   format_position, lex, msg, resolve_type, split_map_type)
 import sem
 import viropt
 import modules
@@ -93,6 +93,7 @@ class CGen:
         self.out: List[str] = []
         self.indent = 0
         self.scopes: List[Dict[str, bool]] = [{}]
+        self.narrowed_scopes: List[Dict[str, str]] = [{}]
         self.var_types: Dict[str, str] = dict(self.const_types)
         self.fn_methods: List[Dict[str, Tuple[str, str]]] = [{}]
         self.loop_stack: List[Tuple[str, str]] = []
@@ -217,11 +218,19 @@ class CGen:
 
     def push_scope(self) -> None:
         self.scopes.append({})
+        self.narrowed_scopes.append({})
         self.fn_methods.append({})
 
     def pop_scope(self) -> None:
         self.scopes.pop()
+        self.narrowed_scopes.pop()
         self.fn_methods.pop()
+
+    def narrowed_type(self, name: str) -> str:
+        for scope in reversed(self.narrowed_scopes):
+            if name in scope:
+                return scope[name]
+        return ""
 
     def lookup_fn_method(self, name: str) -> Optional[Tuple[str, str]]:
         for scope in reversed(self.fn_methods):
@@ -293,9 +302,14 @@ class CGen:
             return "int"
         if kind == "bool":
             return "bool"
+        if kind == "none":
+            return "none"
         if kind == "float":
             return "f64"
         if kind == "var":
+            narrowed = self.narrowed_type(str(node[1]))
+            if narrowed:
+                return narrowed
             return self.var_types.get(str(node[1]), "")
         if kind == "enumval":
             return self.norm(str(node[1]))
@@ -489,9 +503,14 @@ class CGen:
             return f"v_zero({int(node[1])})"
         if kind == "zeroopt":
             return 'v_opt_err(v_str(""))'
+        if kind == "none":
+            return 'v_opt_err(v_str(""))'
         if kind == "var":
             name = str(node[1])
             self.lookup(name)
+            narrowed = self.narrowed_type(name)
+            if narrowed:
+                return f"((Opt *)({self.c_name(name)}).u.p)->val"
             return self.c_name(name)
         if kind == "enumval":
             enum = self.norm(str(node[1]))
@@ -542,6 +561,11 @@ class CGen:
             return "v_void()"
         if kind == "bin":
             op = str(node[1])
+            if op in ("==", "!="):
+                if node[2][0] == "none" or node[3][0] == "none":
+                    other = node[3] if node[2][0] == "none" else node[2]
+                    checker = "v_opt_is_none" if op == "==" else "v_opt_is_some"
+                    return f"{checker}({self.expr(other)})"
             left = self.expr(node[2])
             right = self.expr(node[3])
             if op == "<<":
@@ -906,11 +930,32 @@ class CGen:
             self.indent -= 1
             self.emit("}")
 
-    def block(self, stmts: list) -> None:
+    def block(self, stmts: list,
+              narrow: Optional[Tuple[str, str]] = None) -> None:
         self.push_scope()
+        if narrow is not None:
+            self.narrowed_scopes[-1][narrow[0]] = narrow[1]
         for st in stmts:
             self.stmt(st)
         self.pop_scope()
+
+    def optional_narrowing(self, cond: list) -> Optional[Tuple[str, str, bool, bool]]:
+        if not cond or cond[0] != "bin" or str(cond[1]) not in ("==", "!="):
+            return None
+        left, right = cond[2], cond[3]
+        if right[0] == "none":
+            target = left
+        elif left[0] == "none":
+            target = right
+        else:
+            return None
+        if target[0] != "var":
+            return None
+        name = str(target[1])
+        stype = self.norm(self.var_types.get(name, ""))
+        if not stype.startswith("?"):
+            return None
+        return name, stype[1:], str(cond[1]) == "!=", str(cond[1]) == "=="
 
     def method_value_key(self, node: list) -> Optional[Tuple[str, str]]:
         if node[0] != "field":
@@ -968,15 +1013,23 @@ class CGen:
             self.emit("}")
             return
         if kind == "if":
+            narrowing = self.optional_narrowing(st[1])
+            true_narrow = ((narrowing[0], narrowing[1])
+                           if narrowing and narrowing[2] else None)
+            false_narrow = ((narrowing[0], narrowing[1])
+                            if narrowing and narrowing[3] else None)
             self.emit(f"if (v_truth({self.expr(st[1])})) {{")
             self.indent += 1
-            self.block(st[2])
+            self.block(st[2], true_narrow)
             self.indent -= 1
             self.emit("}")
             if st[3] is not None:
                 self.emit("else {")
                 self.indent += 1
-                self.stmt(st[3])
+                if st[3][0] == "block":
+                    self.block(st[3][1], false_narrow)
+                else:
+                    self.stmt(st[3])
                 self.indent -= 1
                 self.emit("}")
             return
@@ -1029,6 +1082,8 @@ class CGen:
         tkind = target[0]
         if tkind == "var":
             name = str(target[1])
+            if self.narrowed_type(name):
+                self.err(msg("msg_immut") + msg("colon") + name)
             if self.has_var(name):
                 mutable = self.lookup(name)
                 if not mutable:
@@ -1492,6 +1547,8 @@ class CGen:
         prefix = self.current_ret[:1] if self.current_ret[:1] in ("?", "!") else ""
         if not prefix:
             return self.value_for(self.current_ret, node)
+        if self.type_of(node) == "none":
+            return 'v_opt_err(v_str(""))'
         if self.type_of(node) == "error":
             return f"v_opt_err({self.expr(node)})"
         return f"v_opt_ok({self.value_for(self.current_ret[1:], node)})"
@@ -1502,6 +1559,8 @@ class CGen:
             actual = self.type_of(node)
             if actual == "error":
                 return f"v_opt_err({self.expr(node)})"
+            if actual == "none":
+                return self.expr(node)
             if actual[:1] in ("?", "!"):
                 return self.expr(node)
             return f"v_opt_ok({self.value_for(ftype[1:], node)})"

@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 166/166，模块专项 Windows TCC/GCC 61/61、Linux gcc 13.3 61/61（Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型（含 `none` 比较与分支收窄）、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警、共享 `front.py`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 170/170，模块专项 Windows TCC/GCC 61/61、Linux gcc 13.3 61/61，官方 conformance 14/14（Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -15,7 +15,8 @@
 - **release 优化**：`vcc --release` 优先 clang/gcc `-O2`；Windows 自动识别
   `third/pygcc` 或 `third/w64devkit` 内的 GCC；只有 TCC 时退回 `-O2` 并警告，因为 TCC 优化能力有限。
 - **freestanding 汇编保留**：`vcc-asm.sh` 继续服务 `hello`、`fib`、单文件小工具和零依赖场景。
-- 所有后端共用 `vlib/compiler/vc.py` 的 `lex()` 与 `Parser`，禁止再复制一套语法解析。
+- 所有后端共用 `vlib/compiler/front.py` 的 `lex()`、`Parser` 与 AST；`vc.py` 只保留
+  Legacy AOT Codegen，禁止再复制一套语法解析。
 
 这也是 One Policy Principle 的延伸：前端只有一套，后端可以多种；同一条语义在
 解释器、C 后端、汇编 AOT、`vgen` 四处必须用同一组回归验证。
@@ -425,10 +426,10 @@ python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py
-# 166 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 170 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py --cc gcc
-# 166 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 170 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
 # 61 passed, 0 failed (compiler: third\tcc\tcc.exe)
@@ -448,11 +449,12 @@ python tests\run_module_tests.py --cc gcc
 **已验证**：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4、
 Windows w64devkit GCC 15.2 均实际编译并运行 23/23；IR 专项在 Linux 与 Windows、
 TCC 与 GCC 下均为 7/7；C-only 在 Linux TCC 0.9.28rc、Linux gcc 11.4、Windows
-TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 166/166（含字符串插值、11 个
-字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型、嵌套
-容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项 Windows TCC/GCC 为 61/61，
-Linux gcc 13.3 为 61/61（21 个成功用例 × 优化开关 + 19 个诊断，含 FFI 与四个 `vlib`
-用例），Linux TCC 待复跑。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 170/170（含字符串插值、11 个
+字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型与
+`none` 分支收窄、嵌套容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项
+Windows TCC/GCC 为 61/61，Linux gcc 13.3 为 61/61（21 个成功用例 × 优化开关 + 19 个诊断，
+含 FFI 与四个 `vlib` 用例），官方 conformance 14/14，Linux TCC 待复跑。Windows
+本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

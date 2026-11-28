@@ -520,9 +520,12 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 166/166 and
-modules 61/61 on Windows TCC/GCC and Linux gcc 13.3 (Linux TCC rerun pending;
-Windows w64devkit GCC 15.2 is now fully green). `make test` remains 182/182. See
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 170/170,
+modules 61/61, and official conformance 14/14 on Windows TCC/GCC and Linux gcc 13.3
+(Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
+`make test` suite remains 182/182 and golden-only conformance is 14/14. C/TCC,
+`sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
+assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
 in the first C/TCC version, no same-name overloads, interface methods use value
 receivers only, method values only on non-`mut` receivers, no struct `==`
@@ -643,7 +646,8 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 166/166, modules 61/61.
+  23/23, IR 7/7, C-only 170/170, modules 61/61. The shared `front.py` unifies the
+  lexer/parser/AST; `vc.py` keeps only the Legacy AOT code generator.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
   existing zero-libc runtime; `tests/run_vgen_tests.sh` passes all 21 source
@@ -662,8 +666,9 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
 make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 + version 4 + module lookup 5 = 182
 make test-tcc    # C/TCC 23 items (requires tcc; TCC=gcc can validate generated C with gcc first)
 make test-ir     # IR optimization 7 items (6 semantic cases + --no-opt consistency; requires tcc)
-make test-c-only # C-only 166 items (43 success cases × optimization on/off + 80 diagnostic/warning cases; checks the diagnostic directory first)
-make test-modules # modules 49 items (16 success cases × optimization on/off + 17 load/visibility diagnostics)
+make test-c-only # C-only 170 items (44 success cases × optimization on/off + 82 diagnostic/warning cases; checks the diagnostic directory first)
+make test-modules # modules 61 items (21 success cases × optimization on/off + 19 load/visibility diagnostics)
+make test-conformance # 14 official V 0.5.2 cases, golden-only by default
 pwsh -File build_win.ps1   # native Windows build of bin\v001.exe
 ./build_win.sh   # cross-build bin/v001.exe on POSIX
 ./tests/run_tests.sh
