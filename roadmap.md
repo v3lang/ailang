@@ -13,8 +13,8 @@
 
 ### 批次 A：v0.2.2 收口（进行中）
 
-- [ ] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能（Linux GCC 已通过 C-only 166/166、模块 49/49、IR 7/7；Linux TCC 与解释器、功能套件待补）
-- [ ] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
+- [x] Linux TCC/GCC 全矩阵重跑：C-only、模块、TCC、IR、功能 — Linux TCC 0.9.27 / GCC 13.3：C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11（`2fc977d`）
+- [x] 打 `v0.2.2` annotated tag；release notes 记录 427 项与 commit `50d33e3`
 - [ ] 建 `tests/conformance/` 最小入口：先收 ≥10 个官方 V 0.5.2 样例，差分 stdout 与退出码
 - [x] 提交本计划与基线更新（`b2912a7`）
 
@@ -407,8 +407,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 模块查找：`vlib/<module>` → 当前目录 → 项目根；入口目录与 `modules/` 兼容回退；空目录继续低优先级
 - [x] 回归：C-only 166/166（TCC/GCC）、模块 49/49（TCC/GCC）、TCC 23/23、IR 7/7、Windows 20/20、功能 11/11，总计 427
 - [x] 文档与技能同步：README/EN、CHANGELOG、status、tcc-backend、DESIGN、v-basic、platforms、i18n、`v-fullstack-dev` 2.0.54
-- [ ] Linux 全矩阵在 `50d33e3` 上重跑
-- [ ] 创建 `v0.2.2` annotated tag 与 release notes
+- [x] Linux 全矩阵在 `50d33e3` 上重跑（Linux TCC 0.9.27 / GCC 13.3：C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11，`2fc977d`）
+- [x] 创建 `v0.2.2` annotated tag 与 release notes
 - [ ] `tests/conformance/` 最小官方对照入口
 
 ## 5.3 版本检查清单
@@ -453,8 +453,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 版本命令：`version.py` 单一来源，`vlang -v` / `--version` / `vcc -v` 输出 `vlang 0.2.2`，多余参数拒绝（4/4）
 - [x] 模块查找：vlib → 当前目录 → 项目根，入口目录与 `modules/` 兼容回退；`run_module_lookup_tests.py` 5/5
 - [x] 回归总计 427；TCC 23/23、IR 7/7、Windows 20/20、功能 11/11
-- [ ] Linux TCC/GCC 全矩阵在 `50d33e3` 上重跑
-- [ ] 创建 `v0.2.2` annotated tag 与 release notes
+- [x] Linux TCC/GCC 全矩阵在 `50d33e3` 上重跑（C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11，`2fc977d`）
+- [x] 创建 `v0.2.2` annotated tag 与 release notes
 
 ### v0.3.0 — 类型系统与 hosted 后端（P2）
 
