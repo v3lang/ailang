@@ -743,8 +743,8 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 201 | 54 个成功用例各跑优化开关；100 个诊断/告警用例；Windows TCC 208/208 |
-| `make test-modules` | 65 | 24 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 67/67 |
+| `make test-c-only` | 208 | 54 个成功用例各跑优化开关；100 个诊断/告警用例；Windows TCC 208/208 |
+| `make test-modules` | 67 | 24 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 67/67 |
 | `make test-conformance` | 16 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 208 + 67 + 17 = 504` 项；`tests/` 下共 297 个 `.v` 文件。
