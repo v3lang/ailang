@@ -106,9 +106,6 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 - vlang 只支持裸变量主体的分支收窄，`t.first is Num` 可以判断但不能在分支内取字段；
   用例的收窄一律作用在参数或局部变量上。
 
-后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
-生成对应用例。
-
 ## 泛型的已知语法差异
 
 - 官方 V 0.5.2 只接受 `fn f[T](...)` **方括号**写法（`<T>` 会报
@@ -116,6 +113,9 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
   统一用方括号，显式实例化写成 `max_of[int](10, 2)`。
 - vlang 的泛型只做函数单态化：没有泛型结构体、泛型方法与约束检查，所以用例不覆盖
   `struct Stack[T]` 一类写法。
-- `[]T{}` 在 vlang 里是类型化空数组字面量，两边输出一致；但容器内字符串元素打印为
-  `[ab, ab]`（不带引号），因此 `generics.v` 只对 `[]string` 做 `len`/取首元素，不打印
-  整个字符串数组。
+- `[]T{}` 在 vlang 里是类型化空数组字面量，两边输出一致；但数组内字符串元素打印为
+  `[ab, abd]`（不带引号），因此 `generics.v` 只让 `[]string` 参与 `first_or` 的判定，
+  不直接打印整个字符串数组。
+
+后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
+生成对应用例。
