@@ -3,7 +3,7 @@
 状态：v0.2.2 工作树，2026-12-06。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
-最小标准库、共享 `front.py`、`?T` 分支收窄与 sum type 已落地；同名重载仍留待解冻批次。
+最小标准库、共享 `front.py`、`?T` 分支收窄、sum type 与泛型函数已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -32,8 +32,9 @@
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
 | `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`、`none` 比较与分支收窄） | 否 | 是 | 否 | 否 | `c-only` |
 | sum type `type X = A | B`（构造、`is`/`as`、`match` 收窄与穷尽检查、跨模块 `pub type`） | 否 | 是 | 否 | 否 | `c-only` |
+| 泛型函数 `fn f[T](x T) T`（推断、显式实参、单态化、`?T`/`[]T`/`map[K]V`、跨模块 `pub fn`） | 否 | 是 | 否 | 否 | `c-only` |
 | 共享前端 `front.py`（lexer/parser/AST/span，C 后端与 `vc.py` 共用） | 否 | 是 | 是（经 `vc.py` 导入） | 否 | `front` |
-| 泛型 | 否 | 否 | 否 | 否 | 未实现 |
+| 泛型结构体 / 泛型方法 / 泛型约束 | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -285,6 +286,54 @@ fn eval(e Expr) int {
   分支内直接写 `t.first.v`；`as` 不做编译期判定，失败即运行期退出。打印为单行
   `Name(...)`、字符串成员不带引号（`Any(two)`），与官方多行 `Any('two')` 格式不同，
   所以 conformance 用例只比较判定结果，不打印 sum 值。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### 泛型函数
+
+```v
+fn max_of[T](a T, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+fn first_or[T](items []T, fallback T) T {
+	if items.len == 0 {
+		return fallback
+	}
+	return items[0]
+}
+
+fn main() {
+	println(max_of(3, 7))            // 推断 T = int
+	println(max_of[int](10, 2))      // 显式实例化
+	println(first_or([]string{}, 'none'))
+}
+```
+
+- 声明写 `fn name[T](...)`（V 语法），也接受旧写法 `fn name<T>(...)`；调用侧对应
+  `name[T](...)` / `name<T>(...)`，两种括号可以混用。类型参数多于一个时写
+  `fn pair[K, V](...)`。
+- 不做约束检查：`T` 只用于替换类型标注，方法调用按替换后的具体类型解析，因此
+  `max_of` 用在 `string` 上会退化成字符串比较，用在 struct 上会在 C 生成阶段报
+  字段/运算错误。
+- **单态化**：每个 `(函数, 类型实参)` 组合只生成一份特化函数，符号名由
+  `mangle_instance` 给出（`max_of__int`、`first_or__arr_string`、
+  `pick__map_string_int`），类型参数替换走 `subst_node`，函数体在语义检查的
+  worklist 里排队复查，泛型调泛型会继续展开。
+- 推断按参数顺序逐个 `unify_type`：裸 `T`、`?T`/`!T`、`[]T`、`[N]T`、`map[K]V`
+  都能匹配；实参类型未知（`''`）时不绑定。推断不出来报
+  ``cannot infer type parameter `T` of `f` ``，显式实参个数不符报
+  `` `f` expects 1 type argument(s), got 2 ``，实参类型冲突报
+  ``argument `b` expects int, got string``（期望类型会先用已绑定的参数替换）。
+- 泛型函数可以返回 `?T`，也可以在函数体里用 `or { ... }`、字符串插值或调用别的
+  泛型函数；`pub fn` 泛型函数可跨模块使用（`shapes.max_of(3, 9)`），实例名带模块
+  前缀（`shapes.max_of__int`）。
+- 局限：泛型结构体（`struct Stack<T>`）、泛型方法与泛型约束尚未实现；泛型体内
+  不能用类型参数做零值声明（`mut x T`），解析期报
+  ``generic type parameter `T` cannot be zero-initialised here``；泛型函数不能取为
+  函数值（函数类型本身也未落地）。
 - 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### `defer` 与 `assert`
@@ -645,14 +694,14 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 197 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 15 |
+| `make test` | 198 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 16 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 187 | 48 个成功用例各跑优化开关；91 个诊断/告警用例；Windows TCC 187/187 |
-| `make test-modules` | 63 | 22 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 63/63 |
-| `make test-conformance` | 15 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
+| `make test-c-only` | 201 | 52 个成功用例各跑优化开关；97 个诊断/告警用例；Windows TCC 201/201 |
+| `make test-modules` | 65 | 23 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 65/65 |
+| `make test-conformance` | 16 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 187 + 63 + 15 = 477` 项；`tests/` 下共 276 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 201 + 65 + 16 = 494` 项；`tests/` 下共 289 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。Linux TCC 模块仍待复跑。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
@@ -663,9 +712,10 @@ fn main() {
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
 差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
 `--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
-可显式指定 Linux 系统 GCC。当前 15 例，
+可显式指定 Linux 系统 GCC。当前 16 例，
 覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
-接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄与 sum type；
+接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄、sum type
+与泛型函数；
 已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
@@ -686,12 +736,16 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 结束与显式 return 路径，以及 assert 成功路径；`control_flow/optionals.v` 覆盖
 `?int` / `!int` 返回、`error('msg')`、`?` / `!` 传播与单表达式 `or {}` 的成功/失败
 分支，`diag_opt_*.v/.err` 锁定可选参数/字段、传播前缀、回退类型与普通函数返回
-错误；`diag_*.v/.err` 锁定语义诊断文本。
+错误；`generics/generic_infer.v`、`generic_explicit.v`、`generic_struct.v`、
+`generic_chain.v` 覆盖推断/显式实参/复合类型/泛型调泛型，`generics/diag_generic_*.v/.err`
+锁定实参个数、推断失败、实参冲突、非泛型名与类型参数重复、泛型体内零值声明；
+`diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
 `str`、限定类型数组、跨文件结构体、传递导入、零值结构体、`pub const/type/enum` 与
-`module_fields` 的跨模块字段可见性/嵌入/方法提升；新增 `vlib_math` / `vlib_strings` /
+`module_fields` 的跨模块字段可见性/嵌入/方法提升、`module_sum` 的跨模块 sum type
+与 `module_generic` 的 `pub fn` 泛型推断/显式实例化；新增 `vlib_math` / `vlib_strings` /
 `vlib_arrays` / `vlib_os` 四个标准库用例和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、

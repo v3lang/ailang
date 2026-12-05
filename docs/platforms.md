@@ -7,9 +7,9 @@ clang/gcc 链接宿主 libc。本文第 1–7 节描述的是 **Legacy 汇编路
 
 C/TCC 默认后端当前验证：Linux TCC 0.9.28rc 与 gcc 11.4 各 23/23，Windows
 TCC 0.9.27 与 w64devkit GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/GCC
-下均为 7/7；C-only 专项 187/187（Windows TCC/GCC 与 Linux gcc 13.3），模块专项
-63/63（Windows TCC/GCC 与 Linux gcc 13.3）；官方 conformance 在 Windows 官方 V
-实时差分 15/15、Linux golden-only 15/15；Linux TCC 待复跑；macOS
+下均为 7/7；C-only 专项 201/201（Windows TCC/GCC 与 Linux gcc 13.3），模块专项
+65/65（Windows TCC/GCC 与 Linux gcc 13.3）；官方 conformance 在 Windows 官方 V
+实时差分 16/16、Linux golden-only 16/16；Linux TCC 待复跑；macOS
 尚未验证。`vcc --release` 优先 clang/gcc `-O2`，仅 TCC 时退回 `-O2`
 并警告优化有限。容器/类型/`const`/`type`/`enum`/模块的 C-only 边界见 [status.md](status.md)。
 
@@ -17,10 +17,10 @@ TCC 0.9.27 与 w64devkit GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/G
 
 | 目标 | 格式 | 构建入口 | 运行验证 |
 |------|------|----------|----------|
-| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：182 项回归 |
+| Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：基础 182 项 + conformance golden 16 项 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
-| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 187/187、模块 63/63、conformance 15/15（TCC，含 sum type）；PS 5.1 与 PS 7 均通过 |
+| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 201/201、模块 65/65、conformance 16/16（TCC，含 sum type 与泛型）；PS 5.1 与 PS 7 均通过 |
 
 **结论先说清楚**：Linux 是唯一经过端到端验证的目标；BSD 的 ELF 与系统调用编号
 已经静态核对，但“能链接”不等于“能运行”；macOS 是实验性移植，不能按稳定平台
@@ -103,7 +103,7 @@ js   .Lerror
 
 ```sh
 make clean && make
-make test                 # 182 项
+make test                 # 198 项
 make test-c-only          # C-only 166 项
 make test-modules         # 模块 49 项
 ```

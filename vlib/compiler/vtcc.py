@@ -23,9 +23,11 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from front import (TYPE_TAGS, FieldMeta, InterfaceDecl, InterfaceMethod, MethodDecl,
+from front import (TYPE_TAGS, FieldMeta, GenericFunc, InterfaceDecl,
+                   InterfaceMethod, MethodDecl,
                    Parser, array_elem_type, fixed_array_parts, format_diagnostic,
-                   format_position, lex, msg, resolve_type, split_map_type)
+                   format_position, lex, mangle_instance, msg, resolve_type,
+                   split_map_type, unify_type)
 import sem
 import viropt
 import modules
@@ -69,8 +71,10 @@ class CGen:
                  interfaces: Optional[Dict[str, object]] = None,
                  field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
                  includes: Optional[List[str]] = None,
-                 sum_types: Optional[Dict[str, List[str]]] = None) -> None:
+                 sum_types: Optional[Dict[str, List[str]]] = None,
+                 generics: Optional[Dict[str, GenericFunc]] = None) -> None:
         self.funcs = funcs
+        self.generics = generics or {}
         self.includes = list(includes or [])
         self.aliases = type_aliases or {}
         self.enums = enums or {}
@@ -307,6 +311,33 @@ class CGen:
             return f"v_arr_fixed({length}, {self.field_tag(elem)})"
         return f"v_zero({self.field_tag(ftype)})"
 
+    def generic_target(self, name: str, targs: Optional[List[str]],
+                       args: list) -> str:
+        """Mangled instance name for one generic call.
+
+        The semantic checker already resolved and registered the instance; this
+        repeats the same unification on the same AST so both sides agree on the
+        mangled symbol.
+        """
+        gen = self.generics.get(name)
+        if gen is None:
+            self.err(msg("msg_generic_not_fn", name=name))
+        binds: Dict[str, str] = {}
+        if targs is not None:
+            for tparam, targ in zip(gen.tparams, targs):
+                binds[tparam] = self.norm(targ)
+        elif len(args) == len(gen.param_types):
+            for (_pname, ptype), arg in zip(gen.param_types, args):
+                unify_type(self.norm(ptype), self.norm(self.type_of(arg)),
+                           gen.tparams, binds)
+        for tparam in gen.tparams:
+            if tparam not in binds:
+                self.err(msg("msg_generic_infer", name=tparam, fn=name))
+        mangled = mangle_instance(name, [binds[t] for t in gen.tparams])
+        if mangled not in self.func_returns:
+            self.err(msg("msg_sem_unknown_fn", name=mangled))
+        return mangled
+
     def type_of(self, node: list) -> str:
         kind = node[0]
         if kind == "propagate":
@@ -435,8 +466,15 @@ class CGen:
                 return self.methods[fn_method].ret
             if name in self.func_returns:
                 return self.func_returns[name]
+            if name in self.generics:
+                mangled = self.generic_target(name, None, node[2])
+                return self.func_returns.get(mangled, "")
             return {"str": "string", "string": "string", "int": "int", "bool": "bool",
                     "float": "float", "len": "int", "error": "error"}.get(name, "")
+        if kind == "gcall":
+            mangled = self.generic_target(str(node[1]), [str(t) for t in node[2]],
+                                          node[3])
+            return self.func_returns.get(mangled, "")
         if kind == "bin":
             op = str(node[1])
             left = self.type_of(node[2])
@@ -676,6 +714,11 @@ class CGen:
             return self.method_call(node)
         if kind == "call":
             return self.call(node)
+        if kind == "gcall":
+            mangled = self.generic_target(str(node[1]), [str(t) for t in node[2]],
+                                          node[3])
+            args = self.args_for(self.func_param_types.get(mangled, []), node[3])
+            return f"{self.c_func(mangled)}({', '.join(args)})"
         self.err(msg("msg_c_unsupported_expr", kind=kind))
 
     def qualify_variant(self, stype: str, name: str) -> str:
@@ -1023,6 +1066,10 @@ class CGen:
             args = self.args_for(method.param_types, node[2])
             vals = ", ".join(args) if args else ""
             return f"v_fn_call({self.c_name(name)}, (Value[]){{{vals}}}, {len(args)})"
+        if name in self.generics:
+            mangled = self.generic_target(name, None, node[2])
+            args = self.args_for(self.func_param_types.get(mangled, []), node[2])
+            return f"{self.c_func(mangled)}({', '.join(args)})"
         if name in self.funcs:
             args = self.args_for(self.func_param_types.get(name, []), node[2])
             return f"{self.c_func(name)}({', '.join(args)})"
@@ -1988,6 +2035,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         type_aliases = loaded.type_aliases
         enums = loaded.enums
         sum_types = loaded.sum_types
+        generic_funcs = loaded.generic_funcs
         spans = loaded.spans
         sources = loaded.sources
         func_spans = loaded.func_spans
@@ -2009,6 +2057,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         type_aliases = parser.type_aliases
         enums = parser.enums
         sum_types = parser.sum_types
+        generic_funcs = parser.generic_funcs
         spans = parser.spans
         sources = {source_name: src}
         func_spans = parser.func_spans
@@ -2029,7 +2078,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         funcs, structs, func_params, func_returns,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
-        decl_spans, imports, used_imports, interfaces, field_meta, sum_types)
+        decl_spans, imports, used_imports, interfaces, field_meta, sum_types,
+        generic_funcs)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -2038,7 +2088,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
     return CGen(funcs, structs, source_path, methods,
                 func_params, func_returns, const_exprs, const_types,
                 type_aliases, enums, interfaces, field_meta,
-                includes=includes, sum_types=sum_types).program()
+                includes=includes, sum_types=sum_types,
+                generics=generic_funcs).program()
 
 
 def main() -> int:

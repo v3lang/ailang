@@ -4,7 +4,7 @@
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
 legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工作树（Windows 本机
 自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找、
-共享前端、可选类型收窄、sum type）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+共享前端、可选类型收窄、sum type、泛型函数）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
@@ -13,6 +13,15 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 
 ### Added
 
+- **泛型函数（批次 D 第二项）**：`fn f[T](x T) T` 声明（同时接受旧写法
+  `fn f<T>`），调用侧 `f[int](...)` / `f<T>(...)` 与按实参推断并存；`unify_type`
+  匹配裸 `T`、`?T`/`!T`、`[]T`、`[N]T`、`map[K]V`，推断不出、实参个数不符、
+  实参类型冲突、类型参数重复各有独立诊断。每个 `(函数, 类型实参)` 组合只生成一份
+  特化函数（`mangle_instance`：`max_of__int`、`first_or__arr_string`），类型替换走
+  `subst_node`，实例体在语义检查 worklist 中排队复查，泛型调泛型会继续展开；
+  `pub fn` 泛型可跨模块使用。新增 `tests/c_only/generics/`（4 个成功用例 + 6 个诊断）、
+  `tests/modules/module_generic/`、conformance `generics`，合计 C-only 201、模块 65、
+  conformance 16。泛型结构体/方法/约束仍未实现。
 - **sum type（批次 D 第一项）**：`type X = A | B` 声明（成员限 struct、enum 与内建
   标量，带 `?`/`!`/`&`/`[]`/`map`/固定数组的成员在解析期拒绝，单成员按别名处理）；
   构造 `X(V{...})` 必须显式，赋值/传参/返回/字段/容器初始化支持隐式转换；
@@ -22,7 +31,7 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
   自身的 `Value`，`T_ANYSUM = -2` 只用于字段标签与零值透传）。跨模块支持
   `pub type`、库内 `match`/`if ... is` 收窄，以及调用方写限定模式 `shapes.Circle`。
   新增 `tests/c_only/sum_types/`（4 个成功用例 + 9 个诊断）、`tests/modules/module_sum/`、
-  conformance `sum_types`，合计 C-only 187、模块 63、conformance 15。
+  conformance `sum_types`。
 - **共享前端 `front.py`**：把 lexer、parser、AST 元组、`Tok`/span、类型辅助与
   消息目录从 `vc.py` 抽为单一实现；`vtcc.py`、`modules.py`、`sem.py`、`viropt.py`
   全部改为 `from front import ...`，`vc.py` 只保留 Legacy AOT `Codegen`/CLI。

@@ -23,8 +23,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from front import (TYPE_TAGS, FieldMeta, MethodDecl, array_elem_type,
-                   fixed_array_parts, msg as _catalog, resolve_type)
+from front import (TYPE_TAGS, FieldMeta, GenericFunc, MethodDecl,
+                   array_elem_type, fixed_array_parts, mangle_instance,
+                   msg as _catalog, resolve_type, subst_node, subst_type,
+                   unify_type)
 
 Node = tuple
 Stmt = tuple
@@ -206,8 +208,15 @@ class Analyzer:
         interfaces: Optional[Dict[str, object]] = None,
         field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
         sum_types: Optional[Dict[str, List[str]]] = None,
+        generic_funcs: Optional[Dict[str, GenericFunc]] = None,
     ) -> None:
         self.funcs = funcs
+        self.param_types = param_types if param_types is not None else {}
+        self.ret_types = ret_types if ret_types is not None else {}
+        self.generics = generic_funcs or {}
+        self.instances: Dict[Tuple[str, Tuple[str, ...]], str] = {}
+        self.pending: List[str] = []
+        self.instance_module: Dict[str, str] = {}
         self.structs = structs
         self.methods = methods or {}
         self.interfaces = interfaces or {}
@@ -404,6 +413,14 @@ class Analyzer:
             self._check()
         except ValueError as exc:
             raise self.attached(exc)
+        seen: set = set()
+        unique: List[Tuple[Optional[Tuple[str, int]], str]] = []
+        for pos, text in self.warnings:
+            if (pos, text) in seen:
+                continue
+            seen.add((pos, text))
+            unique.append((pos, text))
+        self.warnings = unique
 
     def _check(self) -> None:
         for module, alias, span in self.imports:
@@ -432,23 +449,10 @@ class Analyzer:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
             for pname, ptype in method.param_types:
                 self.norm(ptype)
-        for name, (_params, body) in self.funcs.items():
-            self.at(self.func_spans.get(name))
-            self.func_pos = self.current_pos
-            sig = self.sigs[name]
-            if name.startswith("C."):
-                self.check_ffi(sig)
-                continue
-            self.ret_type = sig.ret
-            self.current_module = name.rsplit(".", 1)[0] if "." in name else "main"
-            self.loop_depth = 0
-            self.scopes = []
-            self.push()
-            for pname, ptype in sig.params:
-                self.declare(pname, ptype, False, self.current_pos, warn=False)
-            self.stmts(body)
-            self.require_return(body, sig.ret)
-            self.pop()
+        for name in list(self.funcs):
+            self.check_one_function(name)
+        while self.pending:
+            self.check_one_function(self.pending.pop(0))
         for method in self.methods.values():
             self.at(self.method_spans.get((method.struct, method.name)))
             self.func_pos = self.current_pos
@@ -467,6 +471,84 @@ class Analyzer:
             self.stmts(method.body)
             self.require_return(method.body, self.ret_type)
             self.pop()
+
+    def check_one_function(self, name: str) -> None:
+        """Check one function body; generic instances run via the worklist."""
+        _params, body = self.funcs[name]
+        self.at(self.func_spans.get(name))
+        self.func_pos = self.current_pos
+        sig = self.sigs[name]
+        if name.startswith("C."):
+            self.check_ffi(sig)
+            return
+        self.ret_type = sig.ret
+        self.current_module = self.instance_module.get(name) or (
+            name.rsplit(".", 1)[0] if "." in name else "main")
+        self.loop_depth = 0
+        self.scopes = []
+        self.push()
+        for pname, ptype in sig.params:
+            self.declare(pname, ptype, False, self.current_pos, warn=False)
+        self.stmts(body)
+        self.require_return(body, sig.ret)
+        self.pop()
+
+    # generic instantiation ----------------------------------------
+    def instantiate(self, gen: GenericFunc, targs: List[str]) -> str:
+        """Register one monomorphised copy of `gen` and queue it for checking."""
+        key = (gen.name, tuple(targs))
+        done = self.instances.get(key)
+        if done is not None:
+            return done
+        mangled = mangle_instance(gen.name, targs)
+        self.instances[key] = mangled
+        binds = dict(zip(gen.tparams, targs))
+        params = [(pname, self.norm(subst_type(ptype, binds)))
+                  for pname, ptype in gen.param_types]
+        ret = self.norm(subst_type(gen.ret, binds))
+        body = [subst_node(stmt, binds) for stmt in gen.body]
+        self.funcs[mangled] = ([pname for pname, _t in params], body)
+        self.param_types[mangled] = params
+        self.ret_types[mangled] = ret
+        self.sigs[mangled] = FnSig(mangled, params, ret)
+        self.instance_module[mangled] = gen.module or "main"
+        self.func_spans[mangled] = self.decl_spans.get(
+            ("generic", gen.name)) or (gen.module, 0)
+        self.pending.append(mangled)
+        return mangled
+
+    def call_generic(self, gen: GenericFunc, args: list,
+                     targs: Optional[List[str]] = None) -> str:
+        """Resolve one generic call: infer or check type arguments, then
+        instantiate and return the specialised return type."""
+        if len(args) != len(gen.param_types):
+            raise ValueError(_msg("msg_sem_arity", name=gen.name,
+                                  arity=len(gen.param_types), actual=len(args)))
+        binds: Dict[str, str] = {}
+        if targs is not None:
+            if len(targs) != len(gen.tparams):
+                raise ValueError(_msg("msg_generic_arity", name=gen.name,
+                                      arity=len(gen.tparams), actual=len(targs)))
+            for tparam, targ in zip(gen.tparams, targs):
+                binds[tparam] = self.norm(targ)
+        for (pname, ptype), arg in zip(gen.param_types, args):
+            atype = self.norm(self.expr_type(arg))
+            pattern = self.norm(ptype)
+            if targs is not None:
+                expected = self.norm(subst_type(pattern, binds))
+                if not self.compatible(expected, atype):
+                    raise ValueError(_msg("msg_sem_arg_type", name=pname,
+                                          expected=expected, actual=atype or "unknown"))
+                continue
+            if not unify_type(pattern, atype, gen.tparams, binds):
+                raise ValueError(_msg("msg_sem_arg_type", name=pname,
+                                      expected=self.norm(subst_type(pattern, binds)),
+                                      actual=atype or "unknown"))
+        for tparam in gen.tparams:
+            if tparam not in binds:
+                raise ValueError(_msg("msg_generic_infer", name=tparam, fn=gen.name))
+        mangled = self.instantiate(gen, [binds[t] for t in gen.tparams])
+        return self.sigs[mangled].ret
 
     def check_ffi(self, sig: "FnSig") -> None:
         """Validate the parameter/return types a C declaration may use."""
@@ -1617,6 +1699,12 @@ class Analyzer:
             raise ValueError(_msg("msg_sem_unknown_method", struct=rtype, name=name))
         if kind == "call":
             return self.call_type(str(node[1]), node[2])
+        if kind == "gcall":
+            name = str(node[1])
+            gen = self.generics.get(name)
+            if gen is None:
+                raise ValueError(_msg("msg_generic_not_fn", name=name))
+            return self.call_generic(gen, node[3], [str(t) for t in node[2]])
         # Unknown expression nodes are left to the C generator.
         return ""
 
@@ -1673,6 +1761,9 @@ class Analyzer:
             method = self.methods[(rtype, method_name)]
             self.check_method_args(rtype, method_name, method, args)
             return self.norm(method.ret)
+        gen = self.generics.get(name)
+        if gen is not None:
+            return self.call_generic(gen, args)
         sig = self.sigs.get(name)
         if sig is None:
             raise ValueError(_msg("msg_sem_unknown_fn", name=name))
@@ -1706,11 +1797,12 @@ def check_program(
     interfaces: Optional[Dict[str, object]] = None,
     field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
     sum_types: Optional[Dict[str, List[str]]] = None,
+    generic_funcs: Optional[Dict[str, GenericFunc]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
                         imports, used_imports, interfaces, field_meta,
-                        sum_types)
+                        sum_types, generic_funcs)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

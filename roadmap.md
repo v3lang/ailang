@@ -32,12 +32,13 @@
 - [x] 抽 `front.py`：统一 lexer/parser/AST/span/类型辅助，C 后端、`sem`、`modules`、`viropt` 与 `vc.py` 均改为消费同一实现
 - [x] 解释器与 `vgen` 冻结在共享子集；`vc.py` 删除重复解析器，仅保留 Legacy AOT Codegen；`vgen` 不再扩展
 - [x] 类型检查器：表达式/函数签名/赋值兼容/接口实现；新增 `?T` 的 `none` 比较、`return none` 与 `if x != none` / `if x == none` 分支收窄
-- [x] `tests/conformance/` 覆盖共享前端与类型检查：新增 `front_syntax`、`typecheck_flow`，合计 14 例
+- [x] `tests/conformance/` 覆盖共享前端与类型检查：新增 `front_syntax`、`typecheck_flow`（当时合计 14 例）
 
 ### 批次 D：语言核心（v0.3–v0.4）
 
 - [x] sum type：声明（`type X = A | B`，成员可为 struct/enum/内建标量）、构造 `X(V{...})`、`is`/`as`、`match` 分支收窄与穷尽检查、跨模块 `pub type` + 限定模式 `mod.V`
-- [ ] 泛型：声明、约束、单态化、泛型容器/函数
+- [x] 泛型函数：`fn f[T](x T) T` 声明、按实参推断与显式 `f[int](...)`、单态化（`mangle_instance`）、`?T`/`[]T`/`[N]T`/`map[K]V` 复合类型、泛型调泛型、跨模块 `pub fn`
+- [ ] 泛型结构体与方法（`struct Stack<T>`、`fn (s Stack<T>) push(v T)`）、泛型约束
 - [ ] 闭包与函数值、函数类型
 - [ ] `comptime` 基础、attributes、`unsafe`
 - [ ] 多返回值、默认参数、可变参数
@@ -46,7 +47,7 @@
 ## 1. 结论先行
 
 1. **当前 vlang 不是“只差几个库”的 V**。它是一个能跑最小子集的 tree-walking 解释器，加上一个 Python AOT 前端和一个自举代码生成器；距离“全栈开发”缺的是语言核心、类型系统、运行时、标准库、工具链、生态六层能力。
-2. **不能把“达到 V 0.5.2”理解成一次性补齐所有语法**。V 0.5.2 已经是带 GC、ownership、V2 后端、veb、ORM、模块、泛型、接口、sum type、C 互操作的完整工具链；vlang 目前已有 C-only 模块与接口首版，但仍无 GC、网络、数据库，泛型/sum type 也未实现。
+2. **不能把“达到 V 0.5.2”理解成一次性补齐所有语法**。V 0.5.2 已经是带 GC、ownership、V2 后端、veb、ORM、模块、泛型、接口、sum type、C 互操作的完整工具链；vlang 目前已有 C-only 模块、接口、sum type 与泛型函数首版，但仍无 GC、网络、数据库。
 3. **推荐路线是“先全栈 MVP，再兼容收敛”**：先用一个可部署的 Web 应用倒逼语言、运行时和标准库，再做 V 0.5.2 兼容性加固。这样每一步都有可运行产物，不会陷入“先补三年语法再写第一个页面”。
 4. **全栈目标建议采用 hosted 运行时**：保留纯汇编 freestanding 模式作为项目特色，同时新增 hosted 后端（生成 C，或生成汇编并链接 libc）承接 TLS、SQLite、DNS、线程等能力。继续用纯汇编从零实现这些基础设施，工期至少乘以 2–2.5。
 5. **粗估**：做到“可部署全栈 MVP”约 55–75 人月；3 人核心约 18–25 个月，5 人约 11–15 个月，单人约 4.5–6 年。做到“V 0.5.2 常用面兼容”约 85–120 人月；3 人约 30–40 个月，5 人约 18–24 个月，单人约 7.5–10 年。以上含约 25% 缓冲，不含 GUI/移动端/Wasm/内核等非全栈目标。
@@ -57,13 +58,13 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；无泛型、无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
-| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；无泛型；sum type 分支收窄仅裸变量 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；泛型首版（仅函数单态化，无泛型结构体/方法/约束）；无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
+| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性、泛型推断与单态化 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；泛型仅函数、无约束；sum type 分支收窄仅裸变量 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享前端 `front.py`，C 后端与 `vc.py` 共用 lexer/parser/AST；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vgen` 仍自己解析源码并冻结在共享子集；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall；C FFI 首批（整数/浮点/字符串/`voidptr`）与 `vlib/math|os|strings|arrays` | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；FFI 无变参/回调/结构体按值；标准库函数无泛型 |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 187 项 + 模块 63 项 + conformance 15 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
-| 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 14 例 | C 后端类型检查仍有边界；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 201 项 + 模块 65 项 + conformance 16 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
+| 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 16 例 | C 后端类型检查仍有边界；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
 
@@ -465,7 +466,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
 - [x] `tests/conformance/` 最小入口：12 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A，`tests/conformance/README.md`）
 - [x] sum type：声明、构造、`match` 收窄与穷尽检查、`is`/`as`（跨模块 `pub type` + 限定模式）
-- [ ] 泛型：声明、约束、单态化、泛型容器/函数
+- [x] 泛型函数：`fn f[T](x T) T` 声明、推断与显式实参、单态化、`?T`/`[]T`/`[N]T`/`map[K]V`、泛型调泛型、跨模块 `pub fn`
+- [ ] 泛型结构体与方法、泛型约束
 - [ ] `comptime` 基础、attributes、`unsafe`
 - [ ] 闭包与函数值、函数类型
 - [ ] 多返回值、默认参数、可变参数（至少内部可用）

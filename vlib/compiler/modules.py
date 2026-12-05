@@ -52,6 +52,7 @@ class LoadedProgram:
     field_meta: Dict[Tuple[str, str], vc.FieldMeta] = field(default_factory=dict)
     includes: List[str] = field(default_factory=list)
     sum_types: Dict[str, List[str]] = field(default_factory=dict)
+    generic_funcs: Dict[str, vc.GenericFunc] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -238,6 +239,7 @@ class Loader:
             interfaces: Set[str] = set()
             for parsed in info.files:
                 funcs.update(parsed.funcs)
+                funcs.update(parsed.parser.generic_funcs)
                 structs.update(parsed.parser.structs)
                 enums.update(parsed.parser.enums)
                 types.update(parsed.parser.type_aliases)
@@ -275,6 +277,7 @@ class Loader:
         consts_all: Dict[str, list] = {}
         aliases_all: Dict[str, str] = {}
         sum_types_all: Dict[str, List[str]] = {}
+        generics_all: Dict[str, vc.GenericFunc] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
         interfaces_all: Dict[str, vc.InterfaceDecl] = {}
         field_meta_all: Dict[Tuple[str, str], vc.FieldMeta] = {}
@@ -384,6 +387,22 @@ class Loader:
                         parsed.parser.func_returns.get(name, "")
                     )
                     funcs_all[qname] = (params, resolver.expr(body))
+                for gname, gen in parsed.parser.generic_funcs.items():
+                    qname = self._qualify(module, gname)
+                    if qname in generics_all or qname in funcs_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    generics_all[qname] = vc.GenericFunc(
+                        qname,
+                        list(gen.tparams),
+                        list(gen.params),
+                        [(pname, resolver.type_name(ptype))
+                         for pname, ptype in gen.param_types],
+                        resolver.type_name(gen.ret),
+                        resolver.expr(gen.body),
+                        gen.public,
+                        module,
+                    )
                 for sname, fields in parsed.parser.structs.items():
                     qname = self._qualify(module, sname)
                     if qname in structs_all:
@@ -433,7 +452,8 @@ class Loader:
                              func_spans_all, method_spans_all, decl_spans_all,
                              imports_all, used_imports_all, interfaces_all,
                              field_meta_all, includes=includes_all,
-                             sum_types=sum_types_all)
+                             sum_types=sum_types_all,
+                             generic_funcs=generics_all)
 
 
 class Resolver:
@@ -626,6 +646,10 @@ class Resolver:
             return (kind, self.expr(node[1]), self.type_name(str(node[2])))
         if kind == "call":
             return ("call", self.call_name(str(node[1])), self.expr(node[2]))
+        if kind == "gcall":
+            return ("gcall", self.call_name(str(node[1])),
+                    [self.type_name(str(t)) for t in node[2]],
+                    self.expr(node[3]))
         if kind == "methodcall":
             receiver = self.expr(node[1])
             name = node[2]

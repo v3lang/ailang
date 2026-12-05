@@ -143,6 +143,19 @@ class InterfaceDecl:
     module: str = "main"
 
 
+@dataclass
+class GenericFunc:
+    """A `fn name<T>(...)` declaration; bodies are instantiated on demand."""
+    name: str
+    tparams: List[str]
+    params: List[str]
+    param_types: List[Tuple[str, str]]
+    ret: str
+    body: list
+    public: bool = False
+    module: str = "main"
+
+
 TYPE_TAGS = {
     "int": 0, "string": 1, "bool": 2,
     "i8": 10, "i16": 11, "i32": 12, "i64": 13,
@@ -187,6 +200,117 @@ def split_map_type(t: str) -> Optional[Tuple[str, str]]:
                     return None
                 return t[4:i], t[i + 1:]
     return None
+
+
+_TYPE_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def subst_type(t: str, binds: Dict[str, str]) -> str:
+    """Replace type-parameter identifiers in a type annotation."""
+    if not t or not binds:
+        return t
+    return _TYPE_IDENT.sub(lambda m: binds.get(m.group(0), m.group(0)), t)
+
+
+TYPE_SLOTS = {
+    "zeroopt": (1,), "typedarray": (1,), "fixedarray": (2,), "structlit": (1,),
+    "positionalstructlit": (1,), "zeroiface": (1,), "vardecl": (4,),
+    "maptyped": (1,), "is": (2,), "as": (2,), "gcall": (2,),
+}
+
+
+def subst_node(node: object, binds: Dict[str, str]) -> object:
+    """Copy an AST subtree, replacing type parameters in annotation slots."""
+    if isinstance(node, list):
+        return [subst_node(item, binds) for item in node]
+    if not isinstance(node, tuple) or not node:
+        return node
+    slots = TYPE_SLOTS.get(str(node[0]), ())
+    items = list(node)
+    for idx in range(1, len(items)):
+        if idx in slots:
+            items[idx] = _subst_slot(items[idx], binds)
+        else:
+            items[idx] = subst_node(items[idx], binds)
+    return tuple(items)
+
+
+def _subst_slot(value: object, binds: Dict[str, str]) -> object:
+    if isinstance(value, str):
+        return subst_type(value, binds)
+    if isinstance(value, list):
+        return [subst_type(item, binds) if isinstance(item, str)
+                else subst_node(item, binds) for item in value]
+    return subst_node(value, binds)
+
+
+def type_params_in(t: str) -> List[str]:
+    """Identifiers used in a type annotation, in source order."""
+    if not t:
+        return []
+    return _TYPE_IDENT.findall(t)
+
+
+def mangle_type(t: str) -> str:
+    """Collapse a type into a C identifier fragment (`[]int` -> `arr_int`)."""
+    s = t
+    s = s.replace("[]", "arr_")
+    s = re.sub(r"\[(\d+)\]", lambda m: "fix" + m.group(1) + "_", s)
+    s = s.replace("map[", "map_").replace("]", "_")
+    s = s.replace("?", "opt_").replace("!", "res_")
+    s = re.sub(r"[^A-Za-z0-9_]", "_", s)
+    s = re.sub(r"_+", "_", s).strip("_")
+    return s or "v"
+
+
+def mangle_instance(name: str, targs: List[str]) -> str:
+    """Mangled symbol for one instantiation of a generic declaration."""
+    return name + "__" + "__".join(mangle_type(t) for t in targs)
+
+
+def unify_type(pattern: str, actual: str, tparams: List[str],
+               binds: Dict[str, str]) -> bool:
+    """Bind type parameters so that `pattern` matches `actual`.
+
+    Supports a bare parameter, `?T`/`!T`, `[]T`, `[N]T` and `map[K]V` nesting.
+    Types that are not known yet (`''`, `any`) are accepted without binding.
+    """
+    if not pattern:
+        return True
+    if pattern in tparams:
+        if not actual:
+            return True
+        bound = binds.get(pattern)
+        if bound is None:
+            binds[pattern] = actual
+            return True
+        return bound == actual
+    if not actual or actual in ("any", "unknown"):
+        return True
+    if pattern[0] in "?!":
+        if actual[0] != pattern[0]:
+            return False
+        return unify_type(pattern[1:], actual[1:], tparams, binds)
+    if actual[0] in "?!":
+        return False
+    if pattern.startswith("[]"):
+        if not actual.startswith("[]"):
+            return False
+        return unify_type(pattern[2:], actual[2:], tparams, binds)
+    fixed = fixed_array_parts(pattern)
+    if fixed:
+        other = fixed_array_parts(actual)
+        if other is None or other[0] != fixed[0]:
+            return False
+        return unify_type(fixed[1], other[1], tparams, binds)
+    pmap = split_map_type(pattern)
+    if pmap:
+        amap = split_map_type(actual)
+        if amap is None:
+            return False
+        return (unify_type(pmap[0], amap[0], tparams, binds)
+                and unify_type(pmap[1], amap[1], tparams, binds))
+    return pattern == actual
 
 
 def resolve_type(t: str, aliases: Dict[str, str], seen: Optional[List[str]] = None) -> str:
@@ -409,6 +533,8 @@ class Parser:
         self.const_exprs: Dict[str, list] = {}
         self.type_aliases: Dict[str, str] = {}
         self.sum_types: Dict[str, List[str]] = {}
+        self.generic_funcs: Dict[str, GenericFunc] = {}
+        self.current_tparams: List[str] = []
         self.pattern_depth = 0
         self.enums: Dict[str, List[Tuple[str, int]]] = {}
         self.pub_consts: set = set()
@@ -630,6 +756,9 @@ class Parser:
             if name == "C" and self.at("p", "."):
                 self.pos += 1
                 name = "C." + str(self.take("id").val)
+            if self.at("p", "<") or self.at("p", "["):
+                self.parse_generic_func(name, decl_pos, public)
+                continue
             self.func_spans[name] = (self.source_path, decl_pos)
             params, param_types = self.parse_params()
             rettype = ""
@@ -674,6 +803,70 @@ class Parser:
             self.includes.append("<" + "".join(parts) + ">")
             return
         raise ValueError(msg("msg_ffi_include"))
+
+    def take_gt(self) -> None:
+        """Consume a closing `>`, splitting a fused `>>` shift token if needed."""
+        if self.at("p", ">"):
+            self.pos += 1
+            return
+        if self.at("p", ">>"):
+            tok = self.cur()
+            self.toks[self.pos] = Tok("p", ">", tok.pos + 1)
+            self.pos += 1
+            return
+        self.take_p(">")
+
+    def parse_type_params(self) -> List[str]:
+        """Parse `<T, U>` (legacy) or `[T, U]` (V syntax) on a declaration."""
+        close = "}"
+        if self.at("p", "<"):
+            close = ">"
+        elif self.at("p", "["):
+            close = "]"
+        else:
+            raise ValueError(msg("msg_generic_tparams"))
+        self.pos += 1
+        tparams: List[str] = []
+        while not (self.at("p", close)
+                   or (close == ">" and self.at("p", ">>"))):
+            if self.at("eof"):
+                raise ValueError(msg("msg_generic_tparams"))
+            name = str(self.take("id").val)
+            if name in tparams:
+                raise ValueError(msg("msg_generic_tparam_dup", name=name))
+            tparams.append(name)
+            if self.at("p", ","):
+                self.pos += 1
+            elif not (self.at("p", close)
+                      or (close == ">" and self.at("p", ">>"))):
+                raise ValueError(msg("msg_generic_tparams"))
+        if close == "]":
+            self.take_p("]")
+        else:
+            self.take_gt()
+        if not tparams:
+            raise ValueError(msg("msg_generic_tparams"))
+        return tparams
+
+    def parse_generic_func(self, name: str, decl_pos: int, public: bool) -> None:
+        """Parse `fn name<T>(...) Ret { ... }` into `self.generic_funcs`."""
+        tparams = self.parse_type_params()
+        params, param_types = self.parse_params()
+        rettype = ""
+        if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+            rettype = self.parse_type()
+        saved = self.current_tparams
+        self.current_tparams = tparams
+        try:
+            body = self.parse_block()
+        finally:
+            self.current_tparams = saved
+        self.generic_funcs[name] = GenericFunc(
+            name, tparams, params, param_types, rettype, body, public, self.module
+        )
+        self.decl_spans[("generic", name)] = (self.source_path, decl_pos)
+        if public:
+            self.pub_funcs.add(name)
 
     def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
         self.take_p("(")
@@ -776,6 +969,8 @@ class Parser:
             return ("zeroiface", ptype)
         if ptype in self.sum_types:
             return ("voidzero",)
+        if ptype in self.current_tparams:
+            raise ValueError(msg("msg_generic_zero", type=ptype))
         raise ValueError(msg("msg_aot_fieldtype", type=ptype))
 
     def parse_struct_decl(self) -> None:
@@ -1375,6 +1570,20 @@ class Parser:
             if (name in self.import_aliases and self.pos + 2 < len(self.toks)
                     and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
                     and self.toks[self.pos + 1].kind == "id"
+                    and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "<"):
+                save = self.pos
+                member = str(self.toks[self.pos + 1].val)
+                self.pos += 2
+                node = self.generic_call(name + "." + member)
+                if node is not None:
+                    return node
+                self.pos = save
+            node = self.generic_call(name)
+            if node is not None:
+                return node
+            if (name in self.import_aliases and self.pos + 2 < len(self.toks)
+                    and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
+                    and self.toks[self.pos + 1].kind == "id"
                     and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
                 member = str(self.toks[self.pos + 1].val)
                 self.pos += 3
@@ -1401,6 +1610,84 @@ class Parser:
             self.take_p(")")
             return node
         raise ValueError(msg("msg_aot_unexpected", token=repr(tok.val)))
+
+    def generic_call(self, name: str) -> Optional[list]:
+        """Parse `name[T](args)` / `name<T>(args)` if this really is a call."""
+        if not (self.at("p", "<") or self.at("p", "[")):
+            return None
+        close = ">" if self.at("p", "<") else "]"
+        i = self.pos + 1
+        targs: List[str] = []
+        cur: List[str] = []
+        depth = 0
+        bdepth = 0
+        while i < len(self.toks):
+            tok = self.toks[i]
+            if tok.kind == "eof":
+                return None
+            if close == "]" and tok.kind == "p" and tok.val == "[":
+                bdepth += 1
+                cur.append("[")
+            elif tok.kind == "p" and tok.val == "<":
+                depth += 1
+                cur.append("<")
+            elif close == ">" and tok.kind == "p" and tok.val == ">":
+                if depth > 0:
+                    depth -= 1
+                    cur.append(">")
+                else:
+                    text = "".join(cur).strip()
+                    if text:
+                        targs.append(text)
+                    if not targs or depth != 0:
+                        return None
+                    nxt = self.toks[i + 1] if i + 1 < len(self.toks) else None
+                    if (nxt is None or nxt.kind != "p" or nxt.val != "("
+                            or tok.pos + 1 != nxt.pos):
+                        return None
+                    self.pos = i + 1
+                    return self.finish_generic_call(name, targs)
+            elif close == "]" and tok.kind == "p" and tok.val == "]":
+                if bdepth > 0:
+                    bdepth -= 1
+                    cur.append("]")
+                    i += 1
+                    continue
+                text = "".join(cur).strip()
+                if text:
+                    targs.append(text)
+                if not targs:
+                    return None
+                nxt = self.toks[i + 1] if i + 1 < len(self.toks) else None
+                if (nxt is None or nxt.kind != "p" or nxt.val != "("
+                        or tok.pos + 1 != nxt.pos):
+                    return None
+                self.pos = i + 1
+                return self.finish_generic_call(name, targs)
+            elif tok.kind in ("id", "int"):
+                cur.append(str(tok.val))
+            elif tok.kind == "p" and tok.val == "," and depth == 0:
+                text = "".join(cur).strip()
+                if text:
+                    targs.append(text)
+                cur = []
+            elif tok.kind == "p" and tok.val in (".", "[", "]"):
+                cur.append(str(tok.val))
+            else:
+                return None
+            i += 1
+        return None
+
+    def finish_generic_call(self, name: str, targs: List[str]) -> list:
+        """Consume `(args)` after the type arguments of a resolved call."""
+        self.take_p("(")
+        args: List[list] = []
+        while not self.at("p", ")"):
+            args.append(self.parse_expr())
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p(")")
+        return ("gcall", name, targs, args)
 
     def parse_array_items(self) -> list:
         self.take_p("{")

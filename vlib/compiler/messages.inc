@@ -413,6 +413,18 @@ msg_sem_arity:     .asciz "`{name}` expects {arity} argument(s), got {actual}"
 msg_sem_unknown_fn: .asciz "unknown function `{name}`"
 .globl msg_sem_arg_type
 msg_sem_arg_type:  .asciz "argument `{name}` expects {expected}, got {actual}"
+.globl msg_generic_tparams
+msg_generic_tparams: .asciz "generic declaration expects type parameters `<T>`"
+.globl msg_generic_tparam_dup
+msg_generic_tparam_dup: .asciz "duplicate type parameter `{name}`"
+.globl msg_generic_arity
+msg_generic_arity: .asciz "`{name}` expects {arity} type argument(s), got {actual}"
+.globl msg_generic_infer
+msg_generic_infer: .asciz "cannot infer type parameter `{name}` of `{fn}`"
+.globl msg_generic_not_fn
+msg_generic_not_fn: .asciz "`{name}` is not a generic function"
+.globl msg_generic_zero
+msg_generic_zero: .asciz "generic type parameter `{type}` cannot be zero-initialised here"
 .globl msg_c_dup_var
 msg_c_dup_var:     .asciz "duplicate variable `{name}`"
 .globl msg_c_unknown_var

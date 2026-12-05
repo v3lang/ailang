@@ -216,6 +216,13 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `?T`/`!T`/`&T`/`[]T`/`map`/固定数组；分支收窄只对裸变量主体生效（`t.first is Num`
   可判断，但分支内不能直接写 `t.first.v`）；sum 值打印为单行 `Name(...)`，与官方多行
   格式不同，conformance 只比较判定结果。
+- 泛型函数：`fn max_of[T](a T, b T) T` 声明（旧写法 `fn max_of<T>` 也接受），调用可
+  省略类型实参交给推断（`max_of(3, 7)`），也可显式写出（`max_of[int](10, 2)` 或
+  `max_of<int>(10, 2)`）。推断按实参顺序做结构匹配，支持裸 `T`、`?T`/`!T`、`[]T`、
+  `[N]T`、`map[K]V`；每个 `(函数, 类型实参)` 只编译一份特化函数（符号名如
+  `max_of__int`、`first_or__arr_string`），泛型调泛型、返回 `?T`、字符串插值都可正常
+  展开。`pub fn` 泛型可跨模块使用。限制：没有泛型结构体与方法、没有约束检查；泛型体内
+  不能用类型参数做零值声明（`mut x T`）。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -319,7 +326,7 @@ fn main() {
 | Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 61/61（gcc 13.3；Linux TCC 待复跑） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 166/166、模块 61/61（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 201/201、模块 65/65（TCC 与 GCC） |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -412,8 +419,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 187/187，模块专项 63/63，官方 conformance 15/15（Windows TCC 已全绿；Linux gcc 13.3
-待复跑）。基础 `make test` 182/182，golden-only conformance 15/15。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+专项 201/201，模块专项 65/65，官方 conformance 16/16（Windows TCC 已全绿；Linux gcc 13.3
+待复跑）。基础 `make test` 198/198，golden-only conformance 16/16。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
@@ -422,7 +429,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 | 类别 | 形式 |
 |------|------|
-| 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过） |
+| 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过）；泛型 `fn name[T](a T) T { ... }`，调用写 `name[int](...)` 或交给推断 |
 | 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`type Name = A \| B`（sum type）；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
 | 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
