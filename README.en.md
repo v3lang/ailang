@@ -316,9 +316,18 @@ landed:
   `(function, type argument)` pair compiles exactly one specialised copy named
   through `mangle_instance` (`max_of__int`, `first_or__arr_string`), so generic
   calling generic, `?T` returns, and string interpolation all work. `pub fn`
-  generics are usable across modules. Limits: no generic structs or methods and no
-  constraint checking; a generic body cannot zero-initialise a type parameter
-  (`mut x T`).
+  generics are usable across modules.
+- Generic structs: `struct Pair[T] { a T b T }`, annotated and constructed as
+  `Pair[int]` / `Pair[int]{a: 1, b: 2}` (positional `Pair[int]{1, 2}` and zero
+  value `Pair[int]{}` also work); **only the square-bracket form is parsed**.
+  Monomorphisation is shared with generic functions: each `(base, targs)` pair
+  becomes an ordinary concrete struct named through `mangle_instance`
+  (`Pair__int`, `Box__Pair__string`) and is generated once. Generic methods
+  `fn (mut s Stack[T]) push(v T)` are expanded with the instance and work with
+  `[]T` fields, `map[K]V` values, nested generics, return types, and cross-module
+  `pub struct`. Limits: no constraint checking; a struct prints as a single line
+  `Pair[int]{a: 1}` (official V uses multiple lines); a generic body cannot
+  zero-initialise a type parameter (`mut x T`).
 - Diagnostic spans: syntax and semantic errors are uniformly printed as
   `file:line:col: vc: error: ...`; module-loading errors fall back to the entry
   file. Unused local variables and unused imports produce
@@ -434,10 +443,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 201/201; modules 65/65 (gcc 13.3; Linux TCC rerun pending) |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 208/208; modules 67/67 (gcc 13.3; Linux TCC rerun pending) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 201/201, modules 65/65 (TCC and GCC) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 208/208, modules 67/67 (TCC and GCC) |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -543,10 +552,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 201/201,
-modules 65/65, and official conformance 16/16 on Windows TCC
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 208/208,
+modules 67/67, and official conformance 17/17 on Windows TCC
 (Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
-`make test` suite remains 198/198 and golden-only conformance is 16/16. C/TCC,
+`make test` suite remains 199/199 and golden-only conformance is 17/17. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
 assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
@@ -559,6 +568,7 @@ comparison) and P2 alignment.
 | Category | Form |
 |----------|------|
 | Functions | `fn name(a int, b int) int { ... }` (parameter/return types are compatibility syntax and are skipped); generics `fn name[T](a T) T { ... }`, called as `name[int](...)` or inferred |
+| Generic structs | `struct Pair[T] { a T }`, annotated/constructed as `Pair[int]`, `Pair[int]{a: 1}`, `Pair[int]{}`; methods `fn (p Pair[T]) first() T`; square brackets only |
 | Declarations | `const NAME = expr`, `const ( A = 1 B = 2 )`; `type Name = Existing`; `enum Name { a, b = 5, c }`, optionally `pub` for cross-module export |
 | Variables | `x = expr` (**declared immutable**; reassignment is an error), `mut x = expr` (mutable), `x := expr` (immutable, compatibility form), `mut x := expr` (mutable), `x i8` / `mut x i8` (uninitialized declaration, zero value by type), `x++` / `x--` (mutable variables only) |
 | Conditionals | `if cond { } else { }`, V style **without parentheses**; single-statement branches are also accepted |
@@ -669,7 +679,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 201/201, modules 65/65. The shared `front.py` unifies the
+  23/23, IR 7/7, C-only 208/208, modules 67/67. The shared `front.py` unifies the
   lexer/parser/AST; `vc.py` keeps only the Legacy AOT code generator.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the

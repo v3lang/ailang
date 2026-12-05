@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型（含 `none` 比较与分支收窄）、sum type（声明/构造/`is`/`as`/`match` 收窄与穷尽检查、跨模块 `pub type`）、泛型函数（`fn f[T]`、推断与显式实参、单态化、跨模块 `pub fn`）、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警、共享 `front.py`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 201/201，模块专项 65/65（Windows TCC/GCC 与 Linux gcc 13.3），官方 conformance 16/16（Windows 实时差分，Linux golden-only；Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型（含 `none` 比较与分支收窄）、sum type（声明/构造/`is`/`as`/`match` 收窄与穷尽检查、跨模块 `pub type`）、泛型函数（`fn f[T]`、推断与显式实参、单态化、跨模块 `pub fn`）、泛型结构体（`struct Name[T]`、`Name[int]` 注解/字面量、泛型方法、跨模块 `pub struct`）、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警、共享 `front.py`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 208/208，模块专项 67/67（Windows TCC/GCC 与 Linux gcc 13.3），官方 conformance 17/17（Windows 实时差分，Linux golden-only；Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -426,16 +426,16 @@ python tests\run_ir_tests.py
 # 7 passed, 0 failed (IR optimizer, compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py
-# 201 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 208 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_c_only_tests.py --cc gcc
-# 201 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 208 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 
 python tests\run_module_tests.py
-# 65 passed, 0 failed (compiler: third\tcc\tcc.exe)
+# 67 passed, 0 failed (compiler: third\tcc\tcc.exe)
 
 python tests\run_module_tests.py --cc gcc
-# 65 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
+# 67 passed, 0 failed (compiler: ...\w64devkit\bin\gcc.exe)
 ```
 
 覆盖：
@@ -453,7 +453,7 @@ TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 170/170（含字符串插
 字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型与
 `none` 分支收窄、嵌套容器、方法值、字段修饰与嵌入、接口与诊断位置）；模块专项
 Windows TCC/GCC 为 61/61，Linux gcc 13.3 为 61/61（21 个成功用例 × 优化开关 + 19 个诊断，
-含 FFI 与四个 `vlib` 用例），官方 conformance 16/16，Linux TCC 待复跑。Windows
+含 FFI 与四个 `vlib` 用例），官方 conformance 17/17，Linux TCC 待复跑。Windows
 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
@@ -462,7 +462,7 @@ Windows TCC/GCC 为 61/61，Linux gcc 13.3 为 61/61（21 个成功用例 × 优
 ## 已知限制
 
 1. **内存不回收**：字符串、数组、结构体全部 `malloc/calloc`，没有 arena/GC；长驻进程会泄漏。这是 P3 运行时的工作，不是当前后端的验收项。
-2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容、接口实现与返回路径，并输出 `file:line:col` 诊断和未使用局部变量/导入告警；没有完整推导与约束检查，泛型只做函数单态化（无泛型结构体/方法），sum type 只检查声明/构造/`is`/`as`/收窄/穷尽，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
+2. **类型检查仍是最小层**：`sem.py` 已检查作用域、函数签名、字段、条件、容器下标/赋值、赋值兼容、接口实现与返回路径，并输出 `file:line:col` 诊断和未使用局部变量/导入告警；没有完整推导与约束检查，泛型只做单态化（函数与结构体，无约束检查），sum type 只检查声明/构造/`is`/`as`/收窄/穷尽，未知类型会被放行。解释器/AOT/vgen 尚未回填这套检查。
 3. **容器、方法、字符串与模块扩展是 C-only**：`map`、切片、`for-in`、结构体方法、字符串
    插值/方法、模块导入没有回填旧端；map 已支持 `delete`/`keys()`/`values()`，格式化与遍历按
    确定键序；切片是副本而不是共享视图，字符串按字节下标。字符串方法同样按字节：
@@ -471,7 +471,7 @@ Windows TCC/GCC 为 61/61，Linux gcc 13.3 为 61/61（21 个成功用例 × 优
    值接收者且暂不能作为字段/数组元素/map 值的静态类型，仍不支持同名多签名重载和
    `mut` 接收者方法值；`push`/`len` 方法名与内建成员
    语法冲突。结构体比较仍未实现：`==`/`!=`/`<`/`<=`/`>`/`>=` 在语义阶段报错，需逐字段
-   比较；不支持字段级 `mut`/`pub` 块、结构体嵌入与泛型结构体。自动 `.del()` 只做字段清零，不是析构函数；
+   比较；不支持字段级 `mut`/`pub` 块与结构体嵌入。自动 `.del()` 只做字段清零，不是析构函数；
    自动 `.new()` 只生成零值对象，显式 `new` 才可接参数。模块首版无 `pub` 字段、
    `v.mod` 依赖字段与增量编译。
 4. **结构体 ABI 不是 C ABI**：字段是 `Value` 盒子，不是按 V 类型布局；因此暂时不能把结构体直接传给 C 库。后续 hosted ABI 需要区分“V 内部布局”和“C FFI 布局”。

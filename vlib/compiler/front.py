@@ -16,7 +16,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from bisect import bisect_right
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 # User-facing text lives in messages.inc, shared with the assembly runtime and
 # translated as one file. front.py parses the .asciz bodies; symbol names stay
@@ -156,6 +156,16 @@ class GenericFunc:
     module: str = "main"
 
 
+@dataclass
+class GenericStruct:
+    """A `struct Name[T] { ... }` declaration; instances are generated on demand."""
+    name: str
+    tparams: List[str]
+    fields: List[Tuple[str, str]]
+    public: bool = False
+    module: str = "main"
+
+
 TYPE_TAGS = {
     "int": 0, "string": 1, "bool": 2,
     "i8": 10, "i16": 11, "i32": 12, "i64": 13,
@@ -266,6 +276,204 @@ def mangle_type(t: str) -> str:
 def mangle_instance(name: str, targs: List[str]) -> str:
     """Mangled symbol for one instantiation of a generic declaration."""
     return name + "__" + "__".join(mangle_type(t) for t in targs)
+
+
+_TYPE_NAME_AT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def type_args_at(t: str, i: int) -> Optional[Tuple[List[str], int]]:
+    """Parse `[A, B]` at offset `i`; return (args, index just past `]`)."""
+    if i >= len(t) or t[i] != "[":
+        return None
+    depth = 0
+    end = -1
+    for k in range(i, len(t)):
+        ch = t[k]
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+            if depth == 0:
+                end = k
+                break
+    if end < 0:
+        return None
+    inner = t[i + 1:end]
+    args: List[str] = []
+    depth = 0
+    start = 0
+    for k, ch in enumerate(inner):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            args.append(inner[start:k])
+            start = k + 1
+    args.append(inner[start:])
+    trimmed = [a.strip() for a in args if a.strip()]
+    return trimmed, end + 1
+
+
+def generic_type_parts(t: str) -> Optional[Tuple[str, List[str]]]:
+    """Split `Base[A, B]` into (base, args); None when `t` has no arguments."""
+    if not t:
+        return None
+    i = 0
+    while i < len(t) and t[i] in "?!":
+        i += 1
+    rest = t[i:]
+    for prefix in ("[]",):
+        if rest.startswith(prefix):
+            inner = generic_type_parts(rest[len(prefix):])
+            return inner
+    fixed = re.match(r"\[(\d+)\]", rest)
+    if fixed:
+        return generic_type_parts(rest[fixed.end():])
+    if rest.startswith("map["):
+        parts = split_map_type(rest)
+        if parts:
+            return None
+    match = _TYPE_NAME_AT.match(rest)
+    if not match:
+        return None
+    base = match.group(0)
+    j = match.end()
+    while j < len(rest) and rest[j] == ".":
+        more = _TYPE_NAME_AT.match(rest, j + 1)
+        if not more:
+            break
+        base += "." + more.group(0)
+        j = more.end()
+    parsed = type_args_at(rest, j)
+    if parsed is None:
+        return None
+    args, after = parsed
+    if after != len(rest) or not args:
+        return None
+    return base, args
+
+
+def rewrite_generic_types(t: str, bases: Dict[str, object],
+                          on_instance: Optional[Callable[[str, List[str]], str]] = None) -> str:
+    """Rewrite `Base[A, B]` to the mangled instance name for known generics."""
+    if not t:
+        return t
+    i = 0
+    prefix = ""
+    while i < len(t) and t[i] in "?!":
+        prefix += t[i]
+        i += 1
+    rest = t[i:]
+    if rest.startswith("[]"):
+        return prefix + "[]" + rewrite_generic_types(rest[2:], bases, on_instance)
+    fixed = re.match(r"\[(\d+)\]", rest)
+    if fixed:
+        return (prefix + fixed.group(0)
+                + rewrite_generic_types(rest[fixed.end():], bases, on_instance))
+    if rest.startswith("map["):
+        parts = split_map_type(rest)
+        if parts:
+            key = rewrite_generic_types(parts[0], bases, on_instance)
+            value = rewrite_generic_types(parts[1], bases, on_instance)
+            return prefix + f"map[{key}]{value}"
+    match = _TYPE_NAME_AT.match(rest)
+    if not match:
+        return t
+    base = match.group(0)
+    j = match.end()
+    while j < len(rest) and rest[j] == ".":
+        more = _TYPE_NAME_AT.match(rest, j + 1)
+        if not more:
+            break
+        base += "." + more.group(0)
+        j = more.end()
+    parsed = type_args_at(rest, j)
+    if parsed is None:
+        return prefix + base + rewrite_generic_types(rest[j:], bases, on_instance)
+    args, after = parsed
+    args = [rewrite_generic_types(arg, bases, on_instance) for arg in args]
+    tail = rewrite_generic_types(rest[after:], bases, on_instance)
+    if base in bases:
+        name = (on_instance(base, args) if on_instance
+                else mangle_instance(base, args))
+        return prefix + name + tail
+    return prefix + f"{base}[{','.join(args)}]" + tail
+
+
+class GenericStructInstances:
+    """Turn `struct Name[T]` declarations into concrete structs on demand."""
+
+    def __init__(self, generic_structs: Dict[str, GenericStruct],
+                 structs: Dict[str, List[Tuple[str, str]]],
+                 field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
+                 methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+                 generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None) -> None:
+        self.generic_structs = generic_structs or {}
+        self.structs = structs
+        self.field_meta = field_meta
+        self.methods = methods
+        self.generic_methods = generic_methods or {}
+        self.instances: Dict[str, List[List[str]]] = {}
+        self.display: Dict[str, str] = {}
+
+    def resolve(self, t: str) -> str:
+        out = rewrite_generic_types(t, self.generic_structs, self.instantiate)
+        parts = generic_type_parts(out)
+        if parts and parts[0] not in self.generic_structs:
+            raise ValueError(msg("msg_generic_struct_unknown", name=parts[0]))
+        return out
+
+    def instantiate(self, base: str, targs: List[str]) -> str:
+        decl = self.generic_structs.get(base)
+        if decl is None:
+            return mangle_instance(base, targs)
+        if len(targs) != len(decl.tparams):
+            raise ValueError(msg("msg_generic_struct_arity", name=base,
+                                 want=len(decl.tparams), got=len(targs)))
+        mangled = mangle_instance(base, targs)
+        self.display[mangled] = f"{base}[{', '.join(targs)}]"
+        if mangled in self.structs:
+            return mangled
+        self.structs[mangled] = []
+        binds = dict(zip(decl.tparams, targs))
+        generated: List[Tuple[str, str]] = []
+        for fname, ftype in decl.fields:
+            generated.append((fname, self.resolve(subst_type(ftype, binds))))
+        self.structs[mangled] = generated
+        if self.field_meta is not None:
+            for fname, _ftype in decl.fields:
+                info = self.field_meta.get((base, fname))
+                if info is not None:
+                    self.field_meta[(mangled, fname)] = info
+        self.instances.setdefault(base, []).append(list(targs))
+        self.display[mangled] = f"{base}[{', '.join(targs)}]"
+        self.expand_methods(base, mangled, decl, targs)
+        return mangled
+
+    def expand_methods(self, base: str, mangled: str, decl: GenericStruct,
+                       targs: List[str]) -> None:
+        """Clone `fn (s Name[T]) ...` methods for one struct instance."""
+        if self.methods is None:
+            return
+        for (_base, mname), method in list(self.generic_methods.items()):
+            if method.struct.split("[", 1)[0] != base:
+                continue
+            parts = generic_type_parts(method.struct)
+            if parts is None:
+                continue
+            binds = dict(zip(parts[1], targs))
+            key = (mangled, mname)
+            if key in self.methods:
+                continue
+            self.methods[key] = MethodDecl(
+                mangled, mname, method.recv, method.mutable,
+                list(method.params),
+                [(p, self.resolve(subst_type(t, binds)))
+                 for p, t in method.param_types],
+                self.resolve(subst_type(method.ret, binds)),
+                [subst_node(stmt, binds) for stmt in method.body],
+                method.pointer, method.public, method.module)
 
 
 def unify_type(pattern: str, actual: str, tparams: List[str],
@@ -534,6 +742,8 @@ class Parser:
         self.type_aliases: Dict[str, str] = {}
         self.sum_types: Dict[str, List[str]] = {}
         self.generic_funcs: Dict[str, GenericFunc] = {}
+        self.generic_structs: Dict[str, GenericStruct] = {}
+        self.generic_methods: Dict[Tuple[str, str], MethodDecl] = {}
         self.current_tparams: List[str] = []
         self.pattern_depth = 0
         self.enums: Dict[str, List[Tuple[str, int]]] = {}
@@ -707,8 +917,7 @@ class Parser:
                 self.pos += 1
                 public = True
             if self.at("kw", "struct"):
-                self.parse_struct_decl()
-                name = next(reversed(self.structs))
+                name = self.parse_struct_decl()
                 self.decl_spans[("struct", name)] = (self.source_path, decl_pos)
                 if public:
                     self.pub_structs.add(name)
@@ -746,8 +955,7 @@ class Parser:
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
-                self.parse_method_decl(public)
-                key = next(reversed(self.methods))
+                key = self.parse_method_decl(public)
                 self.method_spans[key] = (self.source_path, decl_pos)
                 if public:
                     self.pub_methods.add(key)
@@ -884,7 +1092,7 @@ class Parser:
         self.take_p(")")
         return params, param_types
 
-    def parse_method_decl(self, public: bool = False) -> None:
+    def parse_method_decl(self, public: bool = False) -> Tuple[str, str]:
         """Parse `fn (p S) name(...) Ret { ... }` (C-only)."""
         self.take_p("(")
         mutable = False
@@ -907,6 +1115,16 @@ class Parser:
         if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
             rettype = self.parse_type()
         body = self.parse_block()
+        parts = generic_type_parts(stype)
+        if parts and parts[0] in self.generic_structs:
+            gkey = (parts[0], name)
+            if gkey in self.generic_methods:
+                raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
+            self.generic_methods[gkey] = MethodDecl(
+                stype, name, recv, mutable, params, param_types, rettype, body,
+                pointer, public, self.module
+            )
+            return gkey
         key = (stype, name)
         if key in self.methods:
             raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
@@ -914,6 +1132,7 @@ class Parser:
             stype, name, recv, mutable, params, param_types, rettype, body,
             pointer, public, self.module
         )
+        return key
 
     def parse_type(self) -> str:
         """Parse a type annotation used by functions, fields and zero values."""
@@ -943,6 +1162,19 @@ class Parser:
                 self.take_p("]")
                 val = self.parse_type()
                 return f"map[{key}]{val}"
+            if self.at("p", "["):
+                args: List[str] = []
+                self.pos += 1
+                while not self.at("p", "]"):
+                    args.append(self.parse_type())
+                    if self.at("p", ","):
+                        self.pos += 1
+                    elif not self.at("p", "]"):
+                        raise ValueError(msg("msg_generic_tparams"))
+                self.take_p("]")
+                if not args:
+                    raise ValueError(msg("msg_generic_tparams"))
+                return name + "[" + ",".join(args) + "]"
             return name
         raise ValueError(msg("msg_aot_expected", expected="type", got=repr(self.cur().val)))
 
@@ -963,6 +1195,9 @@ class Parser:
             return ("zero", TYPE_TAGS[ptype])
         if ptype in self.enums:
             return ("enumval", ptype, self.enums[ptype][0][0])
+        parts = generic_type_parts(ptype)
+        if parts and parts[0] in self.generic_structs:
+            return ("structlit", ptype, [])
         if ptype in self.structs:
             return ("structlit", ptype, [])
         if ptype in self.interfaces:
@@ -973,12 +1208,17 @@ class Parser:
             raise ValueError(msg("msg_generic_zero", type=ptype))
         raise ValueError(msg("msg_aot_fieldtype", type=ptype))
 
-    def parse_struct_decl(self) -> None:
+    def parse_struct_decl(self) -> str:
         self.take("kw", "struct")
         name = str(self.take("id").val)
-        if name in self.structs:
+        if name in self.structs or name in self.generic_structs:
             raise ValueError(msg("msg_c_dup_struct", name=name))
+        tparams: List[str] = []
+        if self.at("p", "["):
+            tparams = self.parse_type_params()
         self.take_p("{")
+        saved_tparams = self.current_tparams
+        self.current_tparams = tparams
         fields: List[Tuple[str, str]] = []
         seen: set = set()
         group_public = False
@@ -1043,7 +1283,13 @@ class Parser:
             if self.at("p", ","):
                 self.pos += 1
         self.take_p("}")
-        self.structs[name] = fields
+        self.current_tparams = saved_tparams
+        if tparams:
+            self.generic_structs[name] = GenericStruct(
+                name, tparams, fields, self.module)
+        else:
+            self.structs[name] = fields
+        return name
 
     def parse_interface_decl(self, public: bool = False) -> None:
         """Parse `interface Name { method(params) Ret ... }` (C-only)."""
@@ -1348,6 +1594,38 @@ class Parser:
                 return base + "." + str(node[2])
         return ""
 
+    def generic_struct_literal(self, node: list) -> str:
+        """Detect `Name[T]{...}` and return the instantiated type text.
+
+        Only capitalised names are considered, so `if slots[i] {` keeps
+        parsing as an index expression followed by a block.
+        """
+        if node[0] != "var" and node[0] != "field":
+            return ""
+        base = self.expr_type_name(node)
+        if not base:
+            return ""
+        if not base.rsplit(".", 1)[-1][:1].isupper():
+            return ""
+        save = self.pos
+        try:
+            self.take_p("[")
+            args: List[str] = []
+            while not self.at("p", "]"):
+                args.append(self.parse_type())
+                if self.at("p", ","):
+                    self.pos += 1
+                elif not self.at("p", "]"):
+                    raise ValueError(msg("msg_generic_tparams"))
+            self.take_p("]")
+        except ValueError:
+            self.pos = save
+            return ""
+        if not args or not self.at("p", "{"):
+            self.pos = save
+            return ""
+        return base + "[" + ",".join(args) + "]"
+
     def parse_postfix(self) -> list:
         node = self.parse_primary()
         while True:
@@ -1386,6 +1664,10 @@ class Parser:
                 else:
                     node = ("field", node, name)
             elif self.at("p", "["):
+                generic = self.generic_struct_literal(node)
+                if generic:
+                    node = ("var", generic)
+                    continue
                 self.pos += 1
                 if self.at("p", ".."):
                     self.pos += 1

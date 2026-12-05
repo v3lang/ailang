@@ -53,6 +53,8 @@ class LoadedProgram:
     includes: List[str] = field(default_factory=list)
     sum_types: Dict[str, List[str]] = field(default_factory=dict)
     generic_funcs: Dict[str, vc.GenericFunc] = field(default_factory=dict)
+    generic_structs: Dict[str, vc.GenericStruct] = field(default_factory=dict)
+    generic_methods: Dict[Tuple[str, str], vc.MethodDecl] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -241,6 +243,7 @@ class Loader:
                 funcs.update(parsed.funcs)
                 funcs.update(parsed.parser.generic_funcs)
                 structs.update(parsed.parser.structs)
+                structs.update(parsed.parser.generic_structs)
                 enums.update(parsed.parser.enums)
                 types.update(parsed.parser.type_aliases)
                 types.update(parsed.parser.sum_types)
@@ -278,6 +281,8 @@ class Loader:
         aliases_all: Dict[str, str] = {}
         sum_types_all: Dict[str, List[str]] = {}
         generics_all: Dict[str, vc.GenericFunc] = {}
+        generic_structs_all: Dict[str, vc.GenericStruct] = {}
+        generic_methods_all: Dict[Tuple[str, str], vc.MethodDecl] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
         interfaces_all: Dict[str, vc.InterfaceDecl] = {}
         field_meta_all: Dict[Tuple[str, str], vc.FieldMeta] = {}
@@ -419,6 +424,27 @@ class Loader:
                     span = parsed.parser.decl_spans.get(("struct", sname))
                     if span:
                         decl_spans_all[("struct", qname)] = span
+                for gsname, gstruct in parsed.parser.generic_structs.items():
+                    qname = self._qualify(module, gsname)
+                    if qname in generic_structs_all or qname in structs_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    generic_structs_all[qname] = vc.GenericStruct(
+                        qname,
+                        list(gstruct.tparams),
+                        [(fname, resolver.type_name(ftype))
+                         for fname, ftype in gstruct.fields],
+                        gstruct.public,
+                        module,
+                    )
+                    for fname, _ftype in gstruct.fields:
+                        meta = parsed.parser.field_meta.get((gsname, fname))
+                        if meta is not None:
+                            field_meta_all[(qname, fname)] = vc.FieldMeta(
+                                meta.public, meta.mutable, meta.embed, module)
+                    span = parsed.parser.decl_spans.get(("struct", gsname))
+                    if span:
+                        decl_spans_all[("struct", qname)] = span
                 for key, method in parsed.parser.methods.items():
                     stype, mname = key
                     qstruct = resolver.type_name(stype)
@@ -445,6 +471,28 @@ class Loader:
                         method.public,
                         module,
                     )
+                for key, method in parsed.parser.generic_methods.items():
+                    gbase, mname = key
+                    qstruct = resolver.type_name(method.struct)
+                    qkey = (qstruct, mname)
+                    if qkey in generic_methods_all or qkey in methods_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl",
+                                                name=f"{qstruct}.{mname}",
+                                                module=module))
+                    span = parsed.parser.method_spans.get(key)
+                    if span:
+                        method_spans_all[qkey] = span
+                        decl_spans_all[("method", f"{qstruct}.{mname}")] = span
+                    generic_methods_all[qkey] = vc.MethodDecl(
+                        qstruct, mname, method.recv, method.mutable,
+                        method.params,
+                        [(p, resolver.type_name(t)) for p, t in method.param_types],
+                        resolver.type_name(method.ret),
+                        resolver.expr(method.body),
+                        method.pointer,
+                        method.public,
+                        module,
+                    )
         return LoadedProgram(funcs_all, structs_all, params_all, returns_all,
                              methods_all, self.modules["main"].files[0].parser.module,
                              sorted(self.modules), consts_all, aliases_all,
@@ -453,7 +501,9 @@ class Loader:
                              imports_all, used_imports_all, interfaces_all,
                              field_meta_all, includes=includes_all,
                              sum_types=sum_types_all,
-                             generic_funcs=generics_all)
+                             generic_funcs=generics_all,
+                             generic_structs=generic_structs_all,
+                             generic_methods=generic_methods_all)
 
 
 class Resolver:
@@ -517,6 +567,17 @@ class Resolver:
         mapped = _split_map_type(t)
         if mapped:
             return f"map[{self.type_name(mapped[0])}]{self.type_name(mapped[1])}"
+        args_at = -1
+        for i, ch in enumerate(t):
+            if ch == "[":
+                args_at = i
+                break
+        if args_at > 0:
+            parsed_args = vc.type_args_at(t, args_at)
+            if parsed_args is not None and parsed_args[1] == len(t):
+                base = self.type_name(t[:args_at])
+                args = ",".join(self.type_name(arg) for arg in parsed_args[0])
+                return f"{base}[{args}]"
         if "." in t:
             if t.startswith(self.module + "."):
                 leaf = t[len(self.module) + 1:]

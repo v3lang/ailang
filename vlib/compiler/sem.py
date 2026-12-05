@@ -23,7 +23,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from front import (TYPE_TAGS, FieldMeta, GenericFunc, MethodDecl,
+from front import (TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
+                   GenericStructInstances, MethodDecl,
                    array_elem_type, fixed_array_parts, mangle_instance,
                    msg as _catalog, resolve_type, subst_node, subst_type,
                    unify_type)
@@ -209,16 +210,23 @@ class Analyzer:
         field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
         sum_types: Optional[Dict[str, List[str]]] = None,
         generic_funcs: Optional[Dict[str, GenericFunc]] = None,
+        generic_structs: Optional[Dict[str, GenericStruct]] = None,
+        generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
     ) -> None:
         self.funcs = funcs
         self.param_types = param_types if param_types is not None else {}
         self.ret_types = ret_types if ret_types is not None else {}
         self.generics = generic_funcs or {}
+        self.generic_structs = generic_structs or {}
         self.instances: Dict[Tuple[str, Tuple[str, ...]], str] = {}
         self.pending: List[str] = []
         self.instance_module: Dict[str, str] = {}
         self.structs = structs
-        self.methods = methods or {}
+        self.methods = methods if methods is not None else {}
+        self.generic_methods = generic_methods or {}
+        self.struct_instances = GenericStructInstances(
+            self.generic_structs, structs, field_meta, self.methods,
+            self.generic_methods)
         self.interfaces = interfaces or {}
         self.field_meta = field_meta
         self.const_exprs = const_exprs or {}
@@ -228,7 +236,7 @@ class Analyzer:
         for name, variants in (sum_types or {}).items():
             self.sum_types[name] = [self.norm(variant) for variant in variants]
         self.const_types: Dict[str, str] = {}
-        for name, fields in self.structs.items():
+        for name, fields in list(self.structs.items()):
             self.structs[name] = [(fname, self.norm(ftype)) for fname, ftype in fields]
         self.sigs: Dict[str, FnSig] = {}
         for name, (params, _body) in funcs.items():
@@ -259,7 +267,10 @@ class Analyzer:
         self.exhaustive_matches: set = set()
 
     def norm(self, t: str) -> str:
-        return resolve_type(t, self.aliases)
+        return self.struct_instances.resolve(resolve_type(t, self.aliases))
+
+    def pretty(self, t: str) -> str:
+        return self.struct_instances.display.get(t, t)
 
     # struct field metadata -----------------------------------------
     def field_info(self, parent: str, field: str) -> FieldMeta:
@@ -443,7 +454,7 @@ class Analyzer:
             self.at(self.func_spans.get(name))
             for pname, ptype in sig.params:
                 self.norm(ptype)
-        for method in self.methods.values():
+        for method in list(self.methods.values()):
             self.at(self.method_spans.get((method.struct, method.name)))
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
@@ -453,24 +464,34 @@ class Analyzer:
             self.check_one_function(name)
         while self.pending:
             self.check_one_function(self.pending.pop(0))
-        for method in self.methods.values():
-            self.at(self.method_spans.get((method.struct, method.name)))
-            self.func_pos = self.current_pos
-            self.ret_type = self.norm(method.ret)
-            self.current_module = method.module or (
-                method.struct.rsplit(".", 1)[0] if "." in method.struct else "main")
-            self.loop_depth = 0
-            self.scopes = []
-            self.push()
-            self.declare(method.recv, self.norm(method.struct),
-                         method.mutable or method.pointer, self.current_pos,
-                         warn=False)
-            for pname, ptype in method.param_types:
-                self.declare(pname, self.norm(ptype), False,
-                             self.current_pos, warn=False)
-            self.stmts(method.body)
-            self.require_return(method.body, self.ret_type)
-            self.pop()
+        checked_methods: set = set()
+        while True:
+            todo = [key for key in list(self.methods) if key not in checked_methods]
+            if not todo:
+                break
+            for key in todo:
+                checked_methods.add(key)
+                self.check_one_method(self.methods[key])
+
+    def check_one_method(self, method: MethodDecl) -> None:
+        """Check one method body; generic-struct copies run via the worklist."""
+        self.at(self.method_spans.get((method.struct, method.name)))
+        self.func_pos = self.current_pos
+        self.ret_type = self.norm(method.ret)
+        self.current_module = method.module or (
+            method.struct.rsplit(".", 1)[0] if "." in method.struct else "main")
+        self.loop_depth = 0
+        self.scopes = []
+        self.push()
+        self.declare(method.recv, self.norm(method.struct),
+                     method.mutable or method.pointer, self.current_pos,
+                     warn=False)
+        for pname, ptype in method.param_types:
+            self.declare(pname, self.norm(ptype), False,
+                         self.current_pos, warn=False)
+        self.stmts(method.body)
+        self.require_return(method.body, self.ret_type)
+        self.pop()
 
     def check_one_function(self, name: str) -> None:
         """Check one function body; generic instances run via the worklist."""
@@ -1396,7 +1417,10 @@ class Analyzer:
                                           module=info.module))
                 vtype = self.expr_type(value)
                 if not self.compatible(fields[fname], vtype):
-                    raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
+                    raise ValueError(_msg("msg_sem_field_type",
+                                          struct=self.pretty(sid), field=fname,
+                                          expected=self.pretty(fields[fname]),
+                                          actual=vtype))
             return sid
         if kind == "positionalstructlit":
             sid = self.norm(str(node[1]))
@@ -1415,8 +1439,9 @@ class Analyzer:
                                           module=info.module))
                 vtype = self.expr_type(value)
                 if not self.compatible(ftype, vtype):
-                    raise ValueError(_msg("msg_sem_field_type", struct=sid,
-                                          field=fname, expected=ftype,
+                    raise ValueError(_msg("msg_sem_field_type",
+                                          struct=self.pretty(sid),
+                                          field=fname, expected=self.pretty(ftype),
                                           actual=vtype))
             return sid
         if kind == "zeroiface":
@@ -1567,6 +1592,10 @@ class Analyzer:
         if kind == "push":
             base = self.expr_type(node[1])
             value = self.expr_type(node[2])
+            if base in self.structs and (base, "push") in self.methods:
+                method = self.methods[(base, "push")]
+                self.check_method_args(base, "push", method, [node[2]])
+                return self.norm(method.ret)
             if fixed_array_parts(base) is not None:
                 raise ValueError(_msg("msg_sem_fixed_append", type=base))
             if not base.startswith("[]"):
@@ -1798,11 +1827,14 @@ def check_program(
     field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
     sum_types: Optional[Dict[str, List[str]]] = None,
     generic_funcs: Optional[Dict[str, GenericFunc]] = None,
+    generic_structs: Optional[Dict[str, GenericStruct]] = None,
+    generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
                         imports, used_imports, interfaces, field_meta,
-                        sum_types, generic_funcs)
+                        sum_types, generic_funcs, generic_structs,
+                        generic_methods)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

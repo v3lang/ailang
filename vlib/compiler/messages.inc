@@ -425,6 +425,10 @@ msg_generic_infer: .asciz "cannot infer type parameter `{name}` of `{fn}`"
 msg_generic_not_fn: .asciz "`{name}` is not a generic function"
 .globl msg_generic_zero
 msg_generic_zero: .asciz "generic type parameter `{type}` cannot be zero-initialised here"
+.globl msg_generic_struct_arity
+msg_generic_struct_arity: .asciz "struct `{name}` expects {want} type argument(s), got {got}"
+.globl msg_generic_struct_unknown
+msg_generic_struct_unknown: .asciz "unknown generic struct `{name}`"
 .globl msg_c_dup_var
 msg_c_dup_var:     .asciz "duplicate variable `{name}`"
 .globl msg_c_unknown_var

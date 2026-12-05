@@ -23,7 +23,8 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from front import (TYPE_TAGS, FieldMeta, GenericFunc, InterfaceDecl,
+from front import (TYPE_SLOTS, TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
+                   GenericStructInstances, InterfaceDecl,
                    InterfaceMethod, MethodDecl,
                    Parser, array_elem_type, fixed_array_parts, format_diagnostic,
                    format_position, lex, mangle_instance, msg, resolve_type,
@@ -72,11 +73,19 @@ class CGen:
                  field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
                  includes: Optional[List[str]] = None,
                  sum_types: Optional[Dict[str, List[str]]] = None,
-                 generics: Optional[Dict[str, GenericFunc]] = None) -> None:
+                 generics: Optional[Dict[str, GenericFunc]] = None,
+                 generic_structs: Optional[Dict[str, GenericStruct]] = None,
+                 generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None) -> None:
         self.funcs = funcs
         self.generics = generics or {}
+        self.generic_structs = generic_structs or {}
+        self.generic_methods = generic_methods or {}
+        self.struct_instances = GenericStructInstances(
+            self.generic_structs, structs, field_meta, methods,
+            self.generic_methods)
         self.includes = list(includes or [])
         self.aliases = type_aliases or {}
+        self.prescan_types(funcs, methods)
         self.enums = enums or {}
         self.interfaces = interfaces or {}
         self.field_meta = field_meta
@@ -91,7 +100,7 @@ class CGen:
                             for name, t in (const_types or {}).items()}
         self.struct_defs = {
             name: [(fname, self.norm(ftype)) for fname, ftype in fields]
-            for name, fields in structs.items()
+            for name, fields in list(structs.items())
         }
         self.source_path = source_path
         self.methods = methods or {}
@@ -117,7 +126,41 @@ class CGen:
         self.func_defers: List[list] = []
 
     def norm(self, t: str) -> str:
-        return resolve_type(t, self.aliases)
+        return self.struct_instances.resolve(resolve_type(t, self.aliases))
+
+    def prescan_types(self, funcs: Dict[str, Tuple[List[str], list]],
+                      methods: Optional[Dict[Tuple[str, str], MethodDecl]]) -> None:
+        """Resolve every type annotation before struct definitions are emitted."""
+        for _params, body in list(funcs.values()):
+            self.walk_type_slots(body)
+        for method in list((methods or {}).values()):
+            for _pname, ptype in method.param_types:
+                self.norm(ptype)
+            self.norm(method.ret)
+            self.walk_type_slots(method.body)
+
+    def walk_type_slots(self, node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                self.walk_type_slots(item)
+            return
+        if not isinstance(node, tuple) or not node:
+            return
+        slots = TYPE_SLOTS.get(str(node[0]), ())
+        for index in range(1, len(node)):
+            value = node[index]
+            if index in slots:
+                if isinstance(value, str):
+                    self.norm(value)
+                    continue
+                if isinstance(value, list):
+                    for item in value:
+                        if isinstance(item, str):
+                            self.norm(item)
+                        else:
+                            self.walk_type_slots(item)
+                    continue
+            self.walk_type_slots(value)
 
     # ---------------------------------------------------------------- utils
     def emit(self, line: str = "") -> None:
@@ -708,6 +751,8 @@ class CGen:
             return self.field_get(node)
         if kind == "push":
             base_type = self.type_of(node[1])
+            if base_type in self.struct_defs and (base_type, "push") in self.methods:
+                return self.method_call(("methodcall", node[1], "push", [node[2]]))
             elem = base_type[2:] if base_type.startswith("[]") else ""
             return f"v_arr_pushv({self.expr(node[1])}, {self.value_for(elem, node[2])})"
         if kind == "methodcall":
@@ -1787,7 +1832,8 @@ class CGen:
             if name not in self.auto_str:
                 continue
             sid = self.struct_ids[name]
-            empty = f"{name}{{}}"
+            label_name = self.struct_instances.display.get(name, name)
+            empty = f"{label_name}{{}}"
             self.emit(f"Value v_auto_str_{sid}(Value v) {{")
             self.indent += 1
             self.emit(f"S_{sid} *p = (S_{sid} *)v.u.p;")
@@ -1797,7 +1843,7 @@ class CGen:
                 self.indent -= 1
                 self.emit("}")
                 continue
-            self.emit(f"Value out = v_str({self.c_string(name + '{')});")
+            self.emit(f"Value out = v_str({self.c_string(label_name + '{')});")
             for index, (fname, ftype) in enumerate(fields):
                 label = f"{fname}: "
                 if index:
@@ -2036,6 +2082,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         enums = loaded.enums
         sum_types = loaded.sum_types
         generic_funcs = loaded.generic_funcs
+        generic_structs = loaded.generic_structs
+        generic_methods = loaded.generic_methods
         spans = loaded.spans
         sources = loaded.sources
         func_spans = loaded.func_spans
@@ -2058,6 +2106,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         enums = parser.enums
         sum_types = parser.sum_types
         generic_funcs = parser.generic_funcs
+        generic_structs = parser.generic_structs
+        generic_methods = parser.generic_methods
         spans = parser.spans
         sources = {source_name: src}
         func_spans = parser.func_spans
@@ -2079,7 +2129,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
         decl_spans, imports, used_imports, interfaces, field_meta, sum_types,
-        generic_funcs)
+        generic_funcs, generic_structs, generic_methods)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -2089,7 +2139,9 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
                 func_params, func_returns, const_exprs, const_types,
                 type_aliases, enums, interfaces, field_meta,
                 includes=includes, sum_types=sum_types,
-                generics=generic_funcs).program()
+                generics=generic_funcs,
+                generic_structs=generic_structs,
+                generic_methods=generic_methods).program()
 
 
 def main() -> int:

@@ -3,7 +3,7 @@
 状态：v0.2.2 工作树，2026-12-06。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
-最小标准库、共享 `front.py`、`?T` 分支收窄、sum type 与泛型函数已落地；同名重载仍留待解冻批次。
+最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数与泛型结构体已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -34,7 +34,8 @@
 | sum type `type X = A | B`（构造、`is`/`as`、`match` 收窄与穷尽检查、跨模块 `pub type`） | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型函数 `fn f[T](x T) T`（推断、显式实参、单态化、`?T`/`[]T`/`map[K]V`、跨模块 `pub fn`） | 否 | 是 | 否 | 否 | `c-only` |
 | 共享前端 `front.py`（lexer/parser/AST/span，C 后端与 `vc.py` 共用） | 否 | 是 | 是（经 `vc.py` 导入） | 否 | `front` |
-| 泛型结构体 / 泛型方法 / 泛型约束 | 否 | 否 | 否 | 否 | 未实现 |
+| 泛型结构体 `struct Name[T]`（`Name[int]` 注解/字面量、字段替换、泛型方法、零值、跨模块 `pub struct`） | 否 | 是 | 否 | 否 | `c-only` |
+| 泛型约束（`[T: IComparable]` 一类） | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -72,7 +73,7 @@
 - 接口方法签名、具体结构体是否实现接口、接口声明不能使用 `mut`/`&S` 接收者。
 
 未知类型用空字符串表示，不参与报错；数值类型之间允许隐式兼容。这里不是完整的
-V 类型系统：没有泛型、sum type、完整表达式推导和控制流分析。
+V 类型系统：没有泛型约束检查、完整表达式推导和控制流分析。
 
 ### map
 
@@ -330,10 +331,54 @@ fn main() {
 - 泛型函数可以返回 `?T`，也可以在函数体里用 `or { ... }`、字符串插值或调用别的
   泛型函数；`pub fn` 泛型函数可跨模块使用（`shapes.max_of(3, 9)`），实例名带模块
   前缀（`shapes.max_of__int`）。
-- 局限：泛型结构体（`struct Stack<T>`）、泛型方法与泛型约束尚未实现；泛型体内
-  不能用类型参数做零值声明（`mut x T`），解析期报
+- 局限：没有泛型约束；泛型体内不能用类型参数做零值声明（`mut x T`），解析期报
   ``generic type parameter `T` cannot be zero-initialised here``；泛型函数不能取为
   函数值（函数类型本身也未落地）。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### 泛型结构体
+
+```v
+struct Stack[T] {
+pub mut:
+	items []T
+}
+
+fn (mut s Stack[T]) push(v T) {
+	s.items << v
+}
+
+fn (s Stack[T]) size() int {
+	return s.items.len
+}
+
+fn main() {
+	mut s := Stack[int]{}
+	s.push(1)
+	println(s.size())                 // 1
+	b := Box[Pair[string]]{inner: Pair[string]{'k', 'v'}}
+	println(b.inner.a)                // k
+}
+```
+
+- 声明写 `struct Name[T]`，字段类型里的 `T` 在实例化时替换；标注与字面量都用
+  `Name[int]` / `Name[int]{...}`，**只支持方括号**（`Pair<int>{}` 不解析）。
+- 与函数泛型同一条单态化路线：`struct Pair[T]` 本身不产生真实类型，语义检查按
+  `(base, targs)` 生成一个普通具体结构体，名字由 `mangle_instance` 给出
+  （`Pair__int`、`Box__Pair__string`）；同一组合只生成一次，递归引用有占位保护。
+- 字面量支持字段名、位置式（`Pair[int]{1, 2}`）与零值（`Pair[int]{}`）；类型可用于
+  变量、参数、返回、字段、数组元素（`[]Pair[int]`）、`map` 值
+  （`map[string]Pair[int]`）与嵌套泛型（`Box[Pair[string]]`）。
+- 泛型方法 `fn (s Stack[T]) push(v T)` 随实例化展开成 `Stack__int` 的方法；`mut`
+  接收者、方法值、`fn new_stack[T]() Stack[T]` 返回泛型结构体均已支持。
+- 跨模块：`pub struct Pair[T]` 与 `pub fn (p Pair[T]) first()` 实例化后按
+  `shapes.Pair__int` 合并，`shapes.pair(3, 4)` 的推断结果能直接当 `shapes.Pair[int]` 用。
+- 诊断：实参个数不符报 ``struct `Pair` expects 1 type argument(s), got 2``，未知泛型
+  结构体报 ``unknown generic struct `Nope```，字段类型错误报
+  ``field Pair[int].b expects int, got string``——文案里的类型名还原成 `Pair[int]`，
+  不暴露 mangled 名。
+- 局限：没有约束检查（字段运算按替换后的具体类型报错）；结构体打印为单行
+  `Pair[int]{a: 1}`，官方 V 是多行；泛型结构体还不能作为接口实现者按实例分派。
 - 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### `defer` 与 `assert`
@@ -454,7 +499,8 @@ pub fn sqrt(x f64) f64 {
 
 ### 标准库 `vlib`
 
-首批标准库只依赖现有语言能力；因为编译器还没有泛型，容器函数按具体元素类型提供。
+首批标准库只依赖现有语言能力；当时编译器还没有泛型，容器函数按具体元素类型提供，
+泛型落地后可以逐步改成 `pub fn` 泛型。
 
 | 模块 | API |
 |------|-----|
@@ -575,7 +621,7 @@ fn main() {
   冲突，暂不可用。赋值目标不是变量/字段/下标（如 `p.scaled(2).x = 9`）会报错。
   自动 `str/new/del` 可被同名显式方法覆盖，但不是多签名重载。结构体 `==` / `!=` /
   `<` / `<=` / `>` / `>=` 暂不支持，编译期报 `struct ... does not support ... comparison`，
-  需要逐字段比较；泛型结构体与字段级 `__global` 尚未实现。
+  需要逐字段比较；字段级 `__global` 尚未实现。
 - 解释器、Legacy AOT 和 `vgen` 遇到方法声明会显式失败：Legacy 报
   `struct methods are C-only; use the C backend`，其余端报语法/节点不支持，不会静默
   忽略方法。
@@ -694,14 +740,14 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 198 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 16 |
+| `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 201 | 52 个成功用例各跑优化开关；97 个诊断/告警用例；Windows TCC 201/201 |
-| `make test-modules` | 65 | 23 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 65/65 |
+| `make test-c-only` | 201 | 54 个成功用例各跑优化开关；100 个诊断/告警用例；Windows TCC 208/208 |
+| `make test-modules` | 65 | 24 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 67/67 |
 | `make test-conformance` | 16 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 201 + 65 + 16 = 494` 项；`tests/` 下共 289 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 208 + 67 + 17 = 504` 项；`tests/` 下共 297 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。Linux TCC 模块仍待复跑。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
@@ -712,10 +758,10 @@ fn main() {
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
 差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
 `--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
-可显式指定 Linux 系统 GCC。当前 16 例，
+可显式指定 Linux 系统 GCC。当前 17 例，
 覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
 接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄、sum type
-与泛型函数；
+与泛型函数、泛型结构体；
 已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
@@ -737,15 +783,20 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 `?int` / `!int` 返回、`error('msg')`、`?` / `!` 传播与单表达式 `or {}` 的成功/失败
 分支，`diag_opt_*.v/.err` 锁定可选参数/字段、传播前缀、回退类型与普通函数返回
 错误；`generics/generic_infer.v`、`generic_explicit.v`、`generic_struct.v`、
-`generic_chain.v` 覆盖推断/显式实参/复合类型/泛型调泛型，`generics/diag_generic_*.v/.err`
-锁定实参个数、推断失败、实参冲突、非泛型名与类型参数重复、泛型体内零值声明；
+`generic_chain.v` 覆盖推断/显式实参/复合类型/泛型调泛型；
+`generics/struct_generic.v` 覆盖 `Pair[int]`/`Pair[string]` 字面量、位置式、零值、
+嵌套 `Box[T]`、`[]Pair[int]` 与 `map[string]Pair[int]`，`struct_generic_method.v`
+覆盖 `Stack[T]` 的 `push`/`size`/`top` 与 `new_stack[T]`；`generics/diag_generic_*.v/.err`
+锁定实参个数、推断失败、实参冲突、非泛型名与类型参数重复、泛型体内零值声明，
+`diag_struct_arity/unknown/field_type` 锁定泛型结构体的实参个数、未知泛型与字段类型；
 `diag_*.v/.err` 锁定语义诊断文本。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
 `str`、限定类型数组、跨文件结构体、传递导入、零值结构体、`pub const/type/enum` 与
 `module_fields` 的跨模块字段可见性/嵌入/方法提升、`module_sum` 的跨模块 sum type
-与 `module_generic` 的 `pub fn` 泛型推断/显式实例化；新增 `vlib_math` / `vlib_strings` /
+与 `module_generic` 的 `pub fn` 泛型推断/显式实例化、`module_generic_struct` 的跨模块
+`pub struct Pair[T]`/`Stack[T]` 与泛型方法；新增 `vlib_math` / `vlib_strings` /
 `vlib_arrays` / `vlib_os` 四个标准库用例和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、
