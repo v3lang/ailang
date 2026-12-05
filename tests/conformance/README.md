@@ -44,7 +44,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 `make test` 调用 `--golden-only`，因此不要求安装官方 V；`make test-conformance`
 可单独重跑。
 
-## 当前用例（14）
+## 当前用例（15）
 
 | 用例 | 覆盖点 |
 |---|---|
@@ -62,6 +62,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 | `nested_containers.v` | `map` 套数组、数组套 `map` |
 | `front_syntax.v` | 注释、十六进制、优先级、转义、raw string、`${expr}` 插值 |
 | `typecheck_flow.v` | 函数签名/赋值兼容、接口实现、`?T` 的 `none` 返回与分支收窄 |
+| `sum_types.v` | `type X = A \| B` 声明、`X(V{...})` 构造、`is`、`as`、`match` 收窄、内建标量成员、位置式结构体字面量 |
 
 ## golden 更新规则
 
@@ -89,8 +90,20 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
   `print(i)` + `print(' ')`，避免把插值写法差异当成回归。
 - `mut total int = 0`：官方 0.5.2 要求推断式 `mut total := 0`；vlang 接受显式类型。
   用例统一用推断式。
-- `Dog{"Rex"}`：官方 0.5.2 不接受无名位置字段；vlang 接受。用例统一用
-  `Dog{name: "Rex"}`。
+- 位置式结构体字面量（`Dog{"Rex"}` / `Pos{1, 2}`）：**两边都接受**（vlang 在批次 D
+  补齐），但 `sum_types.v` 只覆盖 `Pos{1, 2}` 这类多字段形式，单字段位置式仍统一写成
+  `Dog{name: "Rex"}`，避免不同 V 版本行为差异影响 golden。
+
+## sum type 的已知输出差异
+
+`cases/sum_types.v` 只打印 `is`/`as`/`match` 的**判定结果**，不打印 sum 值本身：
+
+- 官方 V 0.5.2 打印 struct 成员为多行 `Expr(Num{\n    v: 7\n})`，字符串成员带引号
+  （`Any('two')`）；vlang 打印单行 `Any(two)` / `Any(1)`，字符串成员不带引号。
+- 官方接受 `type X = A`（单成员）作为类型别名；vlang 行为一致，故用例不覆盖单成员
+  sum 的构造。
+- vlang 只支持裸变量主体的分支收窄，`t.first is Num` 可以判断但不能在分支内取字段；
+  用例的收窄一律作用在参数或局部变量上。
 
 后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
 生成对应用例。

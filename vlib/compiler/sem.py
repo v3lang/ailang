@@ -205,6 +205,7 @@ class Analyzer:
         used_imports: Optional[set] = None,
         interfaces: Optional[Dict[str, object]] = None,
         field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
+        sum_types: Optional[Dict[str, List[str]]] = None,
     ) -> None:
         self.funcs = funcs
         self.structs = structs
@@ -214,6 +215,9 @@ class Analyzer:
         self.const_exprs = const_exprs or {}
         self.aliases = type_aliases or {}
         self.enums = enums or {}
+        self.sum_types: Dict[str, List[str]] = {}
+        for name, variants in (sum_types or {}).items():
+            self.sum_types[name] = [self.norm(variant) for variant in variants]
         self.const_types: Dict[str, str] = {}
         for name, fields in self.structs.items():
             self.structs[name] = [(fname, self.norm(ftype)) for fname, ftype in fields]
@@ -243,6 +247,7 @@ class Analyzer:
         self.imports = imports or []
         self.used_imports = used_imports or set()
         self.warnings: List[Tuple[Optional[Tuple[str, int]], str]] = []
+        self.exhaustive_matches: set = set()
 
     def norm(self, t: str) -> str:
         return resolve_type(t, self.aliases)
@@ -477,7 +482,8 @@ class Analyzer:
             return True
         if t[0] in "?!":
             return self._type_exists(t[1:])
-        if t in TYPE_TAGS or t in self.structs or t in self.interfaces or t in self.enums:
+        if (t in TYPE_TAGS or t in self.structs or t in self.interfaces
+                or t in self.enums or t in self.sum_types):
             return True
         if t.startswith("[]"):
             return self._type_exists(t[2:])
@@ -496,6 +502,11 @@ class Analyzer:
             resolved = self.norm(name)
             if not self._type_exists(resolved):
                 raise ValueError(_msg("msg_type_unknown", alias=name, name=target))
+        for name, variants in self.sum_types.items():
+            self.at(self.decl_spans.get(("type", name)))
+            for variant in variants:
+                if not self._type_exists(variant):
+                    raise ValueError(_msg("msg_type_unknown", alias=name, name=variant))
 
     def _const_refs(self, node: object, out: List[str]) -> None:
         if isinstance(node, list):
@@ -561,8 +572,7 @@ class Analyzer:
         for st in body:
             self.stmt(st)
 
-    @staticmethod
-    def _block_terminates(body: list) -> bool:
+    def _block_terminates(self, body: list) -> bool:
         if not body:
             return False
         last = body[-1]
@@ -570,20 +580,26 @@ class Analyzer:
         if kind == "return":
             return True
         if kind == "block":
-            return Analyzer._block_terminates(last[1])
+            return self._block_terminates(last[1])
         if kind == "if":
             other = last[3]
             return (other is not None
-                    and Analyzer._block_terminates(last[2])
-                    and Analyzer._block_terminates(
+                    and self._block_terminates(last[2])
+                    and self._block_terminates(
                         other[1] if other[0] == "block" else [other]))
         if kind == "matchstmt":
             branches = last[2]
-            if not any(branch[1] is None for branch in branches):
+            if not self._match_covers_all(last[1], branches):
                 return False
-            return all(Analyzer._block_terminates(branch[2])
+            return all(self._block_terminates(branch[2])
                        for branch in branches)
         return False
+
+    def _match_covers_all(self, subject: Node, branches: list) -> bool:
+        """True when a match has an `else` or covers every enum/sum member."""
+        if any(branch[1] is None for branch in branches):
+            return True
+        return id(branches) in self.exhaustive_matches
 
     def require_return(self, body: list, ret: str) -> None:
         if ret and ret != "void" and not self._block_terminates(body):
@@ -603,6 +619,13 @@ class Analyzer:
         # A struct may be used where a string is expected; CGen applies the
         # same explicit-or-auto `.str()` fallback as print/str/string contexts.
         expected, actual = self.norm(expected), self.norm(actual)
+        # An untyped zero value (`mut x T` without initializer) fits any type.
+        if not _known(expected) or not _known(actual):
+            return True
+        if expected in self.sum_types:
+            return actual == expected or actual in self.sum_types[expected]
+        if actual in self.sum_types:
+            return expected == actual
         if expected == "string" and actual in self.structs:
             return True
         if expected in self.interfaces:
@@ -642,6 +665,8 @@ class Analyzer:
             return f"{self._pattern_text(node[1])}...{self._pattern_text(node[2])}"
         if node[0] == "enumval":
             return f"{node[1]}.{node[2]}"
+        if node[0] == "field" and node[1][0] == "var":
+            return f"{node[1][1]}.{node[2]}"
         if node[0] == "str":
             return repr(node[1])
         if node[0] == "bool":
@@ -672,7 +697,30 @@ class Analyzer:
             return True
         return any(self._has_call(item) for item in node[1:])
 
+    def module_type(self, name: str) -> str:
+        """Qualify a locally declared type name with the current module."""
+        if not name or "." in name or name in TYPE_TAGS:
+            return name
+        return name if self.current_module == "main" else f"{self.current_module}.{name}"
+
+    def _sum_variant(self, pattern: Node) -> str:
+        """Qualified member name for a sum match pattern; '' if not a type."""
+        if pattern[0] == "var":
+            return self.norm(self.module_type(str(pattern[1])))
+        if pattern[0] == "field" and pattern[1][0] == "var":
+            return self.norm(f"{pattern[1][1]}.{pattern[2]}")
+        return ""
+
     def _check_match_pattern(self, pattern: Node, stype: str) -> None:
+        if stype in self.sum_types and _known(stype):
+            variant = self._sum_variant(pattern)
+            if not variant:
+                raise ValueError(_msg("msg_match_sum_pattern",
+                                      type=stype, pattern=self._pattern_text(pattern)))
+            if variant not in self.sum_types[stype]:
+                raise ValueError(_msg("msg_match_sum_pattern",
+                                      type=stype, pattern=variant))
+            return
         if pattern[0] == "range":
             if _known(stype) and stype not in INTEGERS:
                 raise ValueError(_msg("msg_match_pattern", pattern=self._pattern_text(pattern), type=stype))
@@ -736,7 +784,12 @@ class Analyzer:
                         seen[key] = text
                     if stype in self.enums and pattern[0] == "enumval":
                         covered.add(str(pattern[2]))
+                    if stype in self.sum_types and pattern[0] in ("var", "field"):
+                        covered.add(self._sum_variant(pattern))
+            narrow = self.sum_narrowing(subject, patterns, stype)
             self.push()
+            if narrow is not None:
+                self.declare(narrow[0], narrow[1], False, warn=False)
             if is_expr:
                 body = branch[2]
                 if len(body) != 1 or body[0][0] != "expr":
@@ -753,6 +806,14 @@ class Analyzer:
             missing = [member for member, _value in self.enums[stype] if member not in covered]
             if missing and not has_else:
                 raise ValueError(_msg("msg_match_enum_missing", enum=stype, member=missing[0]))
+            if not missing:
+                self.exhaustive_matches.add(id(branches))
+        elif stype in self.sum_types:
+            missing = [v for v in self.sum_types[stype] if v not in covered]
+            if missing and not has_else:
+                raise ValueError(_msg("msg_match_sum_missing", type=stype, variant=missing[0]))
+            if not missing:
+                self.exhaustive_matches.add(id(branches))
         elif is_expr and not has_else:
             raise ValueError(_msg("msg_match_else", type=stype or "unknown"))
         return result
@@ -793,6 +854,38 @@ class Analyzer:
         if prefix != "?":
             raise ValueError(_msg("msg_opt_none_cmp"))
         return name, base, op == "!=", op == "=="
+
+    def sum_narrowing(self, subject: Node, patterns: object,
+                      stype: str) -> Optional[Tuple[str, str]]:
+        """Describe the type a sum-typed branch body sees.
+
+        Returns (variable, member type) when a single member pattern matches a
+        plain variable subject, otherwise None.
+        """
+        if stype not in self.sum_types or not isinstance(subject, tuple):
+            return None
+        if subject[0] != "var" or not isinstance(patterns, list) or len(patterns) != 1:
+            return None
+        pattern = patterns[0]
+        if not isinstance(pattern, tuple):
+            return None
+        variant = self._sum_variant(pattern)
+        if variant not in self.sum_types[stype]:
+            return None
+        return str(subject[1]), variant
+
+    def is_narrowing(self, cond: object) -> Optional[Tuple[str, str]]:
+        """Describe flow narrowing from `x is Member` in an `if` condition."""
+        if not isinstance(cond, tuple) or cond[0] != "is":
+            return None
+        target = cond[1]
+        if not isinstance(target, tuple) or target[0] != "var":
+            return None
+        stype = self.norm(self.expr_type(target))
+        variant = self.norm(str(cond[2]))
+        if stype in self.sum_types and variant in self.sum_types[stype]:
+            return str(target[1]), variant
+        return None
 
     def stmt(self, st: Stmt) -> None:
         self.at(self.spans.get(id(st), self.func_pos))
@@ -882,6 +975,8 @@ class Analyzer:
             narrowing = self.optional_narrowing(st[1])
             true_narrow = (narrowing[0], narrowing[1]) if narrowing and narrowing[2] else None
             false_narrow = (narrowing[0], narrowing[1]) if narrowing and narrowing[3] else None
+            if true_narrow is None:
+                true_narrow = self.is_narrowing(st[1])
             self.block(st[2], narrow=true_narrow)
             other = st[3]
             if other is not None:
@@ -1125,6 +1220,14 @@ class Analyzer:
             return "f64"
         if kind == "zero":
             return TAG_TYPES.get(int(node[1]), "")
+        if kind == "voidzero":
+            return ""
+        if kind == "is":
+            self.sum_cast_types(node[1], str(node[2]))
+            return "bool"
+        if kind == "as":
+            _stype, variant = self.sum_cast_types(node[1], str(node[2]))
+            return variant
         if kind == "zeroopt":
             return "?" + str(node[1])
         if kind == "var":
@@ -1212,6 +1315,27 @@ class Analyzer:
                 vtype = self.expr_type(value)
                 if not self.compatible(fields[fname], vtype):
                     raise ValueError(_msg("msg_sem_field_type", struct=sid, field=fname, expected=fields[fname], actual=vtype))
+            return sid
+        if kind == "positionalstructlit":
+            sid = self.norm(str(node[1]))
+            if sid not in self.structs:
+                raise ValueError(_msg("msg_sem_unknown_struct", name=sid))
+            fields = self.structs[sid]
+            items = node[2]
+            if len(items) != len(fields):
+                raise ValueError(_msg("msg_sem_struct_arity", struct=sid,
+                                      expected=len(fields), actual=len(items)))
+            for (fname, ftype), value in zip(fields, items):
+                info = self.field_info(sid, fname)
+                if not info.public and info.module != self.current_module:
+                    raise ValueError(_msg("msg_sem_private_field",
+                                          struct=sid, field=fname,
+                                          module=info.module))
+                vtype = self.expr_type(value)
+                if not self.compatible(ftype, vtype):
+                    raise ValueError(_msg("msg_sem_field_type", struct=sid,
+                                          field=fname, expected=ftype,
+                                          actual=vtype))
             return sid
         if kind == "zeroiface":
             iface = self.norm(str(node[1]))
@@ -1496,6 +1620,16 @@ class Analyzer:
         # Unknown expression nodes are left to the C generator.
         return ""
 
+    def sum_cast_types(self, operand: Node, target: str) -> Tuple[str, str]:
+        """Validate `x is T` / `x as T` and return (sum type, member type)."""
+        stype = self.norm(self.expr_type(operand))
+        variant = self.norm(target)
+        if stype not in self.sum_types:
+            raise ValueError(_msg("msg_sum_not_sum", type=stype or "unknown"))
+        if variant not in self.sum_types[stype]:
+            raise ValueError(_msg("msg_sum_not_variant", type=stype, variant=variant))
+        return stype, variant
+
     def call_type(self, name: str, args: list) -> str:
         if self.in_const and name not in (
             "str", "string", "int", "bool", "i8", "i16", "i32", "i64",
@@ -1524,6 +1658,15 @@ class Analyzer:
                     raise ValueError(_msg("msg_sem_arg_type", name="error",
                                           expected="string", actual=atype))
             return ret
+        wanted = self.norm(name)
+        if wanted in self.sum_types:
+            if len(args) != 1:
+                raise ValueError(_msg("msg_sum_arity", type=wanted))
+            actual = self.norm(self.expr_type(args[0]))
+            if actual not in self.sum_types[wanted]:
+                raise ValueError(_msg("msg_sum_ctor", type=wanted,
+                                      variant=actual or "unknown"))
+            return wanted
         sym = self.lookup(name)
         if sym is not None and sym.type == "fn" and sym.fn_method is not None:
             rtype, method_name = sym.fn_method
@@ -1562,10 +1705,12 @@ def check_program(
     used_imports: Optional[set] = None,
     interfaces: Optional[Dict[str, object]] = None,
     field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
+    sum_types: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
-                        imports, used_imports, interfaces, field_meta)
+                        imports, used_imports, interfaces, field_meta,
+                        sum_types)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

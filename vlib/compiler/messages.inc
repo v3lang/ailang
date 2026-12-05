@@ -101,6 +101,24 @@ msg_type_needs_eq:  .asciz "type alias `{name}` requires `=`"
 msg_type_cycle:     .asciz "cyclic type alias `{name}`"
 .globl msg_type_unknown
 msg_type_unknown:   .asciz "unknown type `{name}` in alias `{alias}`"
+.globl msg_type_sum_variant
+msg_type_sum_variant: .asciz "sum type `{type}` member `{variant}` must be a plain type name"
+.globl msg_type_sum_dup
+msg_type_sum_dup:   .asciz "duplicate member `{variant}` in sum type `{type}`"
+.globl msg_sum_not_sum
+msg_sum_not_sum:    .asciz "`{type}` is not a sum type; `is`/`as` are only valid on sum types"
+.globl msg_sum_not_variant
+msg_sum_not_variant: .asciz "`{variant}` is not a member of sum type `{type}`"
+.globl msg_sum_ctor
+msg_sum_ctor:       .asciz "`{type}(x)` expects a member of `{type}`, got `{variant}`"
+.globl msg_sum_arity
+msg_sum_arity:      .asciz "sum type `{type}` constructor takes exactly one value"
+.globl msg_sum_as
+msg_sum_as:         .asciz "cannot `as` cast `{type}` to `{variant}`: value holds a different member"
+.globl msg_match_sum_pattern
+msg_match_sum_pattern: .asciz "match on sum type `{type}` requires a member name, got `{pattern}`"
+.globl msg_match_sum_missing
+msg_match_sum_missing: .asciz "match: sum type `{type}` is not exhaustive; missing `{variant}`"
 .globl msg_enum_dup
 msg_enum_dup:       .asciz "duplicate enum `{name}`"
 .globl msg_enum_empty
@@ -111,6 +129,8 @@ msg_enum_member_dup: .asciz "duplicate enum member `{enum}.{name}`"
 msg_enum_no_member: .asciz "enum `{enum}` has no member `{name}`"
 .globl msg_enum_value
 msg_enum_value:     .asciz "enum value `{enum}.{name}` must be an integer"
+.globl msg_sem_struct_arity
+msg_sem_struct_arity: .asciz "struct `{struct}` literal expects {expected} field(s), got {actual}"
 .globl msg_sem_missing_return
 msg_sem_missing_return: .asciz "missing return in function returning {type}"
 .globl msg_sem_enum_method

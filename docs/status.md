@@ -1,9 +1,9 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.2.2 工作树，2026-11-29。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.2.2 工作树，2026-12-06。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
-最小标准库、共享 `front.py` 与 `?T` 分支收窄已落地；同名重载仍留待解冻批次。
+最小标准库、共享 `front.py`、`?T` 分支收窄与 sum type 已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -31,8 +31,9 @@
 | `match` 语句/表达式、多值/范围/enum 穷尽分支 | 否 | 是 | 否 | 否 | `c-only` |
 | `defer`（函数体顶层、LIFO）、`assert` | 否 | 是 | 否 | 否 | `c-only` |
 | `?T` / `!T` 完整可选类型（参数/字段/局部/容器、多语句 `or`、`err`、`or { return }`、`none` 比较与分支收窄） | 否 | 是 | 否 | 否 | `c-only` |
+| sum type `type X = A | B`（构造、`is`/`as`、`match` 收窄与穷尽检查、跨模块 `pub type`） | 否 | 是 | 否 | 否 | `c-only` |
 | 共享前端 `front.py`（lexer/parser/AST/span，C 后端与 `vc.py` 共用） | 否 | 是 | 是（经 `vc.py` 导入） | 否 | `front` |
-| 泛型、sum type | 否 | 否 | 否 | 否 | 未实现 |
+| 泛型 | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -239,6 +240,51 @@ label := match color {
   函数调用作主体会报 `subject must be a variable...`。语句主体会先存入局部临时值。
 - 生成策略：语句用 `if/else if` 链（主体只求值一次），表达式在同一作用域生成临时
   `Value` 与分支赋值，避免 TCC 在 `Value` 聚合类型上使用 C 三目运算的 ABI 缺口。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### sum type
+
+```v
+struct Num {
+	v int
+}
+
+struct Add {
+	l int
+	r int
+}
+
+type Expr = Num | Add
+
+fn eval(e Expr) int {
+	if e is Num {
+		return e.v
+	}
+	return match e {
+		Num { e.v }
+		Add { e.l + e.r }
+	}
+}
+```
+
+- 声明 `type X = A | B`：成员必须是裸类型名，可以是 struct、enum 或内建标量
+  （`int`/`string`/`bool`/`f64`/`i64` 等），不能带 `?`/`!`/`&`/`[]`/`map[...]`/固定数组；
+  只有一个成员时按类型别名处理，与官方 V 一致。
+- 构造必须显式：`Expr(Num{7})`。赋值、传参、返回、结构体字段与容器初始化允许隐式
+  转换（`e = Num{9}`、`return Num{42}`、`[]Expr{Num{1}}`）。
+- `is` 返回 `bool`；`as` 在运行期校验成员，取错成员由 `v_sum_check` 报错并以退出码 2
+  结束，消息来自消息目录 `msg_sum_as`；`(c as Add).l` 可继续取字段。
+- `match` 分支写成员名；裸名按主体类型的所属模块补全，跨模块写 `mod.Member`
+  （如 `shapes.Circle`）。分支内自动收窄，成员穷尽即可省 `else`，缺失时报
+  `match: sum type `X` is not exhaustive; missing `A``。`return match ... {}` 表达式形式
+  同样参与穷尽检查，因此无需额外 `else` 就能满足“缺 return”检查。
+- 运行期不引入新表示：sum 值就是成员自身的 `Value`，构造与隐式转换在 C 生成阶段是
+  恒等传递，静态类型只存在于编译器侧；`T_ANYSUM = -2` 只用于让字段标签解析失败时
+  透传，并让零值走 `v_void()`。
+- 局限：`if`/`match` 收窄只对**裸变量**主体生效——`t.first is Num` 可以判断，但不能在
+  分支内直接写 `t.first.v`；`as` 不做编译期判定，失败即运行期退出。打印为单行
+  `Name(...)`、字符串成员不带引号（`Any(two)`），与官方多行 `Any('two')` 格式不同，
+  所以 conformance 用例只比较判定结果，不打印 sum 值。
 - 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### `defer` 与 `assert`
@@ -599,14 +645,14 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 196 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 14 |
+| `make test` | 197 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 15 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 170 | 44 个成功用例各跑优化开关；82 个诊断/告警用例；Linux TCC/gcc 与 Windows TCC/GCC 均 170/170 |
-| `make test-modules` | 61 | 21 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC/GCC 与 Linux gcc 13.3 均 61/61，Linux TCC 待复跑 |
-| `make test-conformance` | 14 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
+| `make test-c-only` | 187 | 48 个成功用例各跑优化开关；91 个诊断/告警用例；Windows TCC 187/187 |
+| `make test-modules` | 63 | 22 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 63/63 |
+| `make test-conformance` | 15 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 170 + 61 + 14 = 457` 项；`tests/` 下共 260 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 187 + 63 + 15 = 477` 项；`tests/` 下共 276 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。Linux TCC 模块仍待复跑。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
@@ -617,9 +663,9 @@ fn main() {
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
 差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
 `--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
-可显式指定 Linux 系统 GCC。当前 14 例，
+可显式指定 Linux 系统 GCC。当前 15 例，
 覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
-接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄；
+接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄与 sum type；
 已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、

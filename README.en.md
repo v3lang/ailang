@@ -296,6 +296,18 @@ landed:
   interface methods cannot use `mut` receivers; interfaces are not yet allowed
   as the static type of struct fields, array elements, or map values; there is
   no cast from an interface back to a concrete type.
+- Sum types: `type Expr = Num | Add` declares members (structs, enums, or builtin
+  scalars). Construction is explicit (`Expr(Num{7})`); assignment, arguments,
+  returns, struct fields, and containers accept the bare member (`e = Num{9}`).
+  `is` yields `bool`; `as` is checked at run time and exits with a non-zero code
+  when the value holds another member. `match` branches name the member and narrow
+  automatically, so an exhaustive match may omit `else`; a missing member is a
+  compile error (`match: sum type ... is not exhaustive`). Modules export sums with
+  `pub type`, and callers write qualified patterns such as `shapes.Circle`.
+  Limits: members cannot be `?T`/`!T`/`&T`/`[]T`/`map`/fixed arrays; narrowing only
+  applies to a bare variable subject (`t.first is Num` works, `t.first.v` inside the
+  branch does not); sum values print as a single-line `Name(...)`, unlike the
+  multi-line official format, so conformance cases only compare decisions.
 - Diagnostic spans: syntax and semantic errors are uniformly printed as
   `file:line:col: vc: error: ...`; module-loading errors fall back to the entry
   file. Unused local variables and unused imports produce
@@ -411,10 +423,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 166/166; modules 61/61 (gcc 13.3; Linux TCC rerun pending) |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 187/187; modules 63/63 (gcc 13.3; Linux TCC rerun pending) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 166/166, modules 61/61 (TCC and GCC) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 187/187, modules 63/63 (TCC and GCC) |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -520,10 +532,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 170/170,
-modules 61/61, and official conformance 14/14 on Windows TCC/GCC and Linux gcc 13.3
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 187/187,
+modules 63/63, and official conformance 15/15 on Windows TCC
 (Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
-`make test` suite remains 182/182 and golden-only conformance is 14/14. C/TCC,
+`make test` suite remains 182/182 and golden-only conformance is 15/15. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
 assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
@@ -646,7 +658,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 170/170, modules 61/61. The shared `front.py` unifies the
+  23/23, IR 7/7, C-only 187/187, modules 63/63. The shared `front.py` unifies the
   lexer/parser/AST; `vc.py` keeps only the Legacy AOT code generator.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
@@ -666,9 +678,9 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
 make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 + version 4 + module lookup 5 = 182
 make test-tcc    # C/TCC 23 items (requires tcc; TCC=gcc can validate generated C with gcc first)
 make test-ir     # IR optimization 7 items (6 semantic cases + --no-opt consistency; requires tcc)
-make test-c-only # C-only 170 items (44 success cases × optimization on/off + 82 diagnostic/warning cases; checks the diagnostic directory first)
-make test-modules # modules 61 items (21 success cases × optimization on/off + 19 load/visibility diagnostics)
-make test-conformance # 14 official V 0.5.2 cases, golden-only by default
+make test-c-only # C-only 187 items (48 success cases × optimization on/off + 91 diagnostic/warning cases; checks the diagnostic directory first)
+make test-modules # modules 63 items (22 success cases × optimization on/off + 19 load/visibility diagnostics)
+make test-conformance # 15 official V 0.5.2 cases, golden-only by default
 pwsh -File build_win.ps1   # native Windows build of bin\v001.exe
 ./build_win.sh   # cross-build bin/v001.exe on POSIX
 ./tests/run_tests.sh

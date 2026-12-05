@@ -578,6 +578,13 @@ static Value v_cast(Value v, long long tag) {
 
 static Value v_zero(long long tag);
 
+/* Sum types keep the tag of the member they currently hold, so `as` only has
+   to verify that tag before handing the value to the caller. */
+static Value v_sum_check(Value v, long long tag, const char *msg) {
+    if (v.tag != tag) v_die(msg);
+    return v;
+}
+
 static Value v_add(Value a, Value b) {
     if (a.tag == 1 || b.tag == 1) {
         Value sa = v_to_str(a), sb = v_to_str(b);

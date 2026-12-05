@@ -44,6 +44,9 @@ T_FN = 20
 T_OBJ = 100
 T_ENUM_BASE = 200
 T_VOID = -1
+# Tag used for sum types: the value keeps the tag of its current member, so
+# `v_cast` passes it through unchanged.
+T_ANYSUM = -2
 
 # Tags that are stored as an integer payload.
 INT_TAGS = {0, 10, 11, 12, 13, 14, 15, 16, 17}
@@ -65,7 +68,8 @@ class CGen:
                  enums: Optional[Dict[str, List[Tuple[str, int]]]] = None,
                  interfaces: Optional[Dict[str, object]] = None,
                  field_meta: Optional[Dict[Tuple[str, str], FieldMeta]] = None,
-                 includes: Optional[List[str]] = None) -> None:
+                 includes: Optional[List[str]] = None,
+                 sum_types: Optional[Dict[str, List[str]]] = None) -> None:
         self.funcs = funcs
         self.includes = list(includes or [])
         self.aliases = type_aliases or {}
@@ -73,6 +77,11 @@ class CGen:
         self.interfaces = interfaces or {}
         self.field_meta = field_meta
         self.enum_ids = {name: i for i, name in enumerate(sorted(self.enums))}
+        self.sum_types: Dict[str, List[str]] = {
+            name: [self.norm(variant) for variant in variants]
+            for name, variants in (sum_types or {}).items()
+        }
+        self.sum_ids = {name: i for i, name in enumerate(sorted(self.sum_types))}
         self.const_exprs = const_exprs or {}
         self.const_types = {name: self.norm(t)
                             for name, t in (const_types or {}).items()}
@@ -229,7 +238,13 @@ class CGen:
     def narrowed_type(self, name: str) -> str:
         for scope in reversed(self.narrowed_scopes):
             if name in scope:
-                return scope[name]
+                return scope[name][0]
+        return ""
+
+    def narrowed_expr(self, name: str) -> str:
+        for scope in reversed(self.narrowed_scopes):
+            if name in scope:
+                return scope[name][1]
         return ""
 
     def lookup_fn_method(self, name: str) -> Optional[Tuple[str, str]]:
@@ -259,6 +274,10 @@ class CGen:
 
     def field_tag(self, ftype: str) -> int:
         ftype = self.norm(ftype)
+        if ftype in self.sum_types:
+            # A sum type is stored as the value of whichever member it holds,
+            # so the tag is carried through untouched by v_cast.
+            return T_ANYSUM
         if ftype.startswith("?") or ftype.startswith("!"):
             return T_OPT
         if ftype.startswith("[]") or fixed_array_parts(ftype) is not None:
@@ -275,6 +294,8 @@ class CGen:
 
     def zero_for(self, ftype: str) -> str:
         ftype = self.norm(ftype)
+        if ftype in self.sum_types:
+            return "v_void()"
         if ftype.startswith("?") or ftype.startswith("!"):
             return 'v_opt_err(v_str(""))'
         fixed = fixed_array_parts(ftype)
@@ -315,12 +336,20 @@ class CGen:
             return self.norm(str(node[1]))
         if kind == "structlit":
             return self.norm(str(node[1]))
+        if kind == "positionalstructlit":
+            return self.norm(str(node[1]))
         if kind == "zeroiface":
             return self.norm(str(node[1]))
         if kind == "typedarray":
             return self.norm(str(node[1]))
         if kind == "zeroopt":
             return "?" + str(node[1])
+        if kind == "voidzero":
+            return ""
+        if kind == "is":
+            return "bool"
+        if kind == "as":
+            return self.norm(str(node[2]))
         if kind == "fixedarray":
             return f"[{int(node[1])}]{node[2]}"
         if kind == "array":
@@ -399,6 +428,8 @@ class CGen:
             return ""
         if kind == "call":
             name = str(node[1])
+            if self.norm(name) in self.sum_types:
+                return self.norm(name)
             fn_method = self.lookup_fn_method(name)
             if fn_method is not None:
                 return self.methods[fn_method].ret
@@ -501,15 +532,24 @@ class CGen:
             return f"v_float({text})"
         if kind == "zero":
             return f"v_zero({int(node[1])})"
+        if kind == "voidzero":
+            return "v_void()"
         if kind == "zeroopt":
             return 'v_opt_err(v_str(""))'
         if kind == "none":
             return 'v_opt_err(v_str(""))'
+        if kind == "is":
+            return f"v_bool(({self.expr(node[1])}).tag == {self.field_tag(str(node[2]))})"
+        if kind == "as":
+            return self.sum_as(node)
         if kind == "var":
             name = str(node[1])
             self.lookup(name)
             narrowed = self.narrowed_type(name)
             if narrowed:
+                override = self.narrowed_expr(name)
+                if override:
+                    return override
                 return f"((Opt *)({self.c_name(name)}).u.p)->val"
             return self.c_name(name)
         if kind == "enumval":
@@ -557,6 +597,8 @@ class CGen:
             return f"v_in({self.expr(node[1])}, {self.expr(node[2])})"
         if kind == "structlit":
             return self.struct_lit(node)
+        if kind == "positionalstructlit":
+            return self.positional_struct_lit(node)
         if kind == "zeroiface":
             return "v_void()"
         if kind == "bin":
@@ -636,22 +678,61 @@ class CGen:
             return self.call(node)
         self.err(msg("msg_c_unsupported_expr", kind=kind))
 
-    def match_pattern_cond(self, value: str, pattern: list) -> str:
+    def qualify_variant(self, stype: str, name: str) -> str:
+        """Resolve a bare match pattern against the sum type's module."""
+        name = self.norm(name)
+        if not name or "." in name or name in TYPE_TAGS:
+            return name
+        if "." in stype:
+            return stype.rsplit(".", 1)[0] + "." + name
+        return name
+
+    def pattern_variant(self, stype: str, pattern: list) -> str:
+        """Qualified member name for a sum match pattern; '' when not a type."""
+        if pattern[0] == "var":
+            return self.qualify_variant(stype, str(pattern[1]))
+        if pattern[0] == "field" and pattern[1][0] == "var":
+            return self.norm(f"{pattern[1][1]}.{pattern[2]}")
+        return ""
+
+    def match_pattern_cond(self, value: str, pattern: list, stype: str = "") -> str:
         if pattern[0] == "range":
             low = self.expr(pattern[1])
             high = self.expr(pattern[2])
             return f"v_bool(v_truth(v_ge({value}, {low})) && v_truth(v_le({value}, {high})))"
+        if stype in self.sum_types and pattern[0] in ("var", "field"):
+            variant = self.pattern_variant(stype, pattern)
+            return f"v_bool(({value}).tag == {self.field_tag(variant)})"
         return f"v_eq({value}, {self.expr(pattern)})"
 
-    def match_condition(self, value: str, patterns: list) -> str:
-        parts = [self.match_pattern_cond(value, p) for p in patterns]
+    def match_condition(self, value: str, patterns: list, stype: str = "") -> str:
+        parts = [self.match_pattern_cond(value, p, stype) for p in patterns]
         out = parts[0]
         for part in parts[1:]:
             out = f"v_bool(v_truth({out}) || v_truth({part}))"
         return out
 
+    def sum_narrowing(self, subject: list, patterns: object,
+                      value: str) -> Optional[Tuple[str, str, str]]:
+        """Return (variable, member type, value expression) for a branch body."""
+        stype = self.norm(self.type_of(subject))
+        if stype not in self.sum_types:
+            return None
+        if subject[0] != "var":
+            return None
+        if not isinstance(patterns, list) or len(patterns) != 1:
+            return None
+        pattern = patterns[0]
+        if not isinstance(pattern, tuple):
+            return None
+        variant = self.pattern_variant(stype, pattern)
+        if variant not in self.sum_types[stype]:
+            return None
+        return str(subject[1]), variant, value
+
     def match_expr(self, node: list) -> str:
         subject_expr = self.expr(node[1])
+        stype = self.norm(self.type_of(node[1]))
         temp = self.label("match_val")
         self.emit(f"Value {temp} = v_void();")
         first = True
@@ -660,17 +741,23 @@ class CGen:
             if patterns is None:
                 self.emit("else {")
             else:
-                cond = self.match_condition(subject_expr, patterns)
+                cond = self.match_condition(subject_expr, patterns, stype)
                 self.emit(("if" if first else "else if") + f" (v_truth({cond})) {{")
                 first = False
             self.indent += 1
+            narrow = self.sum_narrowing(node[1], patterns, subject_expr)
+            self.push_scope()
+            if narrow is not None:
+                self.narrowed_scopes[-1][narrow[0]] = (narrow[1], narrow[2])
             self.emit(f"{temp} = {self.expr(branch[2][0][1])};")
+            self.pop_scope()
             self.indent -= 1
             self.emit("}")
         return temp
 
     def match_stmt(self, st: list) -> None:
         value = self.label("match_subj")
+        stype = self.norm(self.type_of(st[1]))
         self.push_scope()
         self.emit(f"Value {value} = {self.expr(st[1])};")
         first = True
@@ -679,11 +766,12 @@ class CGen:
             if patterns is None:
                 self.emit("else {")
             else:
-                cond = self.match_condition(value, patterns)
+                cond = self.match_condition(value, patterns, stype)
                 self.emit(("if" if first else "else if") + f" (v_truth({cond})) {{")
                 first = False
             self.indent += 1
-            self.block(branch[2])
+            narrow = self.sum_narrowing(st[1], patterns, value)
+            self.block(branch[2], narrow=narrow)
             self.indent -= 1
             self.emit("}")
         self.pop_scope()
@@ -749,6 +837,20 @@ class CGen:
                 args.append(self.value_for(ftype, inits[fname]))
             else:
                 args.append(self.zero_for(ftype))
+        sid = self.struct_ids[name]
+        return f"v_make_{sid}({', '.join(args)})"
+
+    def positional_struct_lit(self, node: list) -> str:
+        name = self.norm(str(node[1]))
+        if name not in self.struct_defs:
+            self.err(msg("msg_c_unknown_struct", name=name))
+        fields = self.struct_defs[name]
+        items = node[2]
+        if len(items) != len(fields):
+            self.err(msg("msg_sem_struct_arity", struct=name,
+                         expected=len(fields), actual=len(items)))
+        args = [self.value_for(ftype, item)
+                for (fname, ftype), item in zip(fields, items)]
         sid = self.struct_ids[name]
         return f"v_make_{sid}({', '.join(args)})"
 
@@ -857,6 +959,12 @@ class CGen:
 
     def call(self, node: list) -> str:
         name = str(node[1])
+        # A sum type "constructor" is a static marker: the value is simply the
+        # member value, so the runtime representation is unchanged.
+        if self.norm(name) in self.sum_types:
+            if len(node[2]) != 1:
+                self.err(msg("msg_sum_arity", type=self.norm(name)))
+            return self.expr(node[2][0])
         # Side-effecting expressions such as `or {}` / `?` emit C statements
         # through self.expr(); never evaluate an argument twice just to discard it.
         lazy = ("println", "print", "eprintln", "str", "string", "error")
@@ -931,10 +1039,10 @@ class CGen:
             self.emit("}")
 
     def block(self, stmts: list,
-              narrow: Optional[Tuple[str, str]] = None) -> None:
+              narrow: Optional[Tuple[str, str, str]] = None) -> None:
         self.push_scope()
         if narrow is not None:
-            self.narrowed_scopes[-1][narrow[0]] = narrow[1]
+            self.narrowed_scopes[-1][narrow[0]] = (narrow[1], narrow[2])
         for st in stmts:
             self.stmt(st)
         self.pop_scope()
@@ -956,6 +1064,30 @@ class CGen:
         if not stype.startswith("?"):
             return None
         return name, stype[1:], str(cond[1]) == "!=", str(cond[1]) == "=="
+
+    def is_narrowing(self, cond: list) -> Optional[Tuple[str, str, str]]:
+        """Narrow `x is Member` inside the true branch of an `if`."""
+        if not cond or cond[0] != "is":
+            return None
+        target = cond[1]
+        if target[0] != "var":
+            return None
+        name = str(target[1])
+        stype = self.norm(self.var_types.get(name, ""))
+        variant = self.norm(str(cond[2]))
+        if stype not in self.sum_types or variant not in self.sum_types[stype]:
+            return None
+        return name, variant, self.c_name(name)
+
+    def sum_as(self, node: list) -> str:
+        operand = node[1]
+        stype = self.norm(self.type_of(operand))
+        variant = self.norm(str(node[2]))
+        if stype not in self.sum_types or variant not in self.sum_types[stype]:
+            self.err(msg("msg_sum_not_variant", type=stype, variant=variant))
+        text = msg("msg_sum_as", type=stype, variant=variant)
+        return (f"v_sum_check({self.expr(operand)}, "
+                f"{self.field_tag(variant)}, {self.c_string(text)})")
 
     def method_value_key(self, node: list) -> Optional[Tuple[str, str]]:
         if node[0] != "field":
@@ -1014,10 +1146,14 @@ class CGen:
             return
         if kind == "if":
             narrowing = self.optional_narrowing(st[1])
-            true_narrow = ((narrowing[0], narrowing[1])
+            true_narrow = ((narrowing[0], narrowing[1],
+                            f"((Opt *)({self.c_name(narrowing[0])}).u.p)->val")
                            if narrowing and narrowing[2] else None)
-            false_narrow = ((narrowing[0], narrowing[1])
+            false_narrow = ((narrowing[0], narrowing[1],
+                             f"((Opt *)({self.c_name(narrowing[0])}).u.p)->val")
                             if narrowing and narrowing[3] else None)
+            if true_narrow is None:
+                true_narrow = self.is_narrowing(st[1])
             self.emit(f"if (v_truth({self.expr(st[1])})) {{")
             self.indent += 1
             self.block(st[2], true_narrow)
@@ -1404,6 +1540,8 @@ class CGen:
             self.emit(f"Value v_auto_str_{self.struct_ids[name]}(Value v);")
         for name in self.auto_del:
             self.emit(f"Value v_auto_del_{self.struct_ids[name]}(Value v);")
+        for name in self.sum_types:
+            self.emit(f"Value v_sum_str_{self.sum_ids[name]}(Value v);")
         # constructors
         for name, fields in self.struct_defs.items():
             sid = self.struct_ids[name]
@@ -1441,6 +1579,7 @@ class CGen:
         self.generated_methods_code()
         self.struct_str_dispatch_code()
         self.enum_str_dispatch_code()
+        self.sum_str_code()
 
     def bound_methods_code(self) -> None:
         """Emit uniform adapters so a bound method value has a stable signature."""
@@ -1533,6 +1672,8 @@ class CGen:
         self.emit("}")
 
     def field_repr(self, ftype: str, expr: str, allow_explicit: bool = True) -> str:
+        if ftype in self.sum_types:
+            return f"v_sum_str_{self.sum_ids[ftype]}({expr})"
         if ftype in self.struct_defs:
             fsid = self.struct_ids[ftype]
             method = self.methods.get((ftype, "str"))
@@ -1568,6 +1709,8 @@ class CGen:
         # the same explicit-or-auto `.str()` selection used by print/str.
         if ftype == "string" and self.type_of(node) in self.struct_defs:
             return self.field_repr(self.type_of(node), self.expr(node))
+        if ftype == "string" and self.type_of(node) in self.sum_types:
+            return self.field_repr(self.type_of(node), self.expr(node))
         return self.expr(node)
 
     def args_for(self, param_types: List[Tuple[str, str]], nodes: list) -> List[str]:
@@ -1579,13 +1722,13 @@ class CGen:
     def string_arg(self, node: list) -> str:
         ftype = self.type_of(node)
         expr = self.expr(node)
-        if ftype in self.struct_defs:
+        if ftype in self.struct_defs or ftype in self.sum_types:
             return self.field_repr(ftype, expr)
         return f"v_to_str({expr})"
 
     def print_arg(self, node: list) -> str:
         ftype = self.type_of(node)
-        if ftype in self.struct_defs:
+        if ftype in self.struct_defs or ftype in self.sum_types:
             return self.field_repr(ftype, self.expr(node))
         return self.expr(node)
 
@@ -1634,11 +1777,32 @@ class CGen:
             self.indent -= 1
             self.emit("}")
 
+    def sum_str_code(self) -> None:
+        """Per-sum-type formatter: `Name(Member{...})` built at runtime."""
+        for name, variants in self.sum_types.items():
+            sid = self.sum_ids[name]
+            self.emit(f"Value v_sum_str_{sid}(Value v) {{")
+            self.indent += 1
+            self.emit(f"Value out = v_str({self.c_string(name + '(')});")
+            self.emit("switch (v.tag) {")
+            self.indent += 1
+            for variant in variants:
+                tag = self.field_tag(variant)
+                self.emit(f"case {tag}: out = v_add(out, "
+                          f"{self.field_repr(variant, 'v')}); break;")
+            self.emit('default: out = v_add(out, v_to_str(v)); break;')
+            self.indent -= 1
+            self.emit("}")
+            self.emit('return v_add(out, v_str(")"));')
+            self.indent -= 1
+            self.emit("}")
+
     def zero_code(self) -> None:
         self.emit("static Value v_zero(long long tag) {")
         self.indent += 1
         self.emit("switch (tag) {")
         self.indent += 1
+        self.emit(f"case {T_ANYSUM}: return v_void();")
         self.emit("case 0: return v_int(0);")
         self.emit("case 1: return v_str(\"\");")
         self.emit("case 2: return v_bool(0);")
@@ -1823,6 +1987,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         const_exprs = loaded.const_exprs
         type_aliases = loaded.type_aliases
         enums = loaded.enums
+        sum_types = loaded.sum_types
         spans = loaded.spans
         sources = loaded.sources
         func_spans = loaded.func_spans
@@ -1843,6 +2008,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         const_exprs = parser.const_exprs
         type_aliases = parser.type_aliases
         enums = parser.enums
+        sum_types = parser.sum_types
         spans = parser.spans
         sources = {source_name: src}
         func_spans = parser.func_spans
@@ -1863,7 +2029,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         funcs, structs, func_params, func_returns,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
-        decl_spans, imports, used_imports, interfaces, field_meta)
+        decl_spans, imports, used_imports, interfaces, field_meta, sum_types)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -1872,7 +2038,7 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
     return CGen(funcs, structs, source_path, methods,
                 func_params, func_returns, const_exprs, const_types,
                 type_aliases, enums, interfaces, field_meta,
-                includes=includes).program()
+                includes=includes, sum_types=sum_types).program()
 
 
 def main() -> int:

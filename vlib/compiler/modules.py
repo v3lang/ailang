@@ -51,6 +51,7 @@ class LoadedProgram:
     interfaces: Dict[str, vc.InterfaceDecl] = field(default_factory=dict)
     field_meta: Dict[Tuple[str, str], vc.FieldMeta] = field(default_factory=dict)
     includes: List[str] = field(default_factory=list)
+    sum_types: Dict[str, List[str]] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -240,6 +241,7 @@ class Loader:
                 structs.update(parsed.parser.structs)
                 enums.update(parsed.parser.enums)
                 types.update(parsed.parser.type_aliases)
+                types.update(parsed.parser.sum_types)
                 consts.update(parsed.parser.const_exprs)
                 interfaces.update(parsed.parser.interfaces)
                 for inc in parsed.parser.includes:
@@ -272,6 +274,7 @@ class Loader:
         methods_all: Dict[Tuple[str, str], vc.MethodDecl] = {}
         consts_all: Dict[str, list] = {}
         aliases_all: Dict[str, str] = {}
+        sum_types_all: Dict[str, List[str]] = {}
         enums_all: Dict[str, List[Tuple[str, int]]] = {}
         interfaces_all: Dict[str, vc.InterfaceDecl] = {}
         field_meta_all: Dict[Tuple[str, str], vc.FieldMeta] = {}
@@ -322,6 +325,17 @@ class Loader:
                         raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
                                                 module=module))
                     aliases_all[qname] = resolver.type_name(target)
+                    span = parsed.parser.decl_spans.get(("type", tname))
+                    if span:
+                        decl_spans_all[("type", qname)] = span
+                for tname, variants in parsed.parser.sum_types.items():
+                    qname = self._qualify(module, tname)
+                    if qname in sum_types_all or qname in aliases_all:
+                        raise ValueError(vc.msg("msg_module_dup_decl", name=qname,
+                                                module=module))
+                    sum_types_all[qname] = [
+                        resolver.type_name(variant) for variant in variants
+                    ]
                     span = parsed.parser.decl_spans.get(("type", tname))
                     if span:
                         decl_spans_all[("type", qname)] = span
@@ -418,7 +432,8 @@ class Loader:
                              enums_all, spans_all, dict(self.sources),
                              func_spans_all, method_spans_all, decl_spans_all,
                              imports_all, used_imports_all, interfaces_all,
-                             field_meta_all, includes=includes_all)
+                             field_meta_all, includes=includes_all,
+                             sum_types=sum_types_all)
 
 
 class Resolver:
@@ -531,6 +546,12 @@ class Resolver:
                     member = name[len(alias) + 1:]
                     if actual == self.module:
                         return self.qualified_name(actual, member)
+                    if member in self.export_types.get(actual, set()):
+                        # Sum type constructors are declared with `pub type`.
+                        return f"{actual}.{member}"
+                    if member in self.all_types.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_type",
+                                                module=actual, name=member))
                     if member not in self.exports.get(actual, set()):
                         raise ValueError(vc.msg("msg_module_private_fn",
                                                 module=actual, name=member))
@@ -538,6 +559,10 @@ class Resolver:
             raise ValueError(vc.msg("msg_module_not_imported",
                                     name=name.split(".", 1)[0]))
         if name in self.local_funcs:
+            return self.qualified_name(self.module, name)
+        if name in self.local_types:
+            # Sum type constructors live in the type namespace, not the
+            # function namespace, but still need module qualification.
             return self.qualified_name(self.module, name)
         return name
 
@@ -597,6 +622,8 @@ class Resolver:
                     raise ValueError(vc.msg("msg_module_private_enum",
                                             module=actual, name=enum_name))
             return ("field", self.expr(node[1]), node[2])
+        if kind == "is" or kind == "as":
+            return (kind, self.expr(node[1]), self.type_name(str(node[2])))
         if kind == "call":
             return ("call", self.call_name(str(node[1])), self.expr(node[2]))
         if kind == "methodcall":
@@ -614,6 +641,9 @@ class Resolver:
         if kind == "structlit":
             return ("structlit", self.type_name(str(node[1])),
                     [(fname, self.expr(value)) for fname, value in node[2]])
+        if kind == "positionalstructlit":
+            return ("positionalstructlit", self.type_name(str(node[1])),
+                    self.expr(node[2]))
         if kind == "zeroiface":
             return ("zeroiface", self.type_name(str(node[1])))
         if kind == "vardecl":

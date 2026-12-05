@@ -208,6 +208,14 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   接口方法调用在生成 C 时按运行期结构体标签分派到具体方法，未实现或未初始化直接报编译
   错误。首批限制：接口方法只能用值接收者；接口暂不支持作为结构体字段、数组元素或 map
   值的静态类型；不支持接口到具体类型的下转。
+- sum type：`type Expr = Num | Add` 声明成员（struct、enum 或内建标量），构造写作
+  `Expr(Num{7})`，赋值/传参/返回/字段/容器初始化可省略包装（`e = Num{9}`）。`is` 返回
+  `bool`；`as` 在运行期校验成员，取错成员以非零码退出。`match` 分支写成员名并自动收窄，
+  成员穷尽即可省 `else`，缺失成员在编译期报 `match: sum type ... is not exhaustive`。
+  跨模块用 `pub type` 导出，调用方模式写 `shapes.Circle`。限制：成员不能是
+  `?T`/`!T`/`&T`/`[]T`/`map`/固定数组；分支收窄只对裸变量主体生效（`t.first is Num`
+  可判断，但分支内不能直接写 `t.first.v`）；sum 值打印为单行 `Name(...)`，与官方多行
+  格式不同，conformance 只比较判定结果。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -404,9 +412,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 170/170，模块专项 61/61，官方 conformance 14/14（Windows TCC/GCC 与 Linux gcc 13.3；
-Linux TCC 待复跑；Windows 本机 w64devkit GCC 15.2 已全绿）。基础 `make test` 182/182，
-golden-only conformance 14/14。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+专项 187/187，模块专项 63/63，官方 conformance 15/15（Windows TCC 已全绿；Linux gcc 13.3
+待复跑）。基础 `make test` 182/182，golden-only conformance 15/15。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
@@ -416,10 +423,10 @@ golden-only conformance 14/14。C/TCC、`sem`、`modules`、`viropt` 与 Legacy 
 | 类别 | 形式 |
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过） |
-| 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
+| 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`type Name = A \| B`（sum type）；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
 | 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
-| 分支 | `match x { 1, 2 { } 3...5 { } else { } }`；语句与表达式两种形式，enum 分支可省略 `else` 但必须穷尽 |
+| 分支 | `match x { 1, 2 { } 3...5 { } else { } }`；语句与表达式两种形式，enum 与 sum type 分支可省略 `else` 但必须穷尽；sum type 分支按成员自动收窄，可写 `mod.Member` |
 | 循环 | `for cond { }`（while 形式）、`for init; cond; post { }` |
 | 跳转 | `break`、`continue`、`return expr` |
 | 内建 | `println(...)`（空格分隔）、`print(...)`、`eprintln(s)`、`str(x)`、`exit(code)`、`argc()`、`arg(n)`、`s.len`、类型转换 `i8()/i16()/i32()/i64()/u8()/u16()/u32()/u64()/f32()/f64()/int()/byte()/rune()/bool()/string()` |

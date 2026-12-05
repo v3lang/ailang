@@ -89,7 +89,7 @@ MULTI_OPS = ("...", ":=", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "..", 
 KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "interface", "in", "module", "import",
-    "pub", "as", "const", "enum", "type", "match", "defer", "assert", "or",
+    "pub", "as", "is", "const", "enum", "type", "match", "defer", "assert", "or",
     "none",
 }
 
@@ -408,6 +408,8 @@ class Parser:
         self.pub_methods: set = set()
         self.const_exprs: Dict[str, list] = {}
         self.type_aliases: Dict[str, str] = {}
+        self.sum_types: Dict[str, List[str]] = {}
+        self.pattern_depth = 0
         self.enums: Dict[str, List[Tuple[str, int]]] = {}
         self.pub_consts: set = set()
         self.pub_types: set = set()
@@ -499,18 +501,35 @@ class Parser:
 
     def parse_type_item(self) -> str:
         name = str(self.take("id").val)
-        if name in self.type_aliases or name in self.structs or name in self.enums:
+        if (name in self.type_aliases or name in self.structs
+                or name in self.enums or name in self.sum_types):
             raise ValueError(msg("msg_type_dup", name=name))
         if not self.at("p", "="):
             raise ValueError(msg("msg_type_needs_eq", name=name))
         self.pos += 1
-        self.type_aliases[name] = self.parse_type()
+        first = self.parse_type()
+        if not self.at("p", "|"):
+            self.type_aliases[name] = first
+            return name
+        variants = [first]
+        while self.at("p", "|"):
+            self.pos += 1
+            variants.append(self.parse_type())
+        seen: set = set()
+        for variant in variants:
+            if not variant or variant[0] in "?![&" or "[" in variant:
+                raise ValueError(msg("msg_type_sum_variant", type=name, variant=variant))
+            if variant in seen:
+                raise ValueError(msg("msg_type_sum_dup", type=name, variant=variant))
+            seen.add(variant)
+        self.sum_types[name] = variants
         return name
 
     def parse_enum_decl(self) -> None:
         self.take("kw", "enum")
         name = str(self.take("id").val)
-        if name in self.enums or name in self.structs or name in self.type_aliases:
+        if (name in self.enums or name in self.structs
+                or name in self.type_aliases or name in self.sum_types):
             raise ValueError(msg("msg_enum_dup", name=name))
         self.take_p("{")
         members: List[Tuple[str, int]] = []
@@ -591,12 +610,13 @@ class Parser:
                     self.pub_enums.add(name)
                 continue
             if self.at("kw", "type"):
-                before = set(self.type_aliases)
+                before = set(self.type_aliases) | set(self.sum_types)
                 self.parse_type_decl()
-                for name in set(self.type_aliases) - before:
+                added = (set(self.type_aliases) | set(self.sum_types)) - before
+                for name in added:
                     self.decl_spans[("type", name)] = (self.source_path, decl_pos)
                 if public:
-                    self.pub_types.update(set(self.type_aliases) - before)
+                    self.pub_types.update(added)
                 continue
             self.take("kw", "fn")
             if self.at("p", "("):
@@ -754,6 +774,8 @@ class Parser:
             return ("structlit", ptype, [])
         if ptype in self.interfaces:
             return ("zeroiface", ptype)
+        if ptype in self.sum_types:
+            return ("voidzero",)
         raise ValueError(msg("msg_aot_fieldtype", type=ptype))
 
     def parse_struct_decl(self) -> None:
@@ -881,7 +903,11 @@ class Parser:
         return ("matchstmt" if as_stmt else "match", subject, branches)
 
     def parse_match_pattern(self) -> list:
-        low = self.parse_or()
+        self.pattern_depth += 1
+        try:
+            low = self.parse_or()
+        finally:
+            self.pattern_depth -= 1
         if self.at("p", "...") or self.at("p", ".."):
             self.pos += 1
             high = self.parse_or()
@@ -987,7 +1013,8 @@ class Parser:
                 name = str(tok.val)
                 if name in TYPE_TAGS or name in self.structs or name == "map":
                     return True
-                if name in self.interfaces or name in self.type_aliases or name in self.enums:
+                if (name in self.interfaces or name in self.type_aliases
+                        or name in self.enums or name in self.sum_types):
                     return True
                 if name[:1].isupper():
                     return True
@@ -1109,6 +1136,14 @@ class Parser:
             return ("un", op, self.parse_unary())
         return self.parse_postfix()
 
+    def parse_type_expr(self) -> str:
+        """Type name on the right of `is` / `as` (plain names, optional module)."""
+        parts = [str(self.take("id").val)]
+        while self.at("p", "."):
+            self.pos += 1
+            parts.append(str(self.take("id").val))
+        return ".".join(parts)
+
     def expr_type_name(self, node: list) -> str:
         if node[0] == "var":
             return str(node[1])
@@ -1121,7 +1156,10 @@ class Parser:
     def parse_postfix(self) -> list:
         node = self.parse_primary()
         while True:
-            if self.at("p", "?") or self.at("p", "!"):
+            if self.at("kw", "is") or self.at("kw", "as"):
+                op = str(self.take("kw").val)
+                node = (op, node, self.parse_type_expr())
+            elif self.at("p", "?") or self.at("p", "!"):
                 node = ("propagate", node, str(self.take("p").val))
             elif self.at("kw", "or"):
                 self.pos += 1
@@ -1171,20 +1209,33 @@ class Parser:
                         self.take_p("]")
                         node = ("index", node, first)
             elif self.at("p", "{"):
+                if self.pattern_depth > 0:
+                    return node
                 stype = self.expr_type_name(node)
                 terminal = stype.rsplit(".", 1)[-1] if stype else ""
                 if not terminal or not terminal[:1].isupper():
                     return node
                 self.pos += 1
                 inits: List[Tuple[str, list]] = []
+                positional: List[list] = []
+                named = (self.at("p", "}")
+                         or (self.at("id") and self.pos + 1 < len(self.toks)
+                             and self.toks[self.pos + 1].kind == "p"
+                             and self.toks[self.pos + 1].val == ":"))
                 while not self.at("p", "}"):
-                    fname = str(self.take("id").val)
-                    self.take_p(":")
-                    inits.append((fname, self.parse_expr()))
+                    if named:
+                        fname = str(self.take("id").val)
+                        self.take_p(":")
+                        inits.append((fname, self.parse_expr()))
+                    else:
+                        positional.append(self.parse_expr())
                     if self.at("p", ","):
                         self.pos += 1
                 self.take_p("}")
-                node = ("structlit", stype, inits)
+                if named:
+                    node = ("structlit", stype, inits)
+                else:
+                    node = ("positionalstructlit", stype, positional)
             else:
                 return node
 
@@ -1237,6 +1288,7 @@ class Parser:
                 sub.import_aliases = dict(self.import_aliases)
                 sub.const_exprs = self.const_exprs
                 sub.type_aliases = self.type_aliases
+                sub.sum_types = self.sum_types
                 sub.enums = self.enums
                 node = sub.parse_expr()
                 if not sub.at("eof"):

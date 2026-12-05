@@ -3,15 +3,26 @@
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
 legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工作树（Windows 本机
-自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找、
+共享前端、可选类型收窄、sum type）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased] - 2026-11-29
+## [Unreleased] - 2026-12-06
 
 ### Added
 
+- **sum type（批次 D 第一项）**：`type X = A | B` 声明（成员限 struct、enum 与内建
+  标量，带 `?`/`!`/`&`/`[]`/`map`/固定数组的成员在解析期拒绝，单成员按别名处理）；
+  构造 `X(V{...})` 必须显式，赋值/传参/返回/字段/容器初始化支持隐式转换；
+  `is` 返回 `bool`，`as` 由运行期 `v_sum_check` 校验并在取错成员时 `v_die` 退出；
+  `match` 分支按成员名收窄并做穷尽检查（`match: sum type ... is not exhaustive`），
+  穷尽的 `match` 表达式同时满足“缺 return”检查；运行期无新表示（sum 值就是成员
+  自身的 `Value`，`T_ANYSUM = -2` 只用于字段标签与零值透传）。跨模块支持
+  `pub type`、库内 `match`/`if ... is` 收窄，以及调用方写限定模式 `shapes.Circle`。
+  新增 `tests/c_only/sum_types/`（4 个成功用例 + 9 个诊断）、`tests/modules/module_sum/`、
+  conformance `sum_types`，合计 C-only 187、模块 63、conformance 15。
 - **共享前端 `front.py`**：把 lexer、parser、AST 元组、`Tok`/span、类型辅助与
   消息目录从 `vc.py` 抽为单一实现；`vtcc.py`、`modules.py`、`sem.py`、`viropt.py`
   全部改为 `from front import ...`，`vc.py` 只保留 Legacy AOT `Codegen`/CLI。
@@ -35,8 +46,8 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
   starts_with/ends_with/index_of/trim_space/to_upper/to_lower/split/replace`）、
   `arrays`（`sum/min/max/contains/index_of/reverse`，`[]int`）；四个 `vlib_*` 用例覆盖端到端
   `import`。
-- **`make test-conformance`**：接入 `make test`，C-only 170 + 模块 61 + 其余 182 + TCC 23 +
-  IR 7 + conformance 14 = 457 项；`tests/` 下 260 个 `.v` 文件。
+- **`make test-conformance`**：接入 `make test`，C-only 187 + 模块 63 + 其余 182 + TCC 23 +
+  IR 7 + conformance 15 = 477 项；`tests/` 下 276 个 `.v` 文件。
 - **conformance 可指定 C 编译器**：`--cc gcc` 透传给 `vlang.py`；Linux golden-only
   与 Windows 官方 V 差分均为 14/14。
 
@@ -45,11 +56,15 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 - **`vcc.py` 本地 GCC 探测按平台选择文件名**：Windows 只找 `gcc.exe`，Linux/macOS
   只找 `gcc`，避免 WSL 误用 `third/pygcc/.../gcc.exe` 导致 `cc1` 缺失。
 - `roadmap.md` 批次 A 勾掉 conformance 入口，批次 B 勾掉 FFI 与最小标准库，
-  批次 C 勾掉共享前端、冻结口径、类型收窄与 conformance；
-  `docs/status.md` 测试表与总数更新到 457，并新增共享前端与可选收窄说明。
+  批次 C 勾掉共享前端、冻结口径、类型收窄与 conformance，批次 D 勾掉 sum type；
+  `docs/status.md` 测试表与总数更新到 477，并新增共享前端、可选收窄与 sum type 说明。
 
 ### Fixed
 
+- **零值声明与 sum 类型的兼容判定**：`Analyzer.compatible` 在 sum 规则之前先放行
+  未知类型（`mut x T` 的零值初始化），修复 `cannot initialize ... with unknown`。
+- **跨模块 sum 模式**：`match` 分支里写 `mod.Member` 时被当作字段访问，报
+  `requires a member name`；`sem` 与 CGen 统一改用成员名补全，支持限定模式。
 - **Legacy AOT 恢复共享前端导入**：`vc.py` 从 `front.py` 导入 `FRAME_BYTES` 与
   `FRAME_SLOTS`，修复抽取后 `NameError`；`tests/run_aot_tests.sh` 25/25。
 - **Linux 基础回归行尾兼容**：`tests/run_tests.sh` 在比较前统一去除 `\r`，避免
