@@ -109,6 +109,24 @@ static Value v_fn_call(Value fn, Value *args, long long argc) {
     return f->fn(f->recv, args, argc);
 }
 
+/* Zero value of a function type: a callable handle with no target. */
+static Value v_fn_zero(void) {
+    return v_obj(20, NULL);
+}
+
+/* Capture environment for a closure: the captured values in declaration order.
+ * Tag 21 keeps it out of ordinary array printing and copying helpers. */
+static Value v_clo_env(Value *caps, long long n) {
+    Arr *a = (Arr *)malloc(sizeof(Arr));
+    if (!a) v_die(VMSG_OOM);
+    a->len = n;
+    a->cap = n;
+    a->data = (Value *)malloc(sizeof(Value) * (size_t)(n > 0 ? n : 1));
+    if (!a->data) v_die(VMSG_OOM);
+    for (long long i = 0; i < n; i++) a->data[i] = caps[i];
+    return v_obj(21, a);
+}
+
 static Value v_error(Value msg) {
     Value v;
     v.tag = 6;
@@ -1055,6 +1073,10 @@ static void v_print_value(Value v, FILE *f) {
         }
         fputc('}', f);
         free(items);
+    } else if (v.tag == 20) {
+        fputs("<fn>", f);
+    } else if (v.tag == 21 && v.u.p) {
+        fputs("<closure>", f);
     } else if (v.tag >= T_ENUM_BASE) {
         if (g_enum_str) {
             Value s = g_enum_str(v.tag - T_ENUM_BASE, v);

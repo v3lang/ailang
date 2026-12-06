@@ -263,7 +263,10 @@ class ExprIR:
             return self.emit("push", (base, item))
         if kind == "call":
             args = tuple(self.lower(a) for a in node[2])
-            return self.emit("call", (str(node[1]), args))
+            if isinstance(node[1], str):
+                return self.emit("call", (node[1], args))
+            # Call through a value: keep the lowered callee expression.
+            return self.emit("call", (self.lower(node[1]), args))
         if kind == "methodcall":
             receiver = self.lower(node[1])
             args = tuple(self.lower(a) for a in node[3])
@@ -314,7 +317,10 @@ class ExprIR:
         if op == "push":
             return ("push", r(args[0]), r(args[1]))
         if op == "call":
-            return ("call", args[0], [r(a) for a in args[1]])
+            # A leading `%` marks a lowered callee expression; anything else is
+            # a plain function name.
+            callee = r(args[0]) if args[0].startswith("%") else args[0]
+            return ("call", callee, [r(a) for a in args[1]])
         if op == "methodcall":
             return ("methodcall", r(args[0]), args[1], [r(a) for a in args[2]])
         if op == "array":

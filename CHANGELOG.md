@@ -4,15 +4,28 @@
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
 legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工作树（Windows 本机
 自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找、
-共享前端、可选类型收窄、sum type、泛型函数、泛型结构体）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+共享前端、可选类型收窄、sum type、泛型函数、泛型结构体、函数值/闭包）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased] - 2026-12-06
+## [Unreleased] - 2026-12-07
 
 ### Added
 
+- **函数值与闭包（批次 D 第四项）**：函数类型 `fn (int) int` 可作参数、返回值、
+  结构体字段、数组元素与 `type` 别名（`type IntFn = fn () int`），规范化文本
+  `fn(int,string)bool` / `fn()` / `fn(int)` 与位置式打印 `fn (int, int) int` 已与官方
+  V 对齐；具名函数可直接作值（`f := add`，跨模块 `f := shapes.double`），callee 支持
+  任意表达式（`fns[0](x)`、`h.op(x)`、`(fn () int {...})()`）。匿名函数
+  `fn (x int) int {...}`、无返回 `fn ()` 与显式捕获 `fn [a, b] (...)` 均已支持，捕获
+  按值快照（建闭包后改原变量不影响闭包）；捕获列表漏写、未知名字、改写捕获变量各有
+  独立诊断，另新增 `not callable`、函数值实参个数/类型诊断。运行时复用 `VFn{fn, recv}`，
+  捕获环境以 tag 21 的 `Arr*` 放入 `recv` 槽，具名函数走 `v_fnv_<name>` 包装器。
+  本子集还支持隐式捕获列表与 `fn` 类型零值声明（相对官方 V 的超集，已在文档标注）。
+  新增 `tests/c_only/closures/`（6 个成功用例 + 6 个诊断）、
+  `tests/modules/module_fn_value/`、conformance `closures`，
+  合计 C-only 226、模块 69、conformance 18。泛型约束仍未实现。
 - **泛型结构体（批次 D 第三项）**：`struct Name[T]` 声明，`Name[int]` 类型注解与
   字面量（字段名、位置式、零值 `Name[int]{}`），字段类型在实例化时替换；与函数泛型
   共用单态化路线，按 `(base, targs)` 生成普通具体结构体（`Pair__int`、

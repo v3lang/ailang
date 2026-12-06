@@ -429,6 +429,22 @@ msg_generic_zero: .asciz "generic type parameter `{type}` cannot be zero-initial
 msg_generic_struct_arity: .asciz "struct `{name}` expects {want} type argument(s), got {got}"
 .globl msg_generic_struct_unknown
 msg_generic_struct_unknown: .asciz "unknown generic struct `{name}`"
+.globl msg_sem_fn_needs_targs
+msg_sem_fn_needs_targs: .asciz "generic function `{name}` needs explicit type arguments to be used as a value"
+.globl msg_sem_lambda_param
+msg_sem_lambda_param: .asciz "lambda parameter `{name}` needs a type annotation"
+.globl msg_sem_fn_arity
+msg_sem_fn_arity:  .asciz "`{name}` expects {arity} argument(s), got {actual}"
+.globl msg_sem_fn_arg
+msg_sem_fn_arg:    .asciz "argument {index} of `{name}` expects {expected}, got {actual}"
+.globl msg_sem_fn_generic_value
+msg_sem_fn_generic_value: .asciz "generic function `{name}` is not a first-class value"
+.globl msg_sem_not_callable
+msg_sem_not_callable: .asciz "`{type}` is not callable"
+.globl msg_sem_capture_unknown
+msg_sem_capture_unknown: .asciz "closure captures unknown variable `{name}`"
+.globl msg_sem_capture_missing
+msg_sem_capture_missing: .asciz "`{name}` must be explicitly listed as inherited variable to be used inside a closure"
 .globl msg_c_dup_var
 msg_c_dup_var:     .asciz "duplicate variable `{name}`"
 .globl msg_c_unknown_var

@@ -317,7 +317,8 @@ class Loader:
                                     parsed.parser.spans, spans_all,
                                     local_interfaces=module_interfaces[module],
                                     export_interfaces=export_interfaces,
-                                    all_interfaces=module_interfaces)
+                                    all_interfaces=module_interfaces,
+                                    all_funcs=module_names)
                 for cname, cexpr in parsed.parser.const_exprs.items():
                     qname = self._qualify(module, cname)
                     if qname in consts_all:
@@ -524,7 +525,8 @@ class Resolver:
                  spans_out: Optional[Dict[int, Tuple[str, int]]] = None,
                  local_interfaces: Optional[Set[str]] = None,
                  export_interfaces: Optional[Dict[str, Set[str]]] = None,
-                 all_interfaces: Optional[Dict[str, Set[str]]] = None) -> None:
+                 all_interfaces: Optional[Dict[str, Set[str]]] = None,
+                 all_funcs: Optional[Dict[str, Set[str]]] = None) -> None:
         self.module = module
         self.aliases = aliases
         self.local_funcs = local_funcs
@@ -544,6 +546,7 @@ class Resolver:
         self.all_types = all_types
         self.all_consts = all_consts
         self.all_interfaces = all_interfaces or {}
+        self.all_funcs = all_funcs or {}
         self.spans_in = spans_in or {}
         self.spans_out = spans_out if spans_out is not None else {}
 
@@ -690,6 +693,13 @@ class Resolver:
                     if member in self.all_consts.get(actual, set()):
                         raise ValueError(vc.msg("msg_module_private_const",
                                                 module=actual, name=member))
+                    if member in self.exports.get(actual, set()):
+                        # `mod.fn` used as a value: rewrite to the qualified
+                        # function name so the callee can be wrapped.
+                        return ("var", self.qualified_name(actual, member))
+                    if member in self.all_funcs.get(actual, set()):
+                        raise ValueError(vc.msg("msg_module_private_fn",
+                                                module=actual, name=member))
             if (base[0] == "field" and base[1][0] == "var"
                     and str(base[1][1]) in self.aliases):
                 prefix = str(base[1][1])
@@ -706,6 +716,10 @@ class Resolver:
         if kind == "is" or kind == "as":
             return (kind, self.expr(node[1]), self.type_name(str(node[2])))
         if kind == "call":
+            if not isinstance(node[1], str):
+                # Call through a value (`fns[0](x)`): the callee is an
+                # expression, not a name to resolve.
+                return ("call", self.expr(node[1]), self.expr(node[2]))
             return ("call", self.call_name(str(node[1])), self.expr(node[2]))
         if kind == "gcall":
             return ("gcall", self.call_name(str(node[1])),

@@ -26,9 +26,10 @@ from typing import Dict, List, Optional, Tuple
 from front import (TYPE_SLOTS, TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
                    GenericStructInstances, InterfaceDecl,
                    InterfaceMethod, MethodDecl,
-                   Parser, array_elem_type, fixed_array_parts, format_diagnostic,
-                   format_position, lex, mangle_instance, msg, resolve_type,
-                   split_map_type, unify_type)
+                   Parser, array_elem_type, fixed_array_parts, fn_type_parts,
+                   fn_type_pretty, fn_type_text, format_diagnostic, format_position, is_fn_type,
+                   lex, mangle_instance, msg, resolve_type, split_map_type,
+                   unify_type)
 import sem
 import viropt
 import modules
@@ -124,6 +125,9 @@ class CGen:
         self.current_ret = ""
         self.current_str_type = ""
         self.func_defers: List[list] = []
+        self.lambda_defs: List[str] = []
+        self.lambda_seq = 0
+        self.fn_refs: set = set()
 
     def norm(self, t: str) -> str:
         return self.struct_instances.resolve(resolve_type(t, self.aliases))
@@ -141,6 +145,12 @@ class CGen:
 
     def walk_type_slots(self, node: object) -> None:
         if isinstance(node, list):
+            if node and node[0] == "lambda":
+                for _pname, ptype in node[2]:
+                    self.norm(str(ptype))
+                self.norm(str(node[3]))
+                self.walk_type_slots(node[4])
+                return
             for item in node:
                 self.walk_type_slots(item)
             return
@@ -272,6 +282,10 @@ class CGen:
     def c_func(self, name: str) -> str:
         return "fn_" + name.replace(".", "__")
 
+    def c_fnv(self, name: str) -> str:
+        """Adapter with the uniform `(recv, args, argc)` function-value ABI."""
+        return "v_fnv_" + name.replace(".", "__")
+
     def push_scope(self) -> None:
         self.scopes.append({})
         self.narrowed_scopes.append({})
@@ -331,6 +345,8 @@ class CGen:
             return T_ARR
         if ftype.startswith("map["):
             return T_MAP
+        if is_fn_type(ftype):
+            return T_FN
         if ftype in TYPE_TAGS:
             return TYPE_TAGS[ftype]
         if ftype in self.enum_ids:
@@ -352,6 +368,8 @@ class CGen:
                 inner = self.zero_for(elem)
                 return f"v_arr_make({length}, {', '.join([inner] * length)})"
             return f"v_arr_fixed({length}, {self.field_tag(elem)})"
+        if is_fn_type(ftype):
+            return "v_fn_zero()"
         return f"v_zero({self.field_tag(ftype)})"
 
     def generic_target(self, name: str, targs: Optional[List[str]],
@@ -402,10 +420,21 @@ class CGen:
         if kind == "float":
             return "f64"
         if kind == "var":
-            narrowed = self.narrowed_type(str(node[1]))
+            name = str(node[1])
+            narrowed = self.narrowed_type(name)
             if narrowed:
                 return narrowed
-            return self.var_types.get(str(node[1]), "")
+            own = self.var_types.get(name, "")
+            if own:
+                return own
+            if name in self.func_returns:
+                params = [t for _p, t in self.func_param_types.get(name, [])]
+                return fn_type_text(params, self.func_returns[name])
+            return ""
+        if kind == "lambda":
+            return fn_type_text([str(t) for _p, t in node[2]], str(node[3]))
+        if kind == "fnzero":
+            return "fn()"
         if kind == "enumval":
             return self.norm(str(node[1]))
         if kind == "structlit":
@@ -499,14 +528,23 @@ class CGen:
                     return "string"
                 if name == "new":
                     return parent
+                parts = fn_type_parts(self.declared_field_type(parent, name))
+                if parts is not None:
+                    return parts[1]
             return ""
         if kind == "call":
             name = str(node[1])
+            if isinstance(node[1], (list, tuple)):
+                parts = fn_type_parts(self.norm(self.type_of(node[1])))
+                return parts[1] if parts is not None else ""
             if self.norm(name) in self.sum_types:
                 return self.norm(name)
             fn_method = self.lookup_fn_method(name)
             if fn_method is not None:
                 return self.methods[fn_method].ret
+            parts = fn_type_parts(self.norm(self.var_types.get(name, "")))
+            if parts is not None:
+                return parts[1]
             if name in self.func_returns:
                 return self.func_returns[name]
             if name in self.generics:
@@ -536,6 +574,65 @@ class CGen:
         return ""
 
     # ---------------------------------------------------------------- exprs
+    def fn_value(self, name: str) -> str:
+        """Create a `VFn` for a named function used as a value."""
+        if name in self.funcs:
+            self.fn_refs.add(name)
+            return f"v_fn_new({self.c_fnv(name)}, v_void())"
+        if name in self.generics:
+            self.err(msg("msg_sem_fn_generic_value", name=name))
+        self.err(msg("msg_c_unknown_var", name=name))
+        return "v_void()"
+
+    def lambda_value(self, node: list) -> str:
+        """Emit a thunk for an anonymous function and return a `VFn` handle."""
+        index = self.lambda_seq
+        self.lambda_seq += 1
+        params = [str(p) for p in node[1]]
+        captures = [(str(n), str(t)) for n, t in node[5]] if len(node) > 5 else []
+        saved_out = self.out
+        saved_indent = self.indent
+        saved_ret = self.current_ret
+        saved_defers = self.func_defers
+        saved_loops = self.loop_stack
+        self.out = []
+        self.indent = 1
+        self.current_ret = str(node[3])
+        self.func_defers = []
+        self.loop_stack = []
+        self.push_scope()
+        for cname, ctype in captures:
+            self.declare(cname, False, ctype)
+        for pname, ptype in node[2]:
+            self.declare(str(pname), False, str(ptype))
+        for st in node[4]:
+            self.stmt(st)
+        self.emit_defers()
+        self.emit("return v_void();")
+        body = self.out
+        self.pop_scope()
+        self.out = saved_out
+        self.indent = saved_indent
+        self.current_ret = saved_ret
+        self.func_defers = saved_defers
+        self.loop_stack = saved_loops
+        lines = [f"static Value v_lam_{index}(Value env, Value *args, long long argc) {{",
+                 "    (void)argc;"]
+        if captures:
+            lines.append("    Arr *cap = (Arr *)env.u.p;")
+            for i, (cname, _ctype) in enumerate(captures):
+                lines.append(f"    Value {self.c_name(cname)} = cap->data[{i}];")
+        for i, pname in enumerate(params):
+            lines.append(f"    Value {self.c_name(pname)} = args[{i}];")
+        lines.extend(body)
+        lines.append("}")
+        self.lambda_defs.append("\n".join(lines))
+        env = "v_void()"
+        if captures:
+            values = ", ".join(self.c_name(cname) for cname, _ctype in captures)
+            env = f"v_clo_env((Value[{len(captures)}]){{{values}}}, {len(captures)})"
+        return f"v_fn_new(v_lam_{index}, {env})"
+
     def expr(self, node: list) -> str:
         kind = node[0]
         if kind == "propagate":
@@ -613,6 +710,10 @@ class CGen:
             return f"v_float({text})"
         if kind == "zero":
             return f"v_zero({int(node[1])})"
+        if kind == "fnzero":
+            return "v_fn_zero()"
+        if kind == "lambda":
+            return self.lambda_value(node)
         if kind == "voidzero":
             return "v_void()"
         if kind == "zeroopt":
@@ -625,6 +726,8 @@ class CGen:
             return self.sum_as(node)
         if kind == "var":
             name = str(node[1])
+            if not self.has_var(name) and name not in self.var_types:
+                return self.fn_value(name)
             self.lookup(name)
             narrowed = self.narrowed_type(name)
             if narrowed:
@@ -1031,6 +1134,14 @@ class CGen:
                 return f"({self.expr(receiver)}, v_new_{sid}())"
             if name == "del":
                 return f"v_auto_del_{sid}({self.expr(receiver)})"
+            # `h.f(x)` with a function-typed field: call the stored handle.
+            field_type = self.declared_field_type(rtype, name)
+            if field_type and is_fn_type(field_type):
+                fn_value = self.field_get_path(self.expr(receiver), rtype, [name])
+                args = self.call_values(fn_type_parts(field_type)[0], node[3])
+                vals = ", ".join(args)
+                ptr = f"(Value[{len(args)}]){{{vals}}}" if vals else "(Value *)0"
+                return f"v_fn_call({fn_value}, {ptr}, {len(args)})"
         self.err(msg("msg_sem_unknown_method", struct=rtype, name=name))
         return "v_void()"
 
@@ -1046,6 +1157,14 @@ class CGen:
         return "fn_iface_" + interface.replace(".", "__") + "_" + name.replace(".", "__")
 
     def call(self, node: list) -> str:
+        if isinstance(node[1], (list, tuple)):
+            # `fns[0](x)`: the callee is an arbitrary expression yielding a
+            # function value.
+            callee = self.expr(node[1])
+            args = [self.expr(a) for a in node[2]]
+            vals = ", ".join(args)
+            ptr = f"(Value[{len(args)}]){{{vals}}}" if vals else "(Value *)0"
+            return f"v_fn_call({callee}, {ptr}, {len(args)})"
         name = str(node[1])
         # A sum type "constructor" is a static marker: the value is simply the
         # member value, so the runtime representation is unchanged.
@@ -1071,7 +1190,7 @@ class CGen:
             # Pass a Value array instead of varargs. This avoids the Windows
             # x64 struct-varargs ABI gap in TinyCC 0.9.27.
             if args:
-                call = f"{fn}({len(args)}, (Value[]){{{', '.join(args)}}})"
+                call = f"{fn}({len(args)}, (Value[{len(args)}]){{{', '.join(args)}}})"
             else:
                 call = f"{fn}(0, (Value *)0)"
             return f"({call}, v_void())"
@@ -1111,6 +1230,11 @@ class CGen:
             args = self.args_for(method.param_types, node[2])
             vals = ", ".join(args) if args else ""
             return f"v_fn_call({self.c_name(name)}, (Value[]){{{vals}}}, {len(args)})"
+        if self.has_var(name) and fn_type_parts(
+                self.norm(self.var_types.get(name, ""))) is not None:
+            vals = ", ".join(args)
+            ptr = f"(Value[{len(args)}]){{{vals}}}" if vals else "(Value *)0"
+            return f"v_fn_call({self.c_name(name)}, {ptr}, {len(args)})"
         if name in self.generics:
             mangled = self.generic_target(name, None, node[2])
             args = self.args_for(self.func_param_types.get(mangled, []), node[2])
@@ -1764,8 +1888,13 @@ class CGen:
         self.emit("}")
 
     def field_repr(self, ftype: str, expr: str, allow_explicit: bool = True) -> str:
+        ftype = self.norm(ftype)
         if ftype in self.sum_types:
             return f"v_sum_str_{self.sum_ids[ftype]}({expr})"
+        parts = fn_type_parts(ftype)
+        if parts is not None:
+            # Function values format as their signature, like official V.
+            return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         if ftype in self.struct_defs:
             fsid = self.struct_ids[ftype]
             method = self.methods.get((ftype, "str"))
@@ -1803,6 +1932,11 @@ class CGen:
             return self.field_repr(self.type_of(node), self.expr(node))
         if ftype == "string" and self.type_of(node) in self.sum_types:
             return self.field_repr(self.type_of(node), self.expr(node))
+        if ftype == "string":
+            parts = fn_type_parts(self.norm(self.type_of(node)))
+            if parts is not None:
+                # Function values format as their signature, like official V.
+                return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         return self.expr(node)
 
     def args_for(self, param_types: List[Tuple[str, str]], nodes: list) -> List[str]:
@@ -1811,17 +1945,36 @@ class CGen:
             for i, node in enumerate(nodes)
         ]
 
+    def declared_field_type(self, rtype: str, field: str) -> str:
+        """Declared type of a direct field, or "" when there is none."""
+        for fname, ftype in self.struct_defs.get(rtype, []):
+            if fname == field:
+                return ftype
+        return ""
+
+    def call_values(self, param_types: List[str], nodes: list) -> List[str]:
+        """Emit call arguments for a signature known only as a type list."""
+        return [self.value_for(ptype, arg)
+                for ptype, arg in zip(param_types, nodes)]
+
     def string_arg(self, node: list) -> str:
         ftype = self.type_of(node)
         expr = self.expr(node)
         if ftype in self.struct_defs or ftype in self.sum_types:
             return self.field_repr(ftype, expr)
+        parts = fn_type_parts(self.norm(ftype))
+        if parts is not None:
+            return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         return f"v_to_str({expr})"
 
     def print_arg(self, node: list) -> str:
         ftype = self.type_of(node)
         if ftype in self.struct_defs or ftype in self.sum_types:
             return self.field_repr(ftype, self.expr(node))
+        parts = fn_type_parts(self.norm(ftype))
+        if parts is not None:
+            # Function values print as their signature, like official V.
+            return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         return self.expr(node)
 
     def generated_methods_code(self) -> None:
@@ -1966,6 +2119,20 @@ class CGen:
         self.indent -= 1
         self.emit("}")
 
+    def fn_wrappers_code(self) -> None:
+        """Emit one `(recv, args, argc)` adapter per user function."""
+        for name, (params, _body) in self.funcs.items():
+            if name.startswith("C."):
+                continue
+            self.emit(f"static Value {self.c_fnv(name)}(Value recv, Value *args, long long argc) {{")
+            self.indent += 1
+            self.emit("(void)recv;")
+            self.emit("(void)argc;")
+            call_args = ", ".join(f"args[{i}]" for i, _ in enumerate(params))
+            self.emit(f"return {self.c_func(name)}({call_args});")
+            self.indent -= 1
+            self.emit("}")
+
     def program(self) -> str:
         out = [f"#include {inc}" for inc in self.includes]
         out.append('#include "funcs.c"')
@@ -1989,6 +2156,13 @@ class CGen:
         for name, (params, _) in self.funcs.items():
             sig = ", ".join("Value" for _ in params) if params else "void"
             self.emit(f"Value {self.c_func(name)}({sig});")
+        # Uniform function-value adapters, referenced from every function body.
+        for name in self.funcs:
+            if not name.startswith("C."):
+                self.emit(f"static Value {self.c_fnv(name)}(Value, Value *, long long);")
+        # Lambda thunks are discovered while their enclosing bodies are emitted,
+        # so remember where their prototypes have to be spliced in.
+        self.lambda_proto_at = len(self.out)
         # Bound-method adapters are defined after the method bodies but main
         # (an ordinary function) may reference them first.
         for method in self.methods.values():
@@ -2005,6 +2179,13 @@ class CGen:
             self.method_function(method)
         # Bound-method adapters need the method bodies declared above.
         self.bound_methods_code()
+        # Lambda thunks only call functions already declared, so they can be
+        # emitted after every user body and before main.
+        protos = [f"static Value v_lam_{i}(Value, Value *, long long);"
+                  for i in range(self.lambda_seq)]
+        self.out[self.lambda_proto_at:self.lambda_proto_at] = protos
+        self.out.extend(self.lambda_defs)
+        self.fn_wrappers_code()
         # main wrapper
         self.emit("int main(int argc, char **argv) {")
         self.indent += 1

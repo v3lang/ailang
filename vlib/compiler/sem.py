@@ -25,7 +25,8 @@ from typing import Dict, List, Optional, Tuple
 
 from front import (TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
                    GenericStructInstances, MethodDecl,
-                   array_elem_type, fixed_array_parts, mangle_instance,
+                   array_elem_type, fixed_array_parts, fn_type_parts,
+                   fn_type_text, is_fn_type, mangle_instance,
                    msg as _catalog, resolve_type, subst_node, subst_type,
                    unify_type)
 
@@ -112,6 +113,12 @@ def _compatible(expected: str, actual: str) -> bool:
         return _compatible(fixed[1], actual_fixed[1])
     if expected.startswith("map[") and actual == "map[any]any":
         return True
+    if actual == "fn" and is_fn_type(expected):
+        # A bound method value (`.str` / `p.method`) is untyped until called.
+        return True
+    if actual == "fn()" and is_fn_type(expected):
+        # `zero` of a function type: assignable to any concrete signature.
+        return True
     return expected == actual
 
 
@@ -175,6 +182,58 @@ class FnSig:
     name: str
     params: List[Tuple[str, str]]
     ret: str
+
+
+def _walk_names(node: object, refs: List[str], decls: set) -> None:
+    """Collect identifiers referenced and declared inside one lambda body."""
+    if isinstance(node, list):
+        # Statement lists and argument lists are plain sequences, not nodes.
+        for item in node:
+            _walk_names(item, refs, decls)
+        return
+    if not isinstance(node, tuple) or not node:
+        return
+    kind = str(node[0]) if isinstance(node[0], str) else ""
+    if kind == "lambda":
+        # Nested lambdas resolve their own captures; only their creation
+        # site matters here (the lambda value itself captures nothing).
+        return
+    if kind == "vardecl":
+        decls.add(str(node[1]))
+    elif kind == "forin":
+        for name in node[1]:
+            decls.add(str(name))
+    elif kind == "for":
+        first = node[1]
+        if isinstance(first, (list, tuple)) and first and first[0] == "vardecl":
+            decls.add(str(first[1]))
+    elif kind == "var":
+        refs.append(str(node[1]))
+        return
+    elif kind in ("assign", "inc"):
+        refs.append(str(node[1]))
+        return
+    for item in node[1:]:
+        _walk_names(item, refs, decls)
+
+
+def lambda_captures(body: object, params: List[str],
+                    lookup) -> List[Tuple[str, str]]:
+    """Free variables of `body` that resolve in enclosing scopes, in order."""
+    refs: List[str] = []
+    decls: set = {str(p) for p in params}
+    _walk_names(body, refs, decls)
+    found: List[Tuple[str, str]] = []
+    seen: set = set()
+    for name in refs:
+        if name in decls or name in seen:
+            continue
+        seen.add(name)
+        sym = lookup(name)
+        if sym is None:
+            continue
+        found.append((name, sym.type))
+    return found
 
 
 @dataclass
@@ -597,6 +656,10 @@ class Analyzer:
             from front import split_map_type
             parts = split_map_type(t)
             return parts is not None and self._type_exists(parts[0]) and self._type_exists(parts[1])
+        if is_fn_type(t):
+            parts = fn_type_parts(t)
+            return parts is not None and all(self._type_exists(p) for p in parts[0]) \
+                and self._type_exists(parts[1])
         return False
 
     def check_aliases(self) -> None:
@@ -1334,8 +1397,17 @@ class Analyzer:
         if kind == "zeroopt":
             return "?" + str(node[1])
         if kind == "var":
-            sym = self.require(str(node[1]))
-            return sym.type
+            name = str(node[1])
+            sym = self.lookup(name)
+            if sym is not None:
+                return sym.type
+            if name in self.generics:
+                raise ValueError(_msg("msg_sem_fn_needs_targs", name=name))
+            sig = self.sigs.get(name)
+            if sig is not None:
+                return fn_type_text([ptype for _pname, ptype in sig.params],
+                                    sig.ret)
+            raise ValueError(_msg("msg_sem_unknown_var", name=name))
         if kind == "enumval":
             enum = self.norm(str(node[1]))
             if enum not in self.enums:
@@ -1449,6 +1521,51 @@ class Analyzer:
             if iface not in self.interfaces:
                 raise ValueError(_msg("msg_sem_unknown_interface", name=iface))
             return iface
+        if kind == "fnzero":
+            return "fn()"
+        if kind == "lambda":
+            params, param_types, rettype, body = node[1], node[2], str(node[3]), node[4]
+            for pname, ptype in param_types:
+                if not ptype:
+                    raise ValueError(_msg("msg_sem_lambda_param", name=pname))
+            self.push()
+            explicit = node[6] if len(node) > 6 else None
+            if explicit is not None:
+                captures = []
+                seen_caps: set = set()
+                for cname in explicit:
+                    if cname in seen_caps:
+                        continue
+                    seen_caps.add(cname)
+                    sym = self.lookup(cname)
+                    if sym is None:
+                        raise ValueError(_msg("msg_sem_capture_unknown",
+                                              name=cname))
+                    captures.append((cname, sym.type))
+            else:
+                captures = lambda_captures(body, [str(p) for p in params],
+                                           self.lookup)
+            for cname, ctype in captures:
+                self.declare(cname, self.norm(ctype), False, self.current_pos,
+                             warn=False)
+            for pname, ptype in param_types:
+                self.declare(str(pname), self.norm(ptype), False,
+                             self.current_pos, warn=False)
+            if explicit is not None:
+                free = lambda_captures(body, [str(p) for p in params], self.lookup)
+                for fname, _ftype in free:
+                    if fname not in explicit:
+                        raise ValueError(_msg("msg_sem_capture_missing",
+                                              name=fname))
+            previous = self.ret_type
+            self.ret_type = self.norm(rettype)
+            self.stmts(body)
+            self.require_return(body, self.ret_type)
+            self.ret_type = previous
+            self.pop()
+            node[5][:] = captures
+            return fn_type_text([self.norm(t) for _p, t in param_types],
+                                self.norm(rettype))
         if kind == "bin":
             op = str(node[1])
             left = self.norm(self.expr_type(node[2]))
@@ -1725,8 +1842,29 @@ class Analyzer:
                 if name == "new":
                     return rtype
                 return ""
+            # `h.f(x)` where `f` is a struct field of function type.
+            path = self.field_path(rtype, name)
+            if path is not None:
+                ftype = self.norm(self.check_field_path(rtype, path, False))
+                parts = fn_type_parts(ftype)
+                if parts is not None:
+                    params, ret = parts
+                    if len(args) != len(params):
+                        raise ValueError(_msg("msg_sem_fn_arity", name=name,
+                                              arity=len(params),
+                                              actual=len(args)))
+                    for index, (want, arg) in enumerate(zip(params, args)):
+                        actual = self.expr_type(arg)
+                        if not self.compatible(want, actual):
+                            raise ValueError(_msg("msg_sem_fn_arg", name=name,
+                                                  index=index + 1,
+                                                  expected=want,
+                                                  actual=actual or "unknown"))
+                    return ret
             raise ValueError(_msg("msg_sem_unknown_method", struct=rtype, name=name))
         if kind == "call":
+            if isinstance(node[1], (list, tuple)):
+                return self.call_value_type(node[1], node[2])
             return self.call_type(str(node[1]), node[2])
         if kind == "gcall":
             name = str(node[1])
@@ -1746,6 +1884,24 @@ class Analyzer:
         if variant not in self.sum_types[stype]:
             raise ValueError(_msg("msg_sum_not_variant", type=stype, variant=variant))
         return stype, variant
+
+    def call_value_type(self, callee: Node, args: list) -> str:
+        """Type of `f(args)` where `f` is an arbitrary expression of fn type."""
+        ctype = self.norm(self.expr_type(callee))
+        parts = fn_type_parts(ctype)
+        if parts is None:
+            raise ValueError(_msg("msg_sem_not_callable", type=ctype or "unknown"))
+        params, ret = parts
+        if len(args) != len(params):
+            raise ValueError(_msg("msg_sem_fn_arity", name="<value>",
+                                  arity=len(params), actual=len(args)))
+        for index, (want, arg) in enumerate(zip(params, args)):
+            actual = self.expr_type(arg)
+            if not self.compatible(want, actual):
+                raise ValueError(_msg("msg_sem_fn_arg", name="<value>",
+                                      index=index + 1, expected=want,
+                                      actual=actual or "unknown"))
+        return ret
 
     def call_type(self, name: str, args: list) -> str:
         if self.in_const and name not in (
@@ -1790,6 +1946,21 @@ class Analyzer:
             method = self.methods[(rtype, method_name)]
             self.check_method_args(rtype, method_name, method, args)
             return self.norm(method.ret)
+        if sym is not None and is_fn_type(self.norm(sym.type)):
+            params, ret = fn_type_parts(self.norm(sym.type))
+            if len(args) != len(params):
+                raise ValueError(_msg("msg_sem_fn_arity", name=name,
+                                      arity=len(params), actual=len(args)))
+            for index, (want, arg) in enumerate(zip(params, args)):
+                actual = self.expr_type(arg)
+                if not self.compatible(want, actual):
+                    raise ValueError(_msg("msg_sem_fn_arg", name=name,
+                                          index=index + 1, expected=want,
+                                          actual=actual or "unknown"))
+            return ret
+        if sym is not None and sym.type:
+            # A local value that exists but is not of a callable type.
+            raise ValueError(_msg("msg_sem_not_callable", type=self.norm(sym.type)))
         gen = self.generics.get(name)
         if gen is not None:
             return self.call_generic(gen, args)

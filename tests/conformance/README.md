@@ -44,7 +44,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 `make test` 调用 `--golden-only`，因此不要求安装官方 V；`make test-conformance`
 可单独重跑。
 
-## 当前用例（17）
+## 当前用例（18）
 
 | 用例 | 覆盖点 |
 |---|---|
@@ -65,6 +65,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 | `sum_types.v` | `type X = A \| B` 声明、`X(V{...})` 构造、`is`、`as`、`match` 收窄、内建标量成员、位置式结构体字面量 |
 | `generics.v` | `fn f[T]` 泛型声明、按实参推断、显式 `f[int](...)`、`[]T` 参数、`[]T{}` 零值容器 |
 | `generic_structs.v` | `struct Pair[T]` 声明、`Pair[int]`/`Pair[string]` 字面量、泛型方法 `first()`、字段访问 |
+| `closures.v` | 函数类型 `fn (int, int) int` 作参数、具名函数作值、`println(f)` 的签名打印、显式捕获 `fn [base]`、按值快照、返回闭包、匿名函数、`fn ()` 无返回与打印 |
 
 ## golden 更新规则
 
@@ -123,3 +124,17 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 
 后续批次应优先补 `for-in` 范围、enum 简写分支、接口显式转换，再用官方 V 重新
 生成对应用例。
+
+## 函数值与闭包的已知差异
+
+- 官方 V 0.5.2 要求闭包**显式列出**继承变量（`fn [base] (x int) int {...}`），漏写报
+  “must be explicitly listed as inherited variable”；vlang 两种都支持，不写列表时
+  自动按值捕获。`cases/closures.v` 统一写显式列表。
+- 官方不接受 `mut h fn (int) int` 这种 `fn` 类型零值声明（语法错误），vlang 支持
+  （零值为 `v_fn_zero()`）；官方的 `fn` 结构体字段未初始化只发 notice，vlang 直接给零值。
+  这两点是 vlang 的超集，因此不进 conformance。
+- `[]fn () int{}`：vlang 可直接写；官方 V 0.5.2 报 `expression evaluated but not used`，
+  需要 `type IntFn = fn () int` + `[]IntFn{}`。`tests/c_only/closures/closure_loop.v`
+  与 `tests/c_only/closures/fn_type_alias.v` 用别名写法，两种编译器都能过。
+- 打印函数值：两边都输出 `fn (int, int) int` / `fn ()`，无差异。
+- vlang 捕获结构体是浅拷贝，官方是深拷贝；`cases/closures.v` 只捕获标量。

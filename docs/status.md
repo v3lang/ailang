@@ -3,7 +3,7 @@
 状态：v0.2.2 工作树，2026-12-06。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
-最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数与泛型结构体已落地；同名重载仍留待解冻批次。
+最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体与函数值/闭包已落地；同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -35,6 +35,8 @@
 | 泛型函数 `fn f[T](x T) T`（推断、显式实参、单态化、`?T`/`[]T`/`map[K]V`、跨模块 `pub fn`） | 否 | 是 | 否 | 否 | `c-only` |
 | 共享前端 `front.py`（lexer/parser/AST/span，C 后端与 `vc.py` 共用） | 否 | 是 | 是（经 `vc.py` 导入） | 否 | `front` |
 | 泛型结构体 `struct Name[T]`（`Name[int]` 注解/字面量、字段替换、泛型方法、零值、跨模块 `pub struct`） | 否 | 是 | 否 | 否 | `c-only` |
+| 函数类型与函数值（`fn (int) int` 注解/字段/数组元素/`type` 别名、具名函数作值、任意表达式作 callee、匿名函数、跨模块 `pub fn` 作值） | 否 | 是 | 否 | 否 | `c-only` |
+| 闭包（显式 `fn [a, b]` / 隐式捕获、按值快照、返回闭包、嵌套闭包；超集：隐式列表、`fn` 类型零值声明） | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型约束（`[T: IComparable]` 一类） | 否 | 否 | 否 | 否 | 未实现 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
@@ -333,7 +335,51 @@ fn main() {
   前缀（`shapes.max_of__int`）。
 - 局限：没有泛型约束；泛型体内不能用类型参数做零值声明（`mut x T`），解析期报
   ``generic type parameter `T` cannot be zero-initialised here``；泛型函数不能取为
-  函数值（函数类型本身也未落地）。
+  函数值（报 ``generic function `f` needs explicit type arguments```）。
+- 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
+
+### 函数值与闭包
+
+```v
+fn add(a int, b int) int { return a + b }
+
+fn apply(f fn (int, int) int, x int, y int) int { return f(x, y) }
+
+fn adder(base int) fn (int) int {
+	return fn [base] (x int) int { return base + x }
+}
+
+fn main() {
+	f := add                       // 具名函数作值
+	println(f(2, 3))               // 5
+	println(f)                     // fn (int, int) int
+	println(apply(add, 4, 5))      // 9
+	mut count := 10
+	bump := fn [count] (x int) int { return count + x }
+	count = 99
+	println(bump(5))               // 15，按值快照
+	plus := adder(100)
+	println(plus(1))               // 101
+}
+```
+
+- 函数类型规范化为 `fn(int,string)bool`、`fn()`、`fn(int)`（无返回），跨模块、
+  mangling 与 `type IntFn = fn () int` 别名共用同一套文本；打印与插值还原成 V 风格
+  `fn (int, int) int` / `fn ()`，与官方一致。
+- 函数值可作参数、返回值、结构体字段、数组/map 元素与变量初值；callee 支持任意
+  表达式（`fns[0](x)`、`h.op(x)`、`(fn () int {...})()`）；跨模块 `pub fn` 可作值
+  （`f := shapes.double`）。
+- 运行时复用既有 `VFn{fn, recv}`：具名函数经 `v_fnv_<name>` 包装器，闭包把捕获环境
+  包成 `Arr*` 放进 `recv` 槽；调用统一走 `v_fn_call`，捕获环境由 `v_clo_env` 分配。
+- 捕获分析用自由变量扫描：写 `fn [a, b] (...)` 时按列表声明**只读**局部变量，漏写报
+  `` `a` must be explicitly listed as inherited variable to be used inside a closure ``，
+  未知名字报 ``closure captures unknown variable `nope```；不写列表时按自由变量自动
+  捕获（**本子集超集**，官方 V 要求显式列出）。捕获取值快照，捕获后改原变量不影响闭包。
+- 诊断：调用值类型不符报 ``argument 1 of `f` expects int, got string``、个数不符报
+  `` `f` expects 1 argument(s), got 2``，调用非函数值报 `` `int` is not callable``。
+- 局限：捕获结构体是浅拷贝（`Value` 指针），与 V 深拷贝语义有差；捕获环境不参与
+  回收；闭包内不能 `break`/`continue` 外层循环；`fn` 类型零值声明（`mut h fn (int) int`）
+  与结构体未初始化 `fn` 字段是本子集的超集（官方为语法错误/notice）。
 - 仅 C 后端可用；解释器、Legacy AOT、`vgen` 未实现。
 
 ### 泛型结构体
@@ -743,11 +789,11 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 208 | 54 个成功用例各跑优化开关；100 个诊断/告警用例；Windows TCC 208/208 |
-| `make test-modules` | 67 | 24 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC 67/67 |
-| `make test-conformance` | 16 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
+| `make test-c-only` | 60 个成功用例各跑优化开关；106 个诊断/告警用例；Windows TCC/GCC 226/226 |
+| `make test-modules` | 69 | 25 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；Windows TCC/GCC 69/69 |
+| `make test-conformance` | 18 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 208 + 67 + 17 = 504` 项；`tests/` 下共 297 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 226 + 69 + 18 = 525` 项；`tests/` 下共 312 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。Linux TCC 模块仍待复跑。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
@@ -758,10 +804,10 @@ fn main() {
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2
 差分：有官方 V 时先校验 golden 未过期，再比较 vlang 的 stdout 逻辑行与退出码；
 `--golden-only` 只对提交的 `.out` 跑 vlang，供无官方 V 的 CI 使用；`--cc gcc`
-可显式指定 Linux 系统 GCC。当前 17 例，
+可显式指定 Linux 系统 GCC。当前 18 例，
 覆盖最小入口、算术、控制流、字符串、数组、结构体、方法、enum、defer、`!T` 结果、
 接口、嵌套容器、共享前端 lexer/parser 语法，以及签名/赋值/接口/可选类型收窄、sum type
-与泛型函数、泛型结构体；
+与泛型函数、泛型结构体、函数值与闭包；
 已知语法分歧见 `tests/conformance/README.md`。
 
 C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`strings/`、
@@ -790,13 +836,22 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 锁定实参个数、推断失败、实参冲突、非泛型名与类型参数重复、泛型体内零值声明，
 `diag_struct_arity/unknown/field_type` 锁定泛型结构体的实参个数、未知泛型与字段类型；
 `diag_*.v/.err` 锁定语义诊断文本。
+`closures/` 覆盖函数值与闭包：`fn_value.v`（具名函数作值、函数类型参数、结构体字段、
+数组元素、可变函数值变量与 `f(2, 3)`、`println(f)` 的 `fn (int, int) int` 形态）、
+`fn_type_alias.v`（`type IntFn = fn () int` 作参数/字段/`[]IntFn` 元素、lambda 形参为别名）、
+`closure_capture.v`（显式捕获、按值快照、返回闭包、嵌套闭包）、`closure_lambda.v`
+（匿名函数、立即调用、`fn ()` 无返回与打印）、`closure_loop.v`（循环内逐次捕获
+`fn [k]`）、`closure_extension.v`（本子集超集：隐式捕获列表与 `fn` 类型零值声明）；
+`diag_capture_missing/unknown/immutable`、`diag_fn_arity/arg`、`diag_not_callable`
+锁定捕获列表漏写/未知变量/改写捕获变量与函数值调用错误。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
 `str`、限定类型数组、跨文件结构体、传递导入、零值结构体、`pub const/type/enum` 与
 `module_fields` 的跨模块字段可见性/嵌入/方法提升、`module_sum` 的跨模块 sum type
 与 `module_generic` 的 `pub fn` 泛型推断/显式实例化、`module_generic_struct` 的跨模块
-`pub struct Pair[T]`/`Stack[T]` 与泛型方法；新增 `vlib_math` / `vlib_strings` /
+`pub struct Pair[T]`/`Stack[T]` 与泛型方法、`module_fn_value` 的跨模块 `pub fn` 作值
+（`f := shapes.double`、`apply(shapes.double, 5)`、`[]fn` 数组元素调用）；新增 `vlib_math` / `vlib_strings` /
 `vlib_arrays` / `vlib_os` 四个标准库用例和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、

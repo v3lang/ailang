@@ -328,6 +328,19 @@ landed:
   `pub struct`. Limits: no constraint checking; a struct prints as a single line
   `Pair[int]{a: 1}` (official V uses multiple lines); a generic body cannot
   zero-initialise a type parameter (`mut x T`).
+- Function values and closures: a function type is written `fn (int) int`
+  (`fn ()` when it returns nothing) and may be used as a parameter, return type,
+  struct field, array element, or `type IntFn = fn () int` alias. A named
+  function is a value (`f := add`, cross-module `f := shapes.double`) and call
+  through it as `f(2, 3)`; any expression can be the callee (`fns[0](x)`,
+  `h.op(x)`). Anonymous functions (`fn (x int) int { return x * x }`) can be
+  declared, passed, or called immediately; closures take an explicit capture
+  list `fn [base] (x int) int { ... }` and capture **by value snapshot** (mutating
+  the original afterwards does not affect the closure), including returned and
+  nested closures. `println(f)` prints `fn (int, int) int` like official V.
+  Limits: captured structs are shallow-copied; capture environments are never
+  freed; an implicit capture list (no `[...]`) and `fn`-typed zero-value
+  declarations are subset supersets (official V rejects them).
 - Diagnostic spans: syntax and semantic errors are uniformly printed as
   `file:line:col: vc: error: ...`; module-loading errors fall back to the entry
   file. Unused local variables and unused imports produce
@@ -446,7 +459,7 @@ are not implemented yet.
 | Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 208/208; modules 67/67 (gcc 13.3; Linux TCC rerun pending) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 208/208, modules 67/67 (TCC and GCC) |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 226/226, modules 69/69 (TCC and GCC), conformance 18/18 |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -552,10 +565,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 208/208,
-modules 67/67, and official conformance 17/17 on Windows TCC
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 226/226,
+modules 69/69, and official conformance 18/18 on Windows TCC
 (Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
-`make test` suite remains 199/199 and golden-only conformance is 17/17. C/TCC,
+`make test` suite remains 199/199 and golden-only conformance is 18/18. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
 assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
@@ -569,6 +582,7 @@ comparison) and P2 alignment.
 |----------|------|
 | Functions | `fn name(a int, b int) int { ... }` (parameter/return types are compatibility syntax and are skipped); generics `fn name[T](a T) T { ... }`, called as `name[int](...)` or inferred |
 | Generic structs | `struct Pair[T] { a T }`, annotated/constructed as `Pair[int]`, `Pair[int]{a: 1}`, `Pair[int]{}`; methods `fn (p Pair[T]) first() T`; square brackets only |
+| Function values and closures | Type `fn (int) int` (parameters/returns/struct fields/array elements/`type IntFn = fn () int`); named function as value `f := add`, any callee `fns[0](x)` / `h.op(x)` / `(fn () int {...})()`; anonymous `fn (x int) int {...}`, `fn ()`; explicit capture `fn [a, b] (x int) int {...}` (by-value snapshot), omitted list is a superset implicit capture |
 | Declarations | `const NAME = expr`, `const ( A = 1 B = 2 )`; `type Name = Existing`; `enum Name { a, b = 5, c }`, optionally `pub` for cross-module export |
 | Variables | `x = expr` (**declared immutable**; reassignment is an error), `mut x = expr` (mutable), `x := expr` (immutable, compatibility form), `mut x := expr` (mutable), `x i8` / `mut x i8` (uninitialized declaration, zero value by type), `x++` / `x--` (mutable variables only) |
 | Conditionals | `if cond { } else { }`, V style **without parentheses**; single-statement branches are also accepted |
@@ -679,7 +693,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
   `tests/compare_ast.sh` currently passes all 31 files.
 - Milestones 4/5 (arrays, structs, file IO, Windows argv): covered by both the
   interpreter and Python AOT; AOT 23/23, Windows feature regression 11/11, C/TCC
-  23/23, IR 7/7, C-only 208/208, modules 67/67. The shared `front.py` unifies the
+  23/23, IR 7/7, C-only 226/226, modules 69/69. The shared `front.py` unifies the
   lexer/parser/AST; `vc.py` keeps only the Legacy AOT code generator.
 - Milestone 6 (V-written code generator): `examples/compiler/vgen.v` reads source
   directly and generates GAS assembly, which runs after linking against the
@@ -756,7 +770,8 @@ Manual verification of arrays, structs, file IO, and Windows argv:
 
 ## Limitations
 
-- The shared subset has no global variables, closures, or modules (modules are
+- The shared subset has no global variables, closures (function values and
+  closures are C/TCC-backend only), or modules (modules are
   only in the first C/TCC version, and `map` is also C-backend-only). Floating
   point supports basic `f32/f64` conversion, arithmetic, and output, but no
   transcendental or scientific functions yet.

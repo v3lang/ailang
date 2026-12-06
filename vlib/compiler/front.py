@@ -232,9 +232,20 @@ TYPE_SLOTS = {
 def subst_node(node: object, binds: Dict[str, str]) -> object:
     """Copy an AST subtree, replacing type parameters in annotation slots."""
     if isinstance(node, list):
+        if node and node[0] == "lambda":
+            out = [subst_node(item, binds) for item in node]
+            out[2] = [(pname, subst_type(ptype, binds))
+                      for pname, ptype in node[2]]
+            out[3] = subst_type(str(node[3]), binds)
+            return out
         return [subst_node(item, binds) for item in node]
     if not isinstance(node, tuple) or not node:
         return node
+    if node[0] == "lambda":
+        return ("lambda", subst_node(node[1], binds),
+                [(pname, subst_type(ptype, binds)) for pname, ptype in node[2]],
+                subst_type(str(node[3]), binds), subst_node(node[4], binds), [],
+                None if len(node) <= 6 or node[6] is None else list(node[6]))
     slots = TYPE_SLOTS.get(str(node[0]), ())
     items = list(node)
     for idx in range(1, len(items)):
@@ -276,6 +287,64 @@ def mangle_type(t: str) -> str:
 def mangle_instance(name: str, targs: List[str]) -> str:
     """Mangled symbol for one instantiation of a generic declaration."""
     return name + "__" + "__".join(mangle_type(t) for t in targs)
+
+
+def _targ_ok(text: str) -> bool:
+    """Whether `text` could be a type argument rather than an index expression."""
+    return bool(_TYPE_TARG.match(text))
+
+
+_TYPE_TARG = re.compile(r"^[\[\]?!]*[A-Za-z_]")
+
+
+def fn_type_text(params: List[str], ret: str) -> str:
+    """Canonical text for a function type: `fn(int,string)bool`."""
+    return "fn(" + ",".join(params) + ")" + ret
+
+
+def fn_type_pretty(params: List[str], ret: str) -> str:
+    """V-style rendering of a function type: `fn (int, int) int`."""
+    text = "fn (" + ", ".join(params) + ")"
+    return text + (" " + ret if ret else "")
+
+
+def fn_type_parts(t: str) -> Optional[Tuple[List[str], str]]:
+    """Split `fn(A,B)R` into ([A, B], R); None for any other type."""
+    if not t or not t.startswith("fn("):
+        return None
+    depth = 0
+    end = -1
+    for i, ch in enumerate(t):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end < 0:
+        return None
+    inner = t[3:end]
+    params: List[str] = []
+    if inner:
+        depth = 0
+        cur = ""
+        for ch in inner:
+            if ch in "([":
+                depth += 1
+            elif ch in ")]":
+                depth -= 1
+            if ch == "," and depth == 0:
+                params.append(cur)
+                cur = ""
+                continue
+            cur += ch
+        params.append(cur)
+    return params, t[end + 1:]
+
+
+def is_fn_type(t: str) -> bool:
+    return fn_type_parts(t) is not None
 
 
 _TYPE_NAME_AT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -970,7 +1039,8 @@ class Parser:
             self.func_spans[name] = (self.source_path, decl_pos)
             params, param_types = self.parse_params()
             rettype = ""
-            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+            if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                    or self.at("p", "!") or self.at("kw", "fn")):
                 rettype = self.parse_type()
             if name.startswith("C."):
                 if self.at("p", ";"):
@@ -1061,7 +1131,8 @@ class Parser:
         tparams = self.parse_type_params()
         params, param_types = self.parse_params()
         rettype = ""
-        if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+        if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                or self.at("p", "!") or self.at("kw", "fn")):
             rettype = self.parse_type()
         saved = self.current_tparams
         self.current_tparams = tparams
@@ -1083,7 +1154,8 @@ class Parser:
         while not self.at("p", ")"):
             pname = str(self.take("id").val)
             ptype = ""
-            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+            if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                    or self.at("p", "!") or self.at("kw", "fn")):
                 ptype = self.parse_type()
             params.append(pname)
             param_types.append((pname, ptype))
@@ -1112,7 +1184,8 @@ class Parser:
         name = str(self.take("id").val)
         params, param_types = self.parse_params()
         rettype = ""
-        if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+        if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                or self.at("p", "!") or self.at("kw", "fn")):
             rettype = self.parse_type()
         body = self.parse_block()
         parts = generic_type_parts(stype)
@@ -1136,6 +1209,22 @@ class Parser:
 
     def parse_type(self) -> str:
         """Parse a type annotation used by functions, fields and zero values."""
+        if self.at("kw", "fn"):
+            self.pos += 1
+            self.take_p("(")
+            params: List[str] = []
+            while not self.at("p", ")"):
+                params.append(self.parse_type())
+                if self.at("p", ","):
+                    self.pos += 1
+                elif not self.at("p", ")"):
+                    raise ValueError(msg("msg_aot_expected", expected=", or )",
+                                         got=repr(self.cur().val)))
+            self.take_p(")")
+            ret = ""
+            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!") or self.at("kw", "fn"):
+                ret = self.parse_type()
+            return fn_type_text(params, ret)
         if self.at("p", "?") or self.at("p", "!"):
             prefix = str(self.take("p").val)
             return prefix + self.parse_type()
@@ -1182,6 +1271,8 @@ class Parser:
         resolved = resolve_type(ptype, self.type_aliases)
         if resolved != ptype:
             return self.zero_expr(resolved)
+        if is_fn_type(ptype):
+            return ("fnzero",)
         if ptype.startswith("?") or ptype.startswith("!"):
             return ("zeroopt", ptype[1:])
         if ptype.startswith("[]"):
@@ -1304,7 +1395,8 @@ class Parser:
             mname = str(self.take("id").val)
             params, param_types = self.parse_params()
             rettype = ""
-            if self.at("id") or self.at("p", "[") or self.at("p", "?") or self.at("p", "!"):
+            if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                    or self.at("p", "!") or self.at("kw", "fn")):
                 rettype = self.parse_type()
             if mname in seen:
                 raise ValueError(msg("msg_c_dup_method", struct=name, name=mname))
@@ -1465,6 +1557,8 @@ class Parser:
                            and self.toks[j].val == "." and self.toks[j + 1].kind == "id"):
                         j += 2
                     return j > pos + 1
+            if tok.kind == "kw" and tok.val == "fn":
+                return True
             if tok.kind == "p" and tok.val in ("?", "!"):
                 return type_at(pos + 1)
             if tok.kind == "p" and tok.val == "[":
@@ -1685,6 +1779,16 @@ class Parser:
                     else:
                         self.take_p("]")
                         node = ("index", node, first)
+            elif self.at("p", "("):
+                # Call through a value: `fns[0](x)`, `obj.fn_ptr(x)`.
+                self.pos += 1
+                args: List[list] = []
+                while not self.at("p", ")"):
+                    args.append(self.parse_expr())
+                    if self.at("p", ","):
+                        self.pos += 1
+                self.take_p(")")
+                node = ("call", node, args)
             elif self.at("p", "{"):
                 if self.pattern_depth > 0:
                     return node
@@ -1720,6 +1824,8 @@ class Parser:
         tok = self.cur()
         if tok.kind == "kw" and tok.val == "match":
             return self.parse_match(False)
+        if tok.kind == "kw" and tok.val == "fn":
+            return self.parse_lambda()
         if tok.kind == "id" and tok.val == "map":
             save = self.pos
             try:
@@ -1893,6 +1999,28 @@ class Parser:
             return node
         raise ValueError(msg("msg_aot_unexpected", token=repr(tok.val)))
 
+    def parse_lambda(self) -> list:
+        """Parse `fn [caps] (a int) int { ... }`; `sem` fills slot 5."""
+        self.take("kw", "fn")
+        explicit: Optional[List[str]] = None
+        if self.at("p", "["):
+            explicit = []
+            self.pos += 1
+            while not self.at("p", "]"):
+                explicit.append(str(self.take("id").val))
+                if self.at("p", ","):
+                    self.pos += 1
+            self.take_p("]")
+        params, param_types = self.parse_params()
+        rettype = ""
+        if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+                or self.at("p", "!") or self.at("kw", "fn")):
+            rettype = self.parse_type()
+        body = self.parse_block()
+        # Captures are filled in place by the semantic checker, so the node
+        # keeps a mutable list in slot 5 while the node itself stays a tuple.
+        return ("lambda", params, param_types, rettype, body, [], explicit)
+
     def generic_call(self, name: str) -> Optional[list]:
         """Parse `name[T](args)` / `name<T>(args)` if this really is a call."""
         if not (self.at("p", "<") or self.at("p", "[")):
@@ -1943,6 +2071,9 @@ class Parser:
                 nxt = self.toks[i + 1] if i + 1 < len(self.toks) else None
                 if (nxt is None or nxt.kind != "p" or nxt.val != "("
                         or tok.pos + 1 != nxt.pos):
+                    return None
+                if not all(_targ_ok(t) for t in targs):
+                    # `fns[0](x)` is an indexed call, not a generic call.
                     return None
                 self.pos = i + 1
                 return self.finish_generic_call(name, targs)

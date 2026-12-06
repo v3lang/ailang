@@ -40,7 +40,7 @@
 - [x] 泛型函数：`fn f[T](x T) T` 声明、按实参推断与显式 `f[int](...)`、单态化（`mangle_instance`）、`?T`/`[]T`/`[N]T`/`map[K]V` 复合类型、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]` 声明、`Pair[int]` 标注/字面量（含位置式与零值）、字段类型替换、泛型方法 `fn (s Stack[T]) push(v T)`、嵌套/数组/map 组合、跨模块 `pub struct`
 - [ ] 泛型约束
-- [ ] 闭包与函数值、函数类型
+- [x] 闭包与函数值：函数类型 `fn (int) int` 作参数/返回值/结构体字段/数组元素/`type` 别名、具名函数作值 `f := add`、任意表达式作 callee（`fns[0](x)`、`h.op(x)`）、匿名函数 `fn (x int) int {...}`（含立即调用与 `fn ()` 无返回）、显式捕获 `fn [a, b] (...)`、按值捕获快照、跨模块 `pub fn` 作值；隐式捕获列表与 `fn` 类型零值声明属本子集超集
 - [ ] `comptime` 基础、attributes、`unsafe`
 - [ ] 多返回值、默认参数、可变参数
 - [ ] 1,000 行、10 模块、泛型容器 CLI 可编译
@@ -59,13 +59,13 @@
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；泛型首版（函数与结构体单态化，无约束检查）；无闭包；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；泛型首版（函数与结构体单态化，无约束检查）；闭包首版（显式/隐式捕获列表、按值快照，捕获结构体为浅拷贝，捕获环境不参与回收，闭包内不能 `break`/`continue` 外层循环）；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
 | 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性、泛型推断与单态化 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；泛型无约束检查；sum type 分支收窄仅裸变量 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享前端 `front.py`，C 后端与 `vc.py` 共用 lexer/parser/AST；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vgen` 仍自己解析源码并冻结在共享子集；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall；C FFI 首批（整数/浮点/字符串/`voidptr`）与 `vlib/math|os|strings|arrays` | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；FFI 无变参/回调/结构体按值；标准库函数无泛型 |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
-| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 208 项 + 模块 67 项 + conformance 17 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
-| 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 17 例 | C 后端类型检查仍有边界；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
+| 工具链 | `vcc` 默认驱动（TCC、`--release`、`--asm`）、`vlang` 版本入口、`build.sh`、`build_win.sh`、`make test`、182 项 + C 23 项 + IR 7 项 + C-only 226 项 + 模块 69 项 + conformance 18 项 | 只有 `vlang -v` 与 `vcc` 驱动，无 `v`/`vpm`/`fmt`/`vet`/`doc`/LSP；`v.mod` 只解析项目名 |
+| 工程 | One Policy 文档、四端回归、单一诊断目录、官方 conformance 18 例 | C 后端类型检查仍有边界；conformance 仅覆盖最小交集；缺长跑、模糊、性能、安全测试 |
 
 ### 2.2 目标基线 V 0.5.2
 
@@ -468,12 +468,13 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] `tests/conformance/` 最小入口：12 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A，`tests/conformance/README.md`）
 - [x] sum type：声明、构造、`match` 收窄与穷尽检查、`is`/`as`（跨模块 `pub type` + 限定模式）
 - [x] 泛型函数：`fn f[T](x T) T` 声明、推断与显式实参、单态化、`?T`/`[]T`/`[N]T`/`map[K]V`、泛型调泛型、跨模块 `pub fn`
-- [ ] 泛型结构体与方法、泛型约束
+- [x] 泛型结构体与方法：`struct Pair[T]`、`Name[int]` 标注/字面量、字段替换、泛型方法、跨模块 `pub struct`
+- [ ] 泛型约束
 - [ ] `comptime` 基础、attributes、`unsafe`
-- [ ] 闭包与函数值、函数类型
+- [x] 闭包与函数值：函数类型注解/字段/数组元素/类型别名、函数值调用、匿名函数、显式捕获与按值快照、跨模块 `pub fn` 作值
 - [ ] 多返回值、默认参数、可变参数（至少内部可用）
 - [ ] 共享 AST → HIR → IR；`vgen` 删除重复解析器
-- [ ] C 后端补齐 >3 参数、结构体按值、闭包、数组/map 嵌套
+- [ ] C 后端补齐 >3 参数、结构体按值、数组/map 嵌套
 - [ ] IR 第二版：CFG/SSA、内联、循环不变量外提
 - [ ] 编译缓存/增量构建最小版（文件哈希）
 - [ ] release 链路固定 clang/gcc `-O2`，Windows 可复现安装

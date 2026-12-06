@@ -229,6 +229,15 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `fn (mut s Stack[T]) push(v T)` 随实例化展开，可用于 `[]T` 元素、`map[K]V` 值、
   嵌套泛型、返回值与跨模块 `pub struct`。限制：没有泛型约束；结构体打印为单行
   `Pair[int]{a: 1}`（官方多行）；泛型体内不能用类型参数做零值声明（`mut x T`）。
+- 函数值与闭包：函数类型写 `fn (int) int`（无返回写 `fn ()`），可作参数、返回值、
+  结构体字段、数组元素与 `type IntFn = fn () int` 别名。具名函数可直接作值
+  （`f := add`、跨模块 `f := shapes.double`），调用写 `f(2, 3)`，任意表达式都能做 callee
+  （`fns[0](x)`、`h.op(x)`）。匿名函数 `fn (x int) int { return x * x }` 可直接声明、
+  传参或立即调用；闭包用显式捕获列表 `fn [base] (x int) int { ... }`，捕获按值快照
+  （建闭包后改原变量不影响闭包），嵌套闭包与返回闭包都可。`println(f)` 打印
+  `fn (int, int) int`，与官方一致。限制：捕获结构体是浅拷贝；捕获环境不回收；
+  隐式捕获列表（不写 `[...]`）与 `fn` 类型零值声明是本子集的超集（官方 V 分别报
+  “must be explicitly listed as inherited variable” 与语法错误）。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -332,7 +341,7 @@ fn main() {
 | Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 61/61（gcc 13.3；Linux TCC 待复跑） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 208/208、模块 67/67（TCC 与 GCC） |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 226/226、模块 69/69（TCC 与 GCC）、conformance 18/18 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -425,7 +434,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
 解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 208/208，模块专项 67/67，官方 conformance 17/17（Windows TCC/GCC 与 Linux gcc 13.3 均全绿）。基础 `make test` 199/199，golden-only conformance 17/17。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+专项 226/226，模块专项 69/69，官方 conformance 18/18（Windows TCC/GCC 与 Linux gcc 13.3 均全绿）。基础 `make test` 199/199，golden-only conformance 18/18。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
@@ -436,6 +445,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过）；泛型 `fn name[T](a T) T { ... }`，调用写 `name[int](...)` 或交给推断 |
 | 泛型结构体 | `struct Pair[T] { a T }`，标注/字面量 `Pair[int]`、`Pair[int]{a: 1}`、`Pair[int]{}`，方法 `fn (p Pair[T]) first() T`；只支持 `[]` |
+| 函数值与闭包 | 类型 `fn (int) int`（参数/返回/结构体字段/数组元素/`type IntFn = fn () int`）；具名函数作值 `f := add`、任意 callee `fns[0](x)` / `h.op(x)` / `(fn () int {...})()`；匿名函数 `fn (x int) int {...}`、`fn ()`；显式捕获 `fn [a, b] (x int) int {...}`（按值快照），不写列表为超集隐式捕获 |
 | 声明 | `const NAME = expr`、`const ( A = 1 B = 2 )`；`type Name = Existing`；`type Name = A \| B`（sum type）；`enum Name { a, b = 5, c }`，可加 `pub` 跨模块导出 |
 | 变量 | `x = expr`（**声明为不可变**，重复赋值报错）、`mut x = expr`（可变）、`x := expr`（不可变，兼容写法）、`mut x := expr`（可变）、`x i8` / `mut x i8`（无初值声明，按类型取零值）、`x++` / `x--`（仅可变变量） |
 | 条件 | `if cond { } else { }`，V 风格**不带括号**，单语句分支也接受 |
@@ -608,7 +618,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 
 ## 限制
 
-- 共享子集没有全局变量、闭包、模块（模块仅 C/TCC 首版，`map` 也仅在 C 后端）；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
+- 共享子集（解释器 / Legacy AOT / `vgen`）没有全局变量、闭包（函数值与闭包仅 C/TCC 后端）、模块（模块仅 C/TCC 首版，`map` 也仅在 C 后端）；浮点支持 `f32/f64` 的基本转换、算术与输出，尚无超越/科学函数。
 - 共享子集数组只支持 `[]` 字面量、`.len`、下标读写、`.push`；类型化/固定数组、`<<`、
   切片与 `for x in arr` 仅在 C 后端可用。字符串插值（含 `$obj.field` 简写）与字符串
   方法同样仅 C 后端可用，旧端遇到会报不支持；原始字符串属于共享 lexer 的词法层，
