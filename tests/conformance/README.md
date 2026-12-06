@@ -44,7 +44,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 `make test` 调用 `--golden-only`，因此不要求安装官方 V；`make test-conformance`
 可单独重跑。
 
-## 当前用例（18）
+## 当前用例（19）
 
 | 用例 | 覆盖点 |
 |---|---|
@@ -66,6 +66,7 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
 | `generics.v` | `fn f[T]` 泛型声明、按实参推断、显式 `f[int](...)`、`[]T` 参数、`[]T{}` 零值容器 |
 | `generic_structs.v` | `struct Pair[T]` 声明、`Pair[int]`/`Pair[string]` 字面量、泛型方法 `first()`、字段访问 |
 | `closures.v` | 函数类型 `fn (int, int) int` 作参数、具名函数作值、`println(f)` 的签名打印、显式捕获 `fn [base]`、按值快照、返回闭包、匿名函数、`fn ()` 无返回与打印 |
+| `comptime_if.v` | `$if T is Type` 编译期分派：`$else $if` 链、`int`/`string`/`[]int`/struct 匹配、`$else` 兜底、泛型结构体方法内的分派、未命中分支里写只对该类型合法的运算（`value * 2`） |
 
 ## golden 更新规则
 
@@ -114,8 +115,10 @@ python tests/run_conformance_tests.py --official-v H:\v\v.exe --update
   ``unexpected token `<`, expecting `(` ``），vlang 两种都接受；`cases/generics.v`
   统一用方括号，显式实例化写成 `max_of[int](10, 2)`。
 - 两边都接受 `struct Pair[T]` 与 `Pair[int]{...}`，`cases/generic_structs.v` 走方括号
-  主语法；但 vlang 的泛型结构体**只解析方括号**（`Pair<int>{}` 不认），且没有泛型
-  约束检查。
+  主语法；但 vlang 的泛型结构体**只解析方括号**（`Pair<int>{}` 不认）。
+- 泛型约束没有 `[T: X]` 语法：官方 V 0.5.2 在 `:` 处报
+  ``unexpected token ':', expecting ',' ``，vlang 同样不支持。约束的官方写法是
+  `$if T is Type` 编译期分派，`cases/comptime_if.v` 覆盖该形式，两边输出一致。
 - 结构体打印格式不同：官方 V 0.5.2 输出多行 `Pair[int]{\n    a: 3\n}`，vlang 输出单行
   `Pair[int]{a: 3}`，所以用例只打印**字段值**（`p.first()` / `p.b`），不打印结构体本身。
 - `[]T{}` 在 vlang 里是类型化空数组字面量，两边输出一致；但数组内字符串元素打印为

@@ -745,6 +745,13 @@ class Resolver:
                     self.expr(node[2]))
         if kind == "zeroiface":
             return ("zeroiface", self.type_name(str(node[1])))
+        if kind == "ctif":
+            # `$if T is Type`: the compared type needs module qualification so
+            # it can be matched against the specialised type argument.
+            other = node[4]
+            return ("ctif", node[1], self.type_name(str(node[2])),
+                    self.expr(node[3]),
+                    None if other is None else self.expr(other))
         if kind == "vardecl":
             parts = ["vardecl", node[1], self.expr(node[2]), node[3]]
             if len(node) > 4:

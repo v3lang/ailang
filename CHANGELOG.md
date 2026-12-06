@@ -4,7 +4,8 @@
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
 legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工作树（Windows 本机
 自举、C-only interface、struct/方法审查、字段修饰与嵌入、版本命令、模块查找、
-共享前端、可选类型收窄、sum type、泛型函数、泛型结构体、函数值/闭包）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+共享前端、可选类型收窄、sum type、泛型函数、泛型结构体、函数值/闭包、
+`$if T is` 编译期类型分派）；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
@@ -13,6 +14,22 @@ legacy 路径保持零 libc 依赖。版本随开发推进，当前为 0.2.2 工
 
 ### Added
 
+- **泛型约束的等价能力：`$if T is` 编译期类型分派（批次 D 第五项）**：官方 V 0.5.2 已
+  移除 `[T: X]` 约束语法（`fn f[T: Shape]` 在 `:` 处报
+  `unexpected token ':', expecting ','`），现行做法是 `$if T is Type { ... }` 编译期
+  静态分派，因此本子集按官方语法实现约束效果，不再引入不可移植的超集语法。前端新增
+  `parse_comptime_if()`，产出 `("ctif", param, ttype, then_list, other)`，支持
+  `$else $if ...` 链与收尾 `$else { }`；单态化时由 `front.select_ctif` 按绑定类型选中
+  一个分支并内联，**其余分支直接丢弃**，因此未选中分支里的运算符/方法无需对该类型合法
+  ——这正是"约束"的实际效果。匹配支持内建与复合类型、struct/enum 名字，以及 interface
+  实现（`$if T is Shape`）；`block`/`for`/`forin`/`if`/`match` 体内与泛型结构体方法
+  （`expand_methods`）里的 `ctif` 都会被递归裁剪；`modules.py` 对 `ctif[2]` 走
+  `type_name`，模块内的 `$if T is Point` 会限定成 `kit.Point`。新增诊断
+  ``unexpected generic variable `T` in non-generic function `f` `` 与
+  ``$if` compares unknown type parameter `U` of `f` ``。新增
+  `tests/c_only/generics/ctif_*`（7 个成功用例 + 1 个诊断）、
+  `tests/modules/module_ctif/`、conformance `comptime_if`，
+  合计 C-only 241、模块 71、conformance 19（总回归 543）。
 - **函数值与闭包（批次 D 第四项）**：函数类型 `fn (int) int` 可作参数、返回值、
   结构体字段、数组元素与 `type` 别名（`type IntFn = fn () int`），规范化文本
   `fn(int,string)bool` / `fn()` / `fn(int)` 与位置式打印 `fn (int, int) int` 已与官方

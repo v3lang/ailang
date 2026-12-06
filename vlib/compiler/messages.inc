@@ -445,6 +445,10 @@ msg_sem_not_callable: .asciz "`{type}` is not callable"
 msg_sem_capture_unknown: .asciz "closure captures unknown variable `{name}`"
 .globl msg_sem_capture_missing
 msg_sem_capture_missing: .asciz "`{name}` must be explicitly listed as inherited variable to be used inside a closure"
+.globl msg_sem_ctif_context
+msg_sem_ctif_context: .asciz "unexpected generic variable `{name}` in non-generic function `{fn}`"
+.globl msg_sem_ctif_param
+msg_sem_ctif_param: .asciz "`$if` compares unknown type parameter `{name}` of `{fn}`"
 .globl msg_c_dup_var
 msg_c_dup_var:     .asciz "duplicate variable `{name}`"
 .globl msg_c_unknown_var

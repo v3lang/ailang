@@ -325,9 +325,19 @@ landed:
   (`Pair__int`, `Box__Pair__string`) and is generated once. Generic methods
   `fn (mut s Stack[T]) push(v T)` are expanded with the instance and work with
   `[]T` fields, `map[K]V` values, nested generics, return types, and cross-module
-  `pub struct`. Limits: no constraint checking; a struct prints as a single line
+  `pub struct`. Limits: a struct prints as a single line
   `Pair[int]{a: 1}` (official V uses multiple lines); a generic body cannot
   zero-initialise a type parameter (`mut x T`).
+- Generic constraints use the official compile-time dispatch form: V 0.5.2
+  removed `[T: X]`, so constraints are written
+  `$if T is Type { ... } $else $if ... { ... } $else { ... }`. Monomorphisation
+  keeps exactly one branch per instantiation and drops the rest, so an
+  unselected branch may use operators or methods that only make sense for that
+  type (`add_twice[T]` concatenates strings in one branch and adds integers in
+  another). Builtin and composite types, struct/enum names, and interface
+  implementation (`$if T is Shape`) all match; the form also works inside
+  generic-struct methods and across modules (a module-local `$if T is Point` is
+  qualified to `kit.Point`).
 - Function values and closures: a function type is written `fn (int) int`
   (`fn ()` when it returns nothing) and may be used as a parameter, return type,
   struct field, array element, or `type IntFn = fn () int` alias. A named
@@ -565,10 +575,10 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
 pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 226/226,
-modules 69/69, and official conformance 18/18 on Windows TCC
+optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 241/241,
+modules 71/71, and official conformance 19/19 on Windows TCC
 (Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
-`make test` suite remains 199/199 and golden-only conformance is 18/18. C/TCC,
+`make test` suite remains 199/199 and golden-only conformance is 19/19. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
 assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
@@ -583,6 +593,7 @@ comparison) and P2 alignment.
 | Functions | `fn name(a int, b int) int { ... }` (parameter/return types are compatibility syntax and are skipped); generics `fn name[T](a T) T { ... }`, called as `name[int](...)` or inferred |
 | Generic structs | `struct Pair[T] { a T }`, annotated/constructed as `Pair[int]`, `Pair[int]{a: 1}`, `Pair[int]{}`; methods `fn (p Pair[T]) first() T`; square brackets only |
 | Function values and closures | Type `fn (int) int` (parameters/returns/struct fields/array elements/`type IntFn = fn () int`); named function as value `f := add`, any callee `fns[0](x)` / `h.op(x)` / `(fn () int {...})()`; anonymous `fn (x int) int {...}`, `fn ()`; explicit capture `fn [a, b] (x int) int {...}` (by-value snapshot), omitted list is a superset implicit capture |
+| Generic constraints | Official syntax `$if T is Type { } $else $if ... { } $else { }`; monomorphisation keeps one branch per instantiation (`[T: X]` was removed in V 0.5.2) |
 | Declarations | `const NAME = expr`, `const ( A = 1 B = 2 )`; `type Name = Existing`; `enum Name { a, b = 5, c }`, optionally `pub` for cross-module export |
 | Variables | `x = expr` (**declared immutable**; reassignment is an error), `mut x = expr` (mutable), `x := expr` (immutable, compatibility form), `mut x := expr` (mutable), `x i8` / `mut x i8` (uninitialized declaration, zero value by type), `x++` / `x--` (mutable variables only) |
 | Conditionals | `if cond { } else { }`, V style **without parentheses**; single-statement branches are also accepted |

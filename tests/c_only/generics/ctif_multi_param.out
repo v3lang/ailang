@@ -1,0 +1,6 @@
+int+string
+int+other
+not-int
+T-string/U-string
+T-string/U-other
+T-other/U-other

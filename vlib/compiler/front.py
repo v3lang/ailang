@@ -470,6 +470,57 @@ def rewrite_generic_types(t: str, bases: Dict[str, object],
     return prefix + f"{base}[{','.join(args)}]" + tail
 
 
+def select_ctif(body: list, binds: Dict[str, str],
+                matches, fn: str = "<main>") -> list:
+    """Inline the branch of every `$if T is Type` whose guard holds.
+
+    `matches(want, got)` compares the compared type with the bound type after
+    substitution. Dropped branches are removed before semantic analysis, so a
+    generic body only has to type-check for the instantiations actually used.
+    """
+    out: list = []
+    for stmt in body:
+        if isinstance(stmt, tuple) and stmt and stmt[0] == "ctif":
+            param = str(stmt[1])
+            if param not in binds:
+                raise ValueError(msg("msg_sem_ctif_param", name=param, fn=fn))
+            want = subst_type(str(stmt[2]), binds)
+            got = binds[param]
+            if matches(want, got):
+                chosen = stmt[3]
+            else:
+                other = stmt[4]
+                chosen = [other] if (isinstance(other, tuple)
+                                     and other and other[0] == "ctif") else other
+            if chosen:
+                out.extend(select_ctif(list(chosen), binds, matches, fn))
+            continue
+        out.append(_select_ctif_nested(stmt, binds, matches, fn))
+    return out
+
+
+def _select_ctif_nested(stmt: object, binds: Dict[str, str], matches,
+                        fn: str) -> object:
+    if not isinstance(stmt, tuple) or not stmt:
+        return stmt
+    kind = str(stmt[0])
+    items = list(stmt)
+    if kind == "block":
+        items[1] = select_ctif(list(items[1]), binds, matches, fn)
+    elif kind == "for":
+        items[4] = select_ctif(list(items[4]), binds, matches, fn)
+    elif kind == "forin":
+        items[3] = select_ctif(list(items[3]), binds, matches, fn)
+    elif kind == "if":
+        items[2] = select_ctif(list(items[2]), binds, matches, fn)
+        if items[3] is not None:
+            items[3] = _select_ctif_nested(items[3], binds, matches, fn)
+    elif kind == "matchstmt":
+        items[2] = [(br[0], br[1], select_ctif(list(br[2]), binds, matches, fn))
+                    for br in items[2]]
+    return tuple(items)
+
+
 class GenericStructInstances:
     """Turn `struct Name[T]` declarations into concrete structs on demand."""
 
@@ -485,6 +536,7 @@ class GenericStructInstances:
         self.generic_methods = generic_methods or {}
         self.instances: Dict[str, List[List[str]]] = {}
         self.display: Dict[str, str] = {}
+        self.ctif_match = lambda want, got: want == got
 
     def resolve(self, t: str) -> str:
         out = rewrite_generic_types(t, self.generic_structs, self.instantiate)
@@ -535,13 +587,16 @@ class GenericStructInstances:
             key = (mangled, mname)
             if key in self.methods:
                 continue
+            body = select_ctif([subst_node(stmt, binds) for stmt in method.body],
+                               {param: self.resolve(value) for param, value in binds.items()},
+                               self.ctif_match, mname)
             self.methods[key] = MethodDecl(
                 mangled, mname, method.recv, method.mutable,
                 list(method.params),
                 [(p, self.resolve(subst_type(t, binds)))
                  for p, t in method.param_types],
                 self.resolve(subst_type(method.ret, binds)),
-                [subst_node(stmt, binds) for stmt in method.body],
+                body,
                 method.pointer, method.public, method.module)
 
 
@@ -1417,6 +1472,28 @@ class Parser:
         self.take_p("}")
         return stmts
 
+    def parse_comptime_if(self) -> list:
+        """`$if T is Type { ... } $else $if ... { } $else { }`.
+
+        The node keeps both branches; `sem.Analyzer.instantiate` selects one
+        once the type parameter is bound to a concrete type.
+        """
+        self.take_p("$")
+        self.take("kw", "if")
+        param = str(self.take("id").val)
+        self.take("kw", "is")
+        ttype = self.parse_type()
+        then = self.parse_block()
+        other = None
+        if self.at("p", "$"):
+            self.pos += 1
+            self.take("kw", "else")
+            if self.at("p", "$"):
+                other = self.parse_comptime_if()
+            else:
+                other = self.parse_block()
+        return ("ctif", param, ttype, then, other)
+
     def parse_match(self, as_stmt: bool) -> list:
         self.pos += 1  # match
         subject = self.parse_expr()
@@ -1454,6 +1531,8 @@ class Parser:
     def _parse_stmt(self) -> list:
         if self.at("p", "{"):
             return ("block", self.parse_block())
+        if self.at("p", "$"):
+            return self.parse_comptime_if()
         if self.at("kw", "if"):
             self.pos += 1
             cond = self.parse_expr()

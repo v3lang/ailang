@@ -27,8 +27,8 @@ from front import (TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
                    GenericStructInstances, MethodDecl,
                    array_elem_type, fixed_array_parts, fn_type_parts,
                    fn_type_text, is_fn_type, mangle_instance,
-                   msg as _catalog, resolve_type, subst_node, subst_type,
-                   unify_type)
+                   msg as _catalog, resolve_type, select_ctif, subst_node,
+                   subst_type, unify_type)
 
 Node = tuple
 Stmt = tuple
@@ -287,6 +287,7 @@ class Analyzer:
             self.generic_structs, structs, field_meta, self.methods,
             self.generic_methods)
         self.interfaces = interfaces or {}
+        self.struct_instances.ctif_match = self._ctif_match
         self.field_meta = field_meta
         self.const_exprs = const_exprs or {}
         self.aliases = type_aliases or {}
@@ -313,6 +314,7 @@ class Analyzer:
         self.in_const = ""
         self.in_defer = False
         self.current_module = "main"
+        self.current_fn = ""
         self.spans = spans or {}
         self.sources = sources or {}
         self.func_spans = func_spans or {}
@@ -539,6 +541,7 @@ class Analyzer:
         self.ret_type = self.norm(method.ret)
         self.current_module = method.module or (
             method.struct.rsplit(".", 1)[0] if "." in method.struct else "main")
+        self.current_fn = method.name
         self.loop_depth = 0
         self.scopes = []
         self.push()
@@ -564,6 +567,7 @@ class Analyzer:
         self.ret_type = sig.ret
         self.current_module = self.instance_module.get(name) or (
             name.rsplit(".", 1)[0] if "." in name else "main")
+        self.current_fn = name
         self.loop_depth = 0
         self.scopes = []
         self.push()
@@ -587,6 +591,7 @@ class Analyzer:
                   for pname, ptype in gen.param_types]
         ret = self.norm(subst_type(gen.ret, binds))
         body = [subst_node(stmt, binds) for stmt in gen.body]
+        body = self.select_comptime(body, binds)
         self.funcs[mangled] = ([pname for pname, _t in params], body)
         self.param_types[mangled] = params
         self.ret_types[mangled] = ret
@@ -596,6 +601,23 @@ class Analyzer:
             ("generic", gen.name)) or (gen.module, 0)
         self.pending.append(mangled)
         return mangled
+
+    def select_comptime(self, body: list, binds: Dict[str, str]) -> list:
+        """Inline `$if T is Type` branches for one concrete instantiation."""
+        return select_ctif(body, binds, self._ctif_match,
+                           self.current_fn or "<main>")
+
+    def _ctif_match(self, want: str, got: str) -> bool:
+        return self.ctif_matches(self.norm(want), self.norm(got))
+
+    def ctif_matches(self, want: str, got: str) -> bool:
+        """`$if T is want` matches on the specialised type, interfaces included."""
+        if want == got:
+            return True
+        if want in self.interfaces and got in self.structs:
+            return implements_interface(got, self.interfaces[want],
+                                        self.methods, self.norm)
+        return False
 
     def call_generic(self, gen: GenericFunc, args: list,
                      targs: Optional[List[str]] = None) -> str:
@@ -1056,6 +1078,11 @@ class Analyzer:
     def stmt(self, st: Stmt) -> None:
         self.at(self.spans.get(id(st), self.func_pos))
         kind = st[0]
+        if kind == "ctif":
+            # Compile-time branches are resolved during monomorphisation; a
+            # surviving node means it sits outside a generic function.
+            raise ValueError(_msg("msg_sem_ctif_context", name=str(st[1]),
+                                  fn=self.current_fn or "<main>"))
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), st[2], bool(st[3])
             fn_key = self.method_value_key(expr)

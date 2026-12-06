@@ -39,7 +39,7 @@
 - [x] sum type：声明（`type X = A | B`，成员可为 struct/enum/内建标量）、构造 `X(V{...})`、`is`/`as`、`match` 分支收窄与穷尽检查、跨模块 `pub type` + 限定模式 `mod.V`
 - [x] 泛型函数：`fn f[T](x T) T` 声明、按实参推断与显式 `f[int](...)`、单态化（`mangle_instance`）、`?T`/`[]T`/`[N]T`/`map[K]V` 复合类型、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]` 声明、`Pair[int]` 标注/字面量（含位置式与零值）、字段类型替换、泛型方法 `fn (s Stack[T]) push(v T)`、嵌套/数组/map 组合、跨模块 `pub struct`
-- [ ] 泛型约束
+- [x] 泛型约束：官方 V 0.5.2 已移除 `[T: X]` 语法，改用编译期类型分派 `$if T is Type { } $else $if ... $else { }` 达成同等能力——单态化时按绑定类型裁剪分支，未选中的分支不参与类型检查（因此可在分支内写只对该类型合法的方法/运算符）；支持内建类型、`[]T` 复合类型、同名 struct/enum 与 interface 实现匹配、泛型结构体方法内使用、跨模块限定
 - [x] 闭包与函数值：函数类型 `fn (int) int` 作参数/返回值/结构体字段/数组元素/`type` 别名、具名函数作值 `f := add`、任意表达式作 callee（`fns[0](x)`、`h.op(x)`）、匿名函数 `fn (x int) int {...}`（含立即调用与 `fn ()` 无返回）、显式捕获 `fn [a, b] (...)`、按值捕获快照、跨模块 `pub fn` 作值；隐式捕获列表与 `fn` 类型零值声明属本子集超集
 - [ ] `comptime` 基础、attributes、`unsafe`
 - [ ] 多返回值、默认参数、可变参数
@@ -469,7 +469,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] sum type：声明、构造、`match` 收窄与穷尽检查、`is`/`as`（跨模块 `pub type` + 限定模式）
 - [x] 泛型函数：`fn f[T](x T) T` 声明、推断与显式实参、单态化、`?T`/`[]T`/`[N]T`/`map[K]V`、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]`、`Name[int]` 标注/字面量、字段替换、泛型方法、跨模块 `pub struct`
-- [ ] 泛型约束
+- [x] 泛型约束：以官方现行语法 `$if T is Type` 实现（`[T: X]` 已被官方 0.5.2 移除），单态化时裁剪分支、未选中分支不参与类型检查；支持内建/容器/struct/enum/interface、泛型结构体方法、跨模块限定
 - [ ] `comptime` 基础、attributes、`unsafe`
 - [x] 闭包与函数值：函数类型注解/字段/数组元素/类型别名、函数值调用、匿名函数、显式捕获与按值快照、跨模块 `pub fn` 作值
 - [ ] 多返回值、默认参数、可变参数（至少内部可用）
