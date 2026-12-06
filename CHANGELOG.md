@@ -12,6 +12,22 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
 
 ## [Unreleased]
 
+### Added
+
+- **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
+  `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
+  与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`
+  负责切分（跳过 `map[k]v`、`[]T` 与嵌套括号里的逗号），`multi_return_text` 负责拼回。
+  C 后端用出参传递而不是返回结构体：函数签名变成
+  `Value fn_f(Value a, ..., Value *r0, Value *r1)`，`return a, b` 先求值到临时量、
+  跑完 `defer` 再写 `*rN`，调用点先备临时量再逐个赋给目标变量，`_` 只丢弃不声明。
+  `sem.py` 校验名字个数、`return` 个数与逐项类型、`main` 不得多返回值；方法、
+  泛型函数、把多返回值函数当值、单值接收都有独立诊断（9 个新消息键，
+  `msg_mret_*`）；Legacy AOT 与 IR 层分别给出明确拒绝与透传。新增
+  `tests/c_only/returns/`（2 个成功用例 + 10 个诊断）与
+  `tests/modules/multi_return/`（跨模块 `pub fn` 返回 `(Pair, int)`），
+  合计 C-only 255、模块 73（总回归 559）。
+
 ### Changed
 
 - C/TCC 后端写出 `funcs.c` 时按可达性裁剪：以生成 C 里的标识符为根，对运行时函数

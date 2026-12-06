@@ -347,6 +347,37 @@ def is_fn_type(t: str) -> bool:
     return fn_type_parts(t) is not None
 
 
+def multi_return_types(t: str) -> Optional[List[str]]:
+    """Split a multi-return annotation `(a,b)` into its member types.
+
+    Returns None for single-value types, so callers can keep the existing
+    single-return paths untouched. Commas inside `map[k]v`, `[]T` or nested
+    parentheses do not split the list.
+    """
+    if len(t) < 3 or t[0] != "(" or t[-1] != ")":
+        return None
+    inner = t[1:-1]
+    parts: List[str] = []
+    depth = 0
+    start = 0
+    for i, ch in enumerate(inner):
+        if ch in "[(":
+            depth += 1
+        elif ch in "])":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(inner[start:i].strip())
+            start = i + 1
+    parts.append(inner[start:].strip())
+    if len(parts) < 2 or not all(parts):
+        return None
+    return parts
+
+
+def multi_return_text(parts: List[str]) -> str:
+    return "(" + ", ".join(parts) + ")"
+
+
 _TYPE_NAME_AT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -1094,7 +1125,9 @@ class Parser:
             self.func_spans[name] = (self.source_path, decl_pos)
             params, param_types = self.parse_params()
             rettype = ""
-            if (self.at("id") or self.at("p", "[") or self.at("p", "?")
+            if self.at("p", "("):
+                rettype = self.parse_multi_return()
+            elif (self.at("id") or self.at("p", "[") or self.at("p", "?")
                     or self.at("p", "!") or self.at("kw", "fn")):
                 rettype = self.parse_type()
             if name.startswith("C."):
@@ -1186,6 +1219,8 @@ class Parser:
         tparams = self.parse_type_params()
         params, param_types = self.parse_params()
         rettype = ""
+        if self.at("p", "("):
+            raise ValueError(msg("msg_mret_generic"))
         if (self.at("id") or self.at("p", "[") or self.at("p", "?")
                 or self.at("p", "!") or self.at("kw", "fn")):
             rettype = self.parse_type()
@@ -1239,6 +1274,8 @@ class Parser:
         name = str(self.take("id").val)
         params, param_types = self.parse_params()
         rettype = ""
+        if self.at("p", "("):
+            raise ValueError(msg("msg_mret_method"))
         if (self.at("id") or self.at("p", "[") or self.at("p", "?")
                 or self.at("p", "!") or self.at("kw", "fn")):
             rettype = self.parse_type()
@@ -1261,6 +1298,22 @@ class Parser:
             pointer, public, self.module
         )
         return key
+
+    def parse_multi_return(self) -> str:
+        """Parse `(int, string)` after a function parameter list."""
+        self.take_p("(")
+        parts: List[str] = []
+        while not self.at("p", ")"):
+            parts.append(self.parse_type())
+            if self.at("p", ","):
+                self.pos += 1
+            elif not self.at("p", ")"):
+                raise ValueError(msg("msg_aot_expected", expected=", or )",
+                                     got=repr(self.cur().val)))
+        self.take_p(")")
+        if len(parts) < 2:
+            raise ValueError(msg("msg_mret_decl"))
+        return multi_return_text(parts)
 
     def parse_type(self) -> str:
         """Parse a type annotation used by functions, fields and zero values."""
@@ -1596,7 +1649,14 @@ class Parser:
             self.pos += 1
             if self.at("p", "}") or self.at("p", ";"):
                 return ("return", None)
-            return ("return", self.parse_expr())
+            first = self.parse_expr()
+            if not self.at("p", ","):
+                return ("return", first)
+            items = [first]
+            while self.at("p", ","):
+                self.pos += 1
+                items.append(self.parse_expr())
+            return ("return", ("mtuple", items))
         if self.at("kw", "break"):
             self.pos += 1
             return ("break",)
@@ -1650,7 +1710,28 @@ class Parser:
 
         return type_at(self.pos + offset)
 
+    def try_multi_assign(self) -> Optional[list]:
+        """Parse `a, b := f()` / `a, b = f()`; None when this is not one."""
+        save = self.pos
+        names = [str(self.take("id").val)]
+        while self.at("p", ","):
+            self.pos += 1
+            if not self.at("id"):
+                self.pos = save
+                return None
+            names.append(str(self.take("id").val))
+        if len(names) < 2 or not (self.at("p", ":=") or self.at("p", "=")):
+            self.pos = save
+            return None
+        op = str(self.take("p").val)
+        expr = self.parse_expr()
+        return ("mvardecl" if op == ":=" else "massign", names, expr)
+
     def parse_simple(self) -> list:
+        if self.at("id"):
+            multi = self.try_multi_assign()
+            if multi is not None:
+                return multi
         if self.at("id") and self.is_type_start(1):
             name = str(self.take("id").val)
             ptype = self.parse_type()

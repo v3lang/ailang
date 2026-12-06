@@ -28,8 +28,8 @@ from front import (TYPE_SLOTS, TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
                    InterfaceMethod, MethodDecl,
                    Parser, array_elem_type, fixed_array_parts, fn_type_parts,
                    fn_type_pretty, fn_type_text, format_diagnostic, format_position, is_fn_type,
-                   lex, mangle_instance, msg, resolve_type, split_map_type,
-                   unify_type)
+                   lex, mangle_instance, msg, multi_return_types,
+                   resolve_type, split_map_type, unify_type)
 import sem
 import viropt
 import modules
@@ -578,6 +578,8 @@ class CGen:
     def fn_value(self, name: str) -> str:
         """Create a `VFn` for a named function used as a value."""
         if name in self.funcs:
+            if multi_return_types(self.func_returns.get(name, "")):
+                self.err(msg("msg_mret_value", name=name))
             self.fn_refs.add(name)
             return f"v_fn_new({self.c_fnv(name)}, v_void())"
         if name in self.generics:
@@ -1157,6 +1159,13 @@ class CGen:
     def c_iface_method(self, interface: str, name: str) -> str:
         return "fn_iface_" + interface.replace(".", "__") + "_" + name.replace(".", "__")
 
+    def mret_call(self, node: list, outs: List[str]) -> str:
+        """Emit a call to a multi-return function, passing out-parameter slots."""
+        name = str(node[1])
+        args = self.args_for(self.func_param_types.get(name, []), node[2])
+        args += [f"&{slot}" for slot in outs]
+        return f"{self.c_func(name)}({', '.join(args)})"
+
     def call(self, node: list) -> str:
         if isinstance(node[1], (list, tuple)):
             # `fns[0](x)`: the callee is an arbitrary expression yielding a
@@ -1241,6 +1250,8 @@ class CGen:
             args = self.args_for(self.func_param_types.get(mangled, []), node[2])
             return f"{self.c_func(mangled)}({', '.join(args)})"
         if name in self.funcs:
+            if multi_return_types(self.func_returns.get(name, "")):
+                self.err(msg("msg_mret_context"))
             args = self.args_for(self.func_param_types.get(name, []), node[2])
             return f"{self.c_func(name)}({', '.join(args)})"
         self.err(msg("msg_undef_fn") + msg("colon") + name)
@@ -1318,6 +1329,32 @@ class CGen:
 
     def stmt(self, st: list) -> None:
         kind = st[0]
+        if kind in ("mvardecl", "massign"):
+            names = [str(n) for n in st[1]]
+            call = st[2]
+            parts = (
+                multi_return_types(self.func_returns.get(str(call[1]), ""))
+                if isinstance(call, (list, tuple)) and call[0] == "call"
+                and not isinstance(call[1], (list, tuple)) else None)
+            if parts is None:
+                self.err(msg("msg_mret_context"))
+            outs = []
+            for index in range(len(parts)):
+                self.uid += 1
+                tmp = f"v_mr_{self.uid}"
+                self.emit(f"Value {tmp} = v_void();")
+                outs.append(tmp)
+            self.emit(f"{self.mret_call(call, outs)};")
+            for name, ptype, tmp in zip(names, parts, outs):
+                if name == "_":
+                    continue
+                if kind == "mvardecl":
+                    self.declare(name, False, ptype)
+                    self.fn_methods[-1].pop(name, None)
+                    self.emit(f"Value {self.c_name(name)} = {tmp};")
+                else:
+                    self.emit(f"{self.c_name(name)} = {tmp};")
+            return
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), self.expr(st[2]), bool(st[3])
             declared = self.norm(str(st[4])) if len(st) > 4 else self.type_of(st[2])
@@ -1394,8 +1431,8 @@ class CGen:
             return
         if kind == "assert":
             cond = self.expr(st[1])
-            msg = self.value_for("string", st[2]) if st[2] is not None else 'v_str("")'
-            self.emit(f"if (!v_truth({cond})) v_assert_fail((const char *)({msg}).u.p);")
+            amsg = self.value_for("string", st[2]) if st[2] is not None else 'v_str("")'
+            self.emit(f"if (!v_truth({cond})) v_assert_fail((const char *)({amsg}).u.p);")
             return
         if kind == "for":
             self.for_stmt(st)
@@ -1404,6 +1441,25 @@ class CGen:
             self.for_in_stmt(st)
             return
         if kind == "return":
+            parts = multi_return_types(self.current_ret or "")
+            if parts is not None:
+                items = st[1][1] if isinstance(st[1], (list, tuple)) and st[1][0] == "mtuple" else []
+                if len(items) != len(parts):
+                    self.err(msg("msg_mret_return", count=str(len(parts)),
+                                 type=self.current_ret))
+                outs = []
+                for item, want in zip(items, parts):
+                    self.uid += 1
+                    tmp = f"v_rv_{self.uid}"
+                    self.emit(f"Value {tmp} = {self.value_for(want, item)};")
+                    outs.append(tmp)
+                self.emit_defers()
+                for index, tmp in enumerate(outs):
+                    self.emit(f"*r{index} = {tmp};")
+                self.emit("return v_void();")
+                return
+            if isinstance(st[1], (list, tuple)) and st[1][0] == "mtuple":
+                self.err(msg("msg_mret_context"))
             if self.func_defers:
                 if st[1] is None:
                     self.emit_defers()
@@ -1677,7 +1733,10 @@ class CGen:
         self.current_ret = self.func_returns.get(name, "")
         self.current_str_type = ""
         self.push_scope()
-        decl = ", ".join(f"Value {self.c_name(p)}" for p in params) or "void"
+        out_params = multi_return_types(self.func_returns.get(name, "")) or []
+        parts = [f"Value {self.c_name(p)}" for p in params]
+        parts += [f"Value *r{i}" for i in range(len(out_params))]
+        decl = ", ".join(parts) or "void"
         self.emit(f"Value {self.c_func(name)}({decl}) {{")
         self.indent += 1
         types = {pname: ptype for pname, ptype in self.func_param_types.get(name, [])}
@@ -2125,6 +2184,8 @@ class CGen:
         for name, (params, _body) in self.funcs.items():
             if name.startswith("C."):
                 continue
+            if multi_return_types(self.func_returns.get(name, "")):
+                continue
             self.emit(f"static Value {self.c_fnv(name)}(Value recv, Value *args, long long argc) {{")
             self.indent += 1
             self.emit("(void)recv;")
@@ -2155,11 +2216,14 @@ class CGen:
         self.const_code()
         # Function prototypes
         for name, (params, _) in self.funcs.items():
-            sig = ", ".join("Value" for _ in params) if params else "void"
-            self.emit(f"Value {self.c_func(name)}({sig});")
+            sig = ", ".join("Value" for _ in params)
+            outs = multi_return_types(self.func_returns.get(name, "")) or []
+            sig = ", ".join(([sig] if sig else []) + [f"Value *" for _ in outs])
+            self.emit(f"Value {self.c_func(name)}({sig or 'void'});")
         # Uniform function-value adapters, referenced from every function body.
         for name in self.funcs:
-            if not name.startswith("C."):
+            if not name.startswith("C.") and not multi_return_types(
+                    self.func_returns.get(name, "")):
                 self.emit(f"static Value {self.c_fnv(name)}(Value, Value *, long long);")
         # Lambda thunks are discovered while their enclosing bodies are emitted,
         # so remember where their prototypes have to be spliced in.

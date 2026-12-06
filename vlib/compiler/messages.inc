@@ -270,6 +270,8 @@ msg_aot_params:    .asciz "AOT backend supports at most 3 parameters"
 msg_aot_assign_target: .asciz "invalid assignment target"
 .globl msg_aot_unsupported_stmt
 msg_aot_unsupported_stmt: .asciz "unsupported statement: {kind}"
+.globl msg_aot_multi_return
+msg_aot_multi_return: .asciz "multi-return is not supported by the assembly backend"
 
 /* ---- vgen bootstrap generator (runtime diagnostics) ----------------- */
 /* vgen.v loads these at startup; keys stay stable, bodies are translatable. */
@@ -337,6 +339,24 @@ msg_sem_return_missing: .asciz "function must return {type}"
 msg_sem_void_return: .asciz "void function cannot return a value"
 .globl msg_sem_return_type
 msg_sem_return_type: .asciz "cannot return {actual} from {expected} function"
+.globl msg_mret_decl
+msg_mret_decl: .asciz "multi-return needs at least two types"
+.globl msg_mret_generic
+msg_mret_generic: .asciz "multi-return is not supported in generic functions"
+.globl msg_mret_method
+msg_mret_method: .asciz "multi-return is not supported in methods"
+.globl msg_mret_main
+msg_mret_main: .asciz "`main` cannot return multiple values"
+.globl msg_mret_context
+msg_mret_context: .asciz "multi-return call must be assigned to multiple variables"
+.globl msg_mret_arity
+msg_mret_arity: .asciz "call returns {count} values, {names} names given"
+.globl msg_mret_return
+msg_mret_return: .asciz "return needs {count} values for `{type}`"
+.globl msg_mret_type
+msg_mret_type: .asciz "multi-return value {index} is {actual}, expected {expected}"
+.globl msg_mret_value
+msg_mret_value: .asciz "multi-return function `{name}` is not a first-class value"
 .globl msg_sem_loop_control
 msg_sem_loop_control: .asciz "`{kind}` outside a loop"
 .globl msg_sem_no_field

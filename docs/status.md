@@ -39,6 +39,7 @@
 | 函数类型与函数值（`fn (int) int` 注解/字段/数组元素/`type` 别名、具名函数作值、任意表达式作 callee、匿名函数、跨模块 `pub fn` 作值） | 否 | 是 | 否 | 否 | `c-only` |
 | 闭包（显式 `fn [a, b]` / 隐式捕获、按值快照、返回闭包、嵌套闭包；超集：隐式列表、`fn` 类型零值声明） | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型约束（官方语法 `$if T is Type` 编译期分派；`[T: X]` 已被官方 0.5.2 移除） | 否 | 是 | 否 | 否 | `c-only` |
+| 多返回值（`fn f() (int, string)`、`return a, b`、`a, b := f()` / `a, b = f()`、`_` 丢弃；C 层用出参；方法/泛型/作值/`main` 拒绝） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -859,14 +860,14 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 67 个成功用例各跑优化开关；107 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 241/241 |
-| `make test-modules` | 71 | 26 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 71/71 |
+| `make test-c-only` | 69 个成功用例各跑优化开关；117 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 255/255 |
+| `make test-modules` | 73 | 27 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 73/73 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 241 + 71 + 19 = 543` 项；`tests/` 下共 322 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 255 + 73 + 19 = 559` 项；`tests/` 下共 337 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
-C-only 241/241、模块 71/71、`make test`（含 AOT 25/25、conformance 19/19）全绿。
+C-only 255/255、模块 73/73、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。
@@ -921,6 +922,10 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 `fn [k]`）、`closure_extension.v`（本子集超集：隐式捕获列表与 `fn` 类型零值声明）；
 `diag_capture_missing/unknown/immutable`、`diag_fn_arity/arg`、`diag_not_callable`
 锁定捕获列表漏写/未知变量/改写捕获变量与函数值调用错误。
+`returns/` 覆盖多返回值：`multi_return.v`（两值/三值、`_` 丢弃、`a, b = f()`
+重赋值、循环内声明）、`multi_return_struct.v`（返回结构体 + int、`defer` 与
+多返回值共存）；`diag_single_assign/arity/return_count/type/main/method/generic/value/decl/reassign`
+锁定单值接收、名字个数、`return` 个数与类型、`main`、方法、泛型函数、作值与非多值调用。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动

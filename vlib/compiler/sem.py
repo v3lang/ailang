@@ -27,7 +27,8 @@ from front import (TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
                    GenericStructInstances, MethodDecl,
                    array_elem_type, fixed_array_parts, fn_type_parts,
                    fn_type_text, is_fn_type, mangle_instance,
-                   msg as _catalog, resolve_type, select_ctif, subst_node,
+                   msg as _catalog, multi_return_text, multi_return_types,
+                   resolve_type, select_ctif, subst_node,
                    subst_type, unify_type)
 
 Node = tuple
@@ -328,6 +329,9 @@ class Analyzer:
         self.exhaustive_matches: set = set()
 
     def norm(self, t: str) -> str:
+        parts = multi_return_types(t)
+        if parts is not None:
+            return multi_return_text([self.norm(p) for p in parts])
         return self.struct_instances.resolve(resolve_type(t, self.aliases))
 
     def pretty(self, t: str) -> str:
@@ -565,6 +569,8 @@ class Analyzer:
             self.check_ffi(sig)
             return
         self.ret_type = sig.ret
+        if name in ("main", "main.main") and multi_return_types(self.ret_type):
+            raise ValueError(_msg("msg_mret_main"))
         self.current_module = self.instance_module.get(name) or (
             name.rsplit(".", 1)[0] if "." in name else "main")
         self.current_fn = name
@@ -1083,6 +1089,33 @@ class Analyzer:
             # surviving node means it sits outside a generic function.
             raise ValueError(_msg("msg_sem_ctif_context", name=str(st[1]),
                                   fn=self.current_fn or "<main>"))
+        if kind in ("mvardecl", "massign"):
+            names = [str(n) for n in st[1]]
+            expr = st[2]
+            parts = self.multi_call_types(expr)
+            if parts is None:
+                raise ValueError(_msg("msg_mret_context"))
+            if len(names) != len(parts):
+                raise ValueError(_msg("msg_mret_arity", count=str(len(parts)),
+                                      names=str(len(names))))
+            if kind == "mvardecl":
+                for name, ptype in zip(names, parts):
+                    if name == "_":
+                        continue
+                    self.declare(name, ptype, False)
+            else:
+                for name, ptype in zip(names, parts):
+                    if name == "_":
+                        continue
+                    sym = self.lookup(name)
+                    if sym is None:
+                        raise ValueError(_msg("msg_sem_unknown_var", name=name))
+                    if not sym.mutable:
+                        raise ValueError(_msg("msg_sem_immutable_assign", name=name))
+                    if not self.compatible(sym.type, ptype):
+                        raise ValueError(_msg("msg_sem_assign_type", actual=ptype,
+                                              name=name, expected=sym.type))
+            return
         if kind == "vardecl":
             name, expr, mutable = str(st[1]), st[2], bool(st[3])
             fn_key = self.method_value_key(expr)
@@ -1235,6 +1268,21 @@ class Analyzer:
             if self.in_defer:
                 raise ValueError(_msg("msg_defer_control", kind="return"))
             expr = st[1]
+            parts = multi_return_types(self.ret_type)
+            if parts is not None:
+                items = expr[1] if isinstance(expr, tuple) and expr[0] == "mtuple" else None
+                if items is None or len(items) != len(parts):
+                    raise ValueError(_msg("msg_mret_return", count=str(len(parts)),
+                                          type=self.ret_type))
+                for index, (item, want) in enumerate(zip(items, parts)):
+                    actual = self.expr_type(item)
+                    if not self.compatible(want, actual):
+                        raise ValueError(_msg("msg_mret_type", index=str(index + 1),
+                                              actual=actual or "unknown",
+                                              expected=want))
+                return
+            if isinstance(expr, tuple) and expr[0] == "mtuple":
+                raise ValueError(_msg("msg_mret_context"))
             prefix, base = _opt_split(self.ret_type)
             if expr is None:
                 if _known(self.ret_type) and self.ret_type != "void":
@@ -1432,6 +1480,8 @@ class Analyzer:
                 raise ValueError(_msg("msg_sem_fn_needs_targs", name=name))
             sig = self.sigs.get(name)
             if sig is not None:
+                if multi_return_types(sig.ret) is not None:
+                    raise ValueError(_msg("msg_mret_value", name=name))
                 return fn_type_text([ptype for _pname, ptype in sig.params],
                                     sig.ret)
             raise ValueError(_msg("msg_sem_unknown_var", name=name))
@@ -1892,7 +1942,11 @@ class Analyzer:
         if kind == "call":
             if isinstance(node[1], (list, tuple)):
                 return self.call_value_type(node[1], node[2])
-            return self.call_type(str(node[1]), node[2])
+            name = str(node[1])
+            sig = self.sigs.get(name)
+            if sig is not None and multi_return_types(sig.ret) is not None:
+                raise ValueError(_msg("msg_mret_context"))
+            return self.call_type(name, node[2])
         if kind == "gcall":
             name = str(node[1])
             gen = self.generics.get(name)
@@ -1901,6 +1955,17 @@ class Analyzer:
             return self.call_generic(gen, node[3], [str(t) for t in node[2]])
         # Unknown expression nodes are left to the C generator.
         return ""
+
+    def multi_call_types(self, expr: Node) -> Optional[List[str]]:
+        """Member types when `expr` calls a multi-return function, else None."""
+        if not isinstance(expr, tuple) or expr[0] != "call":
+            return None
+        if not isinstance(expr[1], str):
+            return None
+        sig = self.sigs.get(expr[1])
+        if sig is None:
+            return None
+        return multi_return_types(sig.ret)
 
     def sum_cast_types(self, operand: Node, target: str) -> Tuple[str, str]:
         """Validate `x is T` / `x as T` and return (sum type, member type)."""

@@ -410,6 +410,12 @@ class StmtOpt:
 
     def stmt(self, st: Stmt) -> Optional[Stmt]:
         kind = st[0]
+        if kind in ("mvardecl", "massign"):
+            value = self.expr(st[2])
+            names = [str(n) for n in st[1]]
+            for name in names:
+                self._forget(name)
+            return (kind, names, value)
         if kind == "vardecl":
             name = str(st[1])
             value = self.expr(st[2])

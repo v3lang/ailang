@@ -157,6 +157,8 @@ class Codegen:
     # ---- expressions --------------------------------------------
     def expr(self, node: list, d: int) -> None:
         kind = node[0]
+        if kind == "mtuple":
+            self.err(msg("msg_aot_multi_return"))
         if kind == "int":
             self.emit(f"mov edx, {node[1]}")
             self.tagged(d, 0)
@@ -747,6 +749,8 @@ class Codegen:
 
     def stmt(self, st: list) -> None:
         kind = st[0]
+        if kind in ("mvardecl", "massign"):
+            self.err(msg("msg_aot_multi_return"))
         if kind == "expr":
             self.expr(st[1], 0)
         elif kind == "block":

@@ -244,6 +244,11 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `fn (int, int) int`，与官方一致。限制：捕获结构体是浅拷贝；捕获环境不回收；
   隐式捕获列表（不写 `[...]`）与 `fn` 类型零值声明是本子集的超集（官方 V 分别报
   “must be explicitly listed as inherited variable” 与语法错误）。
+- 多返回值：函数可声明多个返回类型 `fn divmod(a int, b int) (int, int)`，返回写
+  `return a / b, a % b`，接收写 `q, r := divmod(7, 2)`；已有变量用 `q, r = divmod(9, 4)`
+  重赋值，不需要的那一位写 `_`。C 后端用出参实现（`Value *r0, ...`），因此
+  `defer` 与多返回值可以共存（返回值先求值，defer 先跑，再写出参）。限制：方法、
+  泛型函数暂不支持多返回值；多返回值函数不能作函数值；`main` 不能多返回值。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -344,10 +349,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 241/241；模块 71/71；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 255/255；模块 73/73；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 226/226、模块 69/69（TCC 与 GCC）、conformance 18/18 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 255/255、模块 73/73（TCC 与 GCC）、conformance 19/19 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -440,7 +445,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 241/241、模块专项 71/71 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 255/255、模块专项 73/73 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
@@ -452,6 +457,7 @@ Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、
 | 类别 | 形式 |
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过）；泛型 `fn name[T](a T) T { ... }`，调用写 `name[int](...)` 或交给推断 |
+| 多返回值 | `fn f(a int) (int, string)`、`return 1, "a"`、`x, s := f(1)`、`x, s = f(1)`、`_` 丢弃位（C/TCC 后端） |
 | 泛型结构体 | `struct Pair[T] { a T }`，标注/字面量 `Pair[int]`、`Pair[int]{a: 1}`、`Pair[int]{}`，方法 `fn (p Pair[T]) first() T`；只支持 `[]` |
 | 函数值与闭包 | 类型 `fn (int) int`（参数/返回/结构体字段/数组元素/`type IntFn = fn () int`）；具名函数作值 `f := add`、任意 callee `fns[0](x)` / `h.op(x)` / `(fn () int {...})()`；匿名函数 `fn (x int) int {...}`、`fn ()`；显式捕获 `fn [a, b] (x int) int {...}`（按值快照），不写列表为超集隐式捕获 |
 | 泛型约束 | 官方语法 `$if T is Type { } $else $if ... { } $else { }`，单态化时按绑定类型裁剪分支（`[T: X]` 已被官方 0.5.2 移除） |
