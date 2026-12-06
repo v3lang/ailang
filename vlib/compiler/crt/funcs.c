@@ -2,6 +2,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <stdint.h>
+
+#include <sys/types.h>
+#include <sys/stat.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#define V_STAT_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#else
+#include <dirent.h>
+#include <unistd.h>
+#define V_STAT_ISDIR(m) S_ISDIR(m)
+#endif
 
 #include "messages.h"
 
@@ -1175,4 +1189,128 @@ char *v_ffi_read_file(const char *path) {
 
 int v_ffi_write_file(const char *path, const char *text) {
     return (int)v_to_i(v_write_file(v_str((char *)path), v_str((char *)text), 0));
+}
+
+/* Filesystem shims.  Every predicate returns 1 for true / success. */
+static char *v_ffi_copy(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *p = (char *)malloc(n);
+    if (!p) v_die(VMSG_OOM);
+    memcpy(p, s, n);
+    return p;
+}
+
+int v_ffi_exists(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+int v_ffi_is_dir(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 && V_STAT_ISDIR(st.st_mode);
+}
+
+int v_ffi_mkdir(const char *path) {
+#ifdef _WIN32
+    return _mkdir(path) == 0;
+#else
+    return mkdir(path, 0777) == 0;
+#endif
+}
+
+int v_ffi_rmdir(const char *path) {
+#ifdef _WIN32
+    return _rmdir(path) == 0;
+#else
+    return rmdir(path) == 0;
+#endif
+}
+
+int v_ffi_rm(const char *path) {
+    return remove(path) == 0;
+}
+
+int v_ffi_rename(const char *from, const char *to) {
+    if (rename(from, to) == 0) return 1;
+#ifdef _WIN32
+    /* Windows `rename` refuses to replace an existing target. */
+    remove(to);
+    return rename(from, to) == 0;
+#else
+    return 0;
+#endif
+}
+
+char *v_ffi_getwd(void) {
+    char buf[4096];
+#ifdef _WIN32
+    if (!_getcwd(buf, sizeof(buf))) buf[0] = 0;
+#else
+    if (!getcwd(buf, sizeof(buf))) buf[0] = 0;
+#endif
+    return v_ffi_copy(buf);
+}
+
+/* Directory listing as newline separated names: `[]string` has no FFI mapping. */
+char *v_ffi_ls(const char *path) {
+    size_t cap = 256;
+    size_t len = 0;
+    char *out = (char *)malloc(cap);
+    if (!out) v_die(VMSG_OOM);
+    out[0] = 0;
+#ifdef _WIN32
+    {
+        size_t plen = strlen(path);
+        char *pattern = (char *)malloc(plen + 3);
+        intptr_t handle;
+        struct _finddata_t fd;
+        if (!pattern) v_die(VMSG_OOM);
+        memcpy(pattern, path, plen);
+        pattern[plen] = '\\';
+        pattern[plen + 1] = '*';
+        pattern[plen + 2] = 0;
+        handle = _findfirst(pattern, &fd);
+        free(pattern);
+        if (handle == -1) return out;
+        do {
+            const char *name = fd.name;
+            size_t nl;
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+            nl = strlen(name);
+            if (len + nl + 2 > cap) {
+                while (len + nl + 2 > cap) cap = cap * 2;
+                out = (char *)realloc(out, cap);
+                if (!out) v_die(VMSG_OOM);
+            }
+            if (len) out[len++] = '\n';
+            memcpy(out + len, name, nl);
+            len += nl;
+            out[len] = 0;
+        } while (_findnext(handle, &fd) == 0);
+        _findclose(handle);
+    }
+#else
+    {
+        DIR *dir = opendir(path);
+        struct dirent *entry;
+        if (!dir) return out;
+        while ((entry = readdir(dir)) != NULL) {
+            const char *name = entry->d_name;
+            size_t nl;
+            if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
+            nl = strlen(name);
+            if (len + nl + 2 > cap) {
+                while (len + nl + 2 > cap) cap = cap * 2;
+                out = (char *)realloc(out, cap);
+                if (!out) v_die(VMSG_OOM);
+            }
+            if (len) out[len++] = '\n';
+            memcpy(out + len, name, nl);
+            len += nl;
+            out[len] = 0;
+        }
+        closedir(dir);
+    }
+#endif
+    return out;
 }

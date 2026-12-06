@@ -622,13 +622,21 @@ pub fn sqrt(x f64) f64 {
 | 模块 | API |
 |------|-----|
 | `math` | `pi`、`abs(f64)`、`abs_int(int)`、`min/max(int,int)`、`sqrt/pow/floor/ceil(f64)`，浮点函数走 `C.*` |
-| `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)` |
-| `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace` |
-| `arrays` | `sum/min/max/contains/index_of/reverse`，当前固定为 `[]int` |
+| `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)`、`exists`/`is_dir`/`is_file`、`mkdir`/`mkdir_all`/`rmdir`/`rm`/`rename`、`ls(path)`、`getwd()`、`join_path`/`dir`/`base`/`ext` |
+| `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace`；`Builder`（`new_builder`、`write_string`、`writeln`、`str`、`total`） |
+| `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`）、`sorted_strings`/`sorted_ints`（拷贝排序） |
 
 `vlib/<module>` 优先于当前目录和项目根，因此用户自己的 `math` 模块需要改名（测试里的
 本地 `math` 已改为 `vmath`）。`os.read_file` / `os.write_file` 通过 C shim 复用核心
 `read_file`/`write_file`，避免模块内同名调用递归到自身。
+
+文件系统部分和 C FFI 一样走 `fn C.v_ffi_*` shim：谓词返回 `int`（1 表示成立/成功），
+V 侧包成 `bool`。失败不抛错而是返回 `false`，编译器场景按“没有就跳过”处理，省掉
+`!` 传播语法。`ls` 因 FFI 不映射 `[]string`，由 shim 返回换行拼接的名字串、V 侧
+`split('\n')` 后再 `sort()`，构建顺序因此与文件系统枚举顺序无关；`join_path` 把
+`\` 归一到 `/`，让拼接结果与 `dir()` 的归一化结果可比较。就地排序仍用内建
+`sort()`/`sorted()`（`[]int`、`[]string`、`f32/f64`），`arrays.sorted_*` 只是拷贝的
+显式入口——本子集的调用点还不支持 `mut` 实参，带比较器的泛型排序留待需要时再加。
 
 ### 切片
 
@@ -861,13 +869,13 @@ fn main() {
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 69 个成功用例各跑优化开关；117 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 255/255 |
-| `make test-modules` | 73 | 27 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 73/73 |
+| `make test-modules` | 79 | 30 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 79/79 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 255 + 73 + 19 = 559` 项；`tests/` 下共 337 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 255 + 79 + 19 = 565` 项；`tests/` 下共 340 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
-C-only 255/255、模块 73/73、`make test`（含 AOT 25/25、conformance 19/19）全绿。
+C-only 255/255、模块 79/79、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。

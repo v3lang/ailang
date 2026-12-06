@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 255 项 + 模块 73 项 + conformance 19 项 = 559）
+> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、文件系统 API/`strings.Builder`/排序、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 255 项 + 模块 79 项 + conformance 19 项 = 565）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：执行中 + 可勾选检查清单，2026-12-07
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -497,13 +497,17 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 ### v0.3.1 增量（进行中，2026-12-07）
 
 - [x] 运行时按可达性裁剪：`rt_trim.py` 以生成 C 的标识符为根对 `funcs.c` 的函数定义做名字闭包，未被触达的辅助函数不再写出；声明/typedef/宏/静态表照旧保留并计入根。`hello.v` 45,056 → 19,968 字节、闭包用例 49,152 → 26,624 字节，输出不变；`run_c_only_tests.py` 增 `check_runtime_trim` 自检
-- [x] 多返回值：`fn f() (int, string)`、`return a, b`、`a, b := f()`、`a, b = f()`、`_` 丢弃位；C 后端用出参（`Value *r0, ...`）传递，方法/泛型函数/`main`/函数值明确拒绝（各有诊断键）；C-only 255、模块 73
+- [x] 多返回值：`fn f() (int, string)`、`return a, b`、`a, b := f()`、`a, b = f()`、`_` 丢弃位；C 后端用出参（`Value *r0, ...`）传递，方法/泛型函数/`main`/函数值明确拒绝（各有诊断键）
+- [x] 标准库补齐（E2）：`os` 的 `exists`/`is_dir`/`is_file`/`mkdir`/`mkdir_all`/`rmdir`/`rm`/`rename`/`ls`/`getwd` 与 `join_path`/`dir`/`base`/`ext`，`strings.Builder`，`arrays.sorted_strings`/`sorted_ints`；C 侧新增 `v_ffi_*` shim（`_mkdir`/`_findfirst` 与 `dirent`），`ls` 用换行拼接串绕过 FFI 无 `[]string` 映射；C-only 255、模块 79
 
 ### 自举前置批次 E（进行中，2026-12-07）
 
-- [x] E1 多返回值（见 v0.3.1 增量最后一条）
+- [x] E1 多返回值（见 v0.3.1 增量第二条）
 - [ ] E1 默认参数、可变参数
-- [ ] E2 文件系统 API（`mkdir`/`exists`/`rename`/列目录）、字符串构建器、排序
+- [x] E2 文件系统 API（`mkdir`/`exists`/`rename`/列目录）、字符串构建器、排序
+  - 返回 `bool` 而不是 `!`：文件操作失败在编译器场景里按“没有就跳过”处理，省掉错误传播语法
+  - `os.ls` 返回已排序的名字（跨文件系统构建顺序确定）；`join_path` 把分隔符归一到 `/`
+  - 调用点不支持 `mut` 实参，所以 `arrays` 只提供拷贝排序 `sorted_strings`/`sorted_ints`，就地排序仍走内建 `sort()`
 - [ ] E3 分配器抽象与最小 `unsafe`
 - [ ] F1 词法器差分（V 版 `lex` 对拍 Python 版）
 - [ ] F2 AST dump 差分、F3 C 代码生成对齐、F4 自编译跑通 241+ 用例、F5 不动点

@@ -59,3 +59,13 @@ pub fn reverse(xs []int) []int {
 	}
 	return out
 }
+
+// Copy-sorting helpers: `xs.sort()` sorts in place through the builtin, these
+// return a sorted copy so callers can keep the original order.
+pub fn sorted_strings(xs []string) []string {
+	return xs.sorted()
+}
+
+pub fn sorted_ints(xs []int) []int {
+	return xs.sorted()
+}

@@ -54,3 +54,30 @@ pub fn split(s string, sep string) []string {
 pub fn replace(s string, before string, after string) string {
 	return s.replace(before, after)
 }
+
+// Builder accumulates pieces and joins them once.  The subset has no
+// amortised byte buffer, so the pieces are kept as separate strings and
+// `str()` concatenates them in one pass.
+pub struct Builder {
+pub mut:
+	parts []string
+	total int
+}
+
+pub fn new_builder(initial_size int) Builder {
+	return Builder{}
+}
+
+pub fn (mut b Builder) write_string(s string) {
+	b.parts << s
+	b.total = b.total + s.len
+}
+
+pub fn (mut b Builder) writeln(s string) {
+	b.write_string(s)
+	b.write_string('\n')
+}
+
+pub fn (b Builder) str() string {
+	return join(b.parts, '')
+}

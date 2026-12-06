@@ -164,8 +164,10 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   `const char*`，空指针按空串处理。Linux/macOS 链接自动加 `-lm`；变参、回调与
   C 结构体按值尚未支持。
 - 标准库 `vlib`：`math`（`pi/abs/min/max/sqrt/pow/floor/ceil`）、`os`（`args/getenv/
-  exit/temp_dir/read_file/write_file`）、`strings`（`repeat/join/contains/trim_space/
-  split/replace` 等）、`arrays`（`sum/min/max/contains/index_of/reverse`，`[]int`）。
+  exit/temp_dir/read_file/write_file`、`exists/is_dir/is_file/mkdir/mkdir_all/rmdir/rm/rename/
+  ls/getwd`、`join_path/dir/base/ext`）、`strings`（`repeat/join/contains/trim_space/
+  split/replace` 等，外加 `Builder`）、`arrays`（`sum/min/max/contains/index_of/reverse`，
+  `[]int`；`sorted_strings/sorted_ints` 拷贝排序）。
   `vlib/<module>` 优先于当前目录，因此本地同名模块需改名。
 - 声明：`const NAME = expr` / `const ( A = 1 B = 2 )` 生成只读全局常量，类型由表达式
   推断，允许字面量、数组/map、结构体字面量、enum 成员、其他常量参与算术/比较/
@@ -349,10 +351,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 255/255；模块 73/73；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 255/255；模块 79/79；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 255/255、模块 73/73（TCC 与 GCC）、conformance 19/19 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 255/255、模块 79/79（TCC 与 GCC）、conformance 19/19 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -445,7 +447,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 255/255、模块专项 73/73 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 255/255、模块专项 79/79 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。

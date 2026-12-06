@@ -25,8 +25,19 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   泛型函数、把多返回值函数当值、单值接收都有独立诊断（9 个新消息键，
   `msg_mret_*`）；Legacy AOT 与 IR 层分别给出明确拒绝与透传。新增
   `tests/c_only/returns/`（2 个成功用例 + 10 个诊断）与
-  `tests/modules/multi_return/`（跨模块 `pub fn` 返回 `(Pair, int)`），
-  合计 C-only 255、模块 73（总回归 559）。
+  `tests/modules/multi_return/`（跨模块 `pub fn` 返回 `(Pair, int)`）。
+
+- **文件系统、字符串构建器与排序（自举前置批次 E2）**：`vlib/os` 新增
+  `exists`/`is_dir`/`is_file`/`getwd`、`mkdir`/`mkdir_all`/`rmdir`/`rm`/`rename`、
+  `ls` 与路径辅助 `join_path`/`dir`/`base`/`ext`。C 侧在 `crt/funcs.c` 增加同名
+  `v_ffi_*` shim：谓词统一返回 `int`（1 表示成立/成功），Windows 走 `direct.h`/`io.h`
+  的 `_mkdir`/`_rmdir`/`_findfirst`，POSIX 走 `sys/stat.h`/`dirent.h`/`unistd.h`，
+  避免引入 `windows.h` 拖慢每次 TCC 编译。FFI 不映射 `[]string`，`ls` 由 shim 返回
+  换行拼接的名字串，V 侧 `split('\n')` 后排序，保证构建顺序确定。`vlib/strings`
+  增加 `Builder`（`parts []string` + `total`、`new_builder`/`write_string`/`writeln`/`str`），
+  `vlib/arrays` 增加 `sorted_strings`/`sorted_ints` 拷贝排序（就地排序仍用内建
+  `sort()`；本子集调用点不支持 `mut` 实参）。新增 `tests/modules/vlib_os_fs`、
+  `vlib_strings_builder`、`vlib_arrays_sort`，合计 C-only 255、模块 79（总回归 565）。
 
 ### Changed
 

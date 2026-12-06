@@ -10,18 +10,20 @@
 | 模块 | API | 实现 |
 |------|-----|------|
 | `math` | `pi`、`abs(f64)`、`abs_int(int)`、`min/max(int,int)`、`sqrt/pow/floor/ceil(f64)` | 纯 V + `fn C.sqrt/pow/floor/ceil` |
-| `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)` | 内建 `argc/arg` + `fn C.getenv/exit` + C shim |
-| `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace` | 组合现有字符串方法 |
-| `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`） | 纯 V；无泛型 |
+| `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)`；`exists/is_dir/is_file`、`mkdir/mkdir_all/rmdir/rm/rename`、`ls(path)`、`getwd()`；路径 `join_path/dir/base/ext` | 内建 `argc/arg` + `fn C.*` + C shim（`_mkdir`/`_findfirst` 与 `dirent`） |
+| `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace`；`Builder`（`new_builder`/`write_string`/`writeln`/`str`/`total`） | 组合现有字符串方法 |
+| `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`）、`sorted_strings`/`sorted_ints`（拷贝排序） | 纯 V；就地排序走内建 `sort()` |
 
 约束：
 
 - 所有用户可见错误文案必须放入 `vlib/compiler/messages.inc`，代码通过 `msg("key")`
   引用，禁止硬编码。
-- `vlib` 模块只使用当前编译器已支持的语法：没有范围 `for-in`、`+=`、泛型；循环用
+- `vlib` 模块只使用当前编译器已支持的语法：没有范围 `for-in`、`+=`；循环用
   三段 `for`，累加用 `x = x + y`。
 - `os.read_file`/`os.write_file` 通过 `crt/funcs.c` 的普通 C 字符串 shim 复用核心
   `read_file`/`write_file`，避免模块内同名函数递归到自身。
+- 文件系统失败返回 `bool` 而不是 `!`：编译器场景按“没有就跳过”处理，省掉错误传播。
+  `ls` 在 shim 里拼成换行分隔的字符串、V 侧切分并排序，因为 FFI 不映射 `[]string`。
 - 新增模块必须同时补 `tests/modules/<case>/main.v` 与 `expect.out`，并在
   `docs/status.md`、`roadmap.md`、`CHANGELOG.md` 登记。
 
