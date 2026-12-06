@@ -7,10 +7,10 @@ clang/gcc 链接宿主 libc。本文第 1–7 节描述的是 **Legacy 汇编路
 
 C/TCC 默认后端当前验证：Linux TCC 0.9.28rc 与 gcc 11.4 各 23/23，Windows
 TCC 0.9.27 与 w64devkit GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/GCC
-下均为 7/7；C-only 专项 241/241（Windows TCC/GCC 与 Linux gcc 13.3），模块专项
-71/71（Windows TCC/GCC 与 Linux gcc 13.3）；官方 conformance 在 Windows 官方 V
-实时差分 19/19、Linux golden-only 19/19；Linux TCC 待复跑（gcc 已全绿）；macOS
-尚未验证。`vcc --release` 优先 clang/gcc `-O2`，仅 TCC 时退回 `-O2`
+下均为 7/7；C-only 专项 241/241、模块专项 71/71 在全部四条工具链（Windows
+TCC/GCC、Linux TCC 0.9.28rc、Linux gcc 13.3）与 Linux AOT 25/25、`make test`
+全绿；官方 conformance 在 Windows 官方 V 实时差分 19/19、Linux golden-only
+19/19；macOS 尚未验证。`vcc --release` 优先 clang/gcc `-O2`，仅 TCC 时退回 `-O2`
 并警告优化有限。容器/类型/`const`/`type`/`enum`/模块的 C-only 边界见 [status.md](status.md)。
 
 ## 1. 支持状态

@@ -1,6 +1,6 @@
 # C / TCC 后端（默认）
 
-状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型（含 `none` 比较与分支收窄）、sum type（声明/构造/`is`/`as`/`match` 收窄与穷尽检查、跨模块 `pub type`）、泛型函数（`fn f[T]`、推断与显式实参、单态化、跨模块 `pub fn`）、泛型结构体（`struct Name[T]`、`Name[int]` 注解/字面量、泛型方法、跨模块 `pub struct`）、函数类型与函数值（`fn (int) int` 作参数/返回/字段/数组元素/`type` 别名、具名函数作值、任意表达式作 callee）与闭包（显式 `fn [a, b]` 捕获、按值快照、返回/嵌套闭包、跨模块 `pub fn` 作值）、`$if T is` 编译期类型分派（泛型约束的官方等价写法，单态化时裁剪分支）、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警、共享 `front.py`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 11.4 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 241/241，模块专项 71/71（Windows TCC/GCC 与 Linux gcc 13.3），官方 conformance 19/19（Windows 实时差分，Linux golden-only；Linux TCC 待复跑）；Windows 可用 `build_win.ps1` 本机自举解释器**。
+状态：**默认后端；已接入最小可用子集、IR 优化层、C-only 类型/容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、结构体字段修饰与嵌入、接口（值接收者、运行期标签分派、跨模块 `pub interface`）、`const`/`type` 别名/`enum`、`match`、`defer`/`assert`、完整 `?T`/`!T` 可选类型（含 `none` 比较与分支收窄）、sum type（声明/构造/`is`/`as`/`match` 收窄与穷尽检查、跨模块 `pub type`）、泛型函数（`fn f[T]`、推断与显式实参、单态化、跨模块 `pub fn`）、泛型结构体（`struct Name[T]`、`Name[int]` 注解/字面量、泛型方法、跨模块 `pub struct`）、函数类型与函数值（`fn (int) int` 作参数/返回/字段/数组元素/`type` 别名、具名函数作值、任意表达式作 callee）与闭包（显式 `fn [a, b]` 捕获、按值快照、返回/嵌套闭包、跨模块 `pub fn` 作值）、`$if T is` 编译期类型分派（泛型约束的官方等价写法，单态化时裁剪分支）、嵌套容器与类型化 map 字面量、C FFI 首批（`#include`/`fn C.*` 包装器/`-lm`）与 `vlib/math|os|strings|arrays`、`file:line:col` 诊断与未使用告警、共享 `front.py`；Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows w64devkit GCC 15.2 均验证 C 回归 23/23、IR 专项 7/7、C-only 241/241，模块专项 71/71（Windows TCC/GCC、Linux TCC 0.9.28rc 与 Linux gcc 13.3），官方 conformance 19/19（Windows 实时差分，Linux golden-only；两侧一致）；Windows 可用 `build_win.ps1` 本机自举解释器**。
 目标：让 vlang 先具备“共享前端 → 生成 C → 由 hosted C 编译器编译”的能力，作为
 [`roadmap.md`](../roadmap.md) 中 **P2 hosted 后端** 的第一步。它现在是默认编译路径；
 零 libc 汇编 AOT 保留为 `vcc-asm.sh` 的 legacy 路径，用于极小体积和 freestanding 场景。
@@ -453,9 +453,9 @@ TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 241/241（含字符串插
 字符串方法及 `const`/`type`/`enum`/`match`/`defer`/`assert`、完整可选类型与
 `none` 分支收窄、嵌套容器、方法值、字段修饰与嵌入、接口、sum type、泛型函数与
 泛型结构体、`$if T is` 编译期类型分派、函数值与闭包，以及诊断位置）；模块专项
-Windows TCC/GCC 为 71/71，Linux gcc 13.3 为 71/71（26 个成功用例 × 优化开关 + 19 个诊断，
-含 FFI、四个 `vlib` 用例、跨模块 `pub fn` 作值与跨模块 `$if T is`），官方 conformance 19/19，Linux TCC
-待复跑。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+Windows TCC/GCC 为 71/71，Linux TCC 0.9.28rc 与 Linux gcc 13.3 为 71/71（26 个成功用例 × 优化开关 + 19 个诊断，
+含 FFI、四个 `vlib` 用例、跨模块 `pub fn` 作值与跨模块 `$if T is`），官方 conformance 19/19（Windows 实时差分与 Linux golden-only 一致），
+Linux AOT 25/25 与 `make test` 全绿。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

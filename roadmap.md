@@ -1,14 +1,14 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.2.2`（2026-11-29，commit `50d33e3`）+ C/TCC 默认后端、IR 第一版、C-only 容器、数组增强、字符串插值/方法与结构体方法（含自动 `str/new/del`、`&S` 指针接收者、可见性与方法值）、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找（vlib/当前目录/项目根）、`file:line:col` 诊断、未使用告警与基准脚本、共享 `front.py`、`tests/conformance/` 官方对照 14 例、C FFI MVP 与 `vlib/math|os|strings|arrays`（2026-11-29，182 项 + C 23 项 + IR 7 项 + C-only 187 项 + 模块 63 项 + conformance 15 项 = 457）
+> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 241 项 + 模块 71 项 + conformance 19 项 = 543）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
-> 文档状态：执行中 + 可勾选检查清单，2026-11-29
+> 文档状态：执行中 + 可勾选检查清单，2026-12-07
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 > 当前执行口径：**只推进 C/TCC 后端；解释器、Legacy AOT、`vgen` 冻结在共享子集**。清单中的“四端一致”项在解冻前只按 C-only 验收，解冻后补跑另外三端。
 
-## 0. 当前执行计划（2026-11-29）
+## 0. 当前执行计划（2026-12-07）
 
-> 目标：先把 v0.2.2 收口成可发布基线，再做“最小标准库 + C FFI”纵切，最后补共享前端、类型系统与语言核心。
+> 目标：批次 D 语言核心已随 v0.3.0 发布；下一步按 5.3 的顺延清单推进 `comptime` 基础、多返回值/默认参数/可变参数、共享 AST→HIR 与 1,000 行 CLI 目标。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
 ### 批次 A：v0.2.2 收口（已完成）
@@ -34,16 +34,16 @@
 - [x] 类型检查器：表达式/函数签名/赋值兼容/接口实现；新增 `?T` 的 `none` 比较、`return none` 与 `if x != none` / `if x == none` 分支收窄
 - [x] `tests/conformance/` 覆盖共享前端与类型检查：新增 `front_syntax`、`typecheck_flow`（当时合计 14 例）
 
-### 批次 D：语言核心（v0.3–v0.4）
+### 批次 D：语言核心（v0.3，已随 v0.3.0 发布主体）
 
 - [x] sum type：声明（`type X = A | B`，成员可为 struct/enum/内建标量）、构造 `X(V{...})`、`is`/`as`、`match` 分支收窄与穷尽检查、跨模块 `pub type` + 限定模式 `mod.V`
 - [x] 泛型函数：`fn f[T](x T) T` 声明、按实参推断与显式 `f[int](...)`、单态化（`mangle_instance`）、`?T`/`[]T`/`[N]T`/`map[K]V` 复合类型、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]` 声明、`Pair[int]` 标注/字面量（含位置式与零值）、字段类型替换、泛型方法 `fn (s Stack[T]) push(v T)`、嵌套/数组/map 组合、跨模块 `pub struct`
 - [x] 泛型约束：官方 V 0.5.2 已移除 `[T: X]` 语法，改用编译期类型分派 `$if T is Type { } $else $if ... $else { }` 达成同等能力——单态化时按绑定类型裁剪分支，未选中的分支不参与类型检查（因此可在分支内写只对该类型合法的方法/运算符）；支持内建类型、`[]T` 复合类型、同名 struct/enum 与 interface 实现匹配、泛型结构体方法内使用、跨模块限定
 - [x] 闭包与函数值：函数类型 `fn (int) int` 作参数/返回值/结构体字段/数组元素/`type` 别名、具名函数作值 `f := add`、任意表达式作 callee（`fns[0](x)`、`h.op(x)`）、匿名函数 `fn (x int) int {...}`（含立即调用与 `fn ()` 无返回）、显式捕获 `fn [a, b] (...)`、按值捕获快照、跨模块 `pub fn` 作值；隐式捕获列表与 `fn` 类型零值声明属本子集超集
-- [ ] `comptime` 基础、attributes、`unsafe`
-- [ ] 多返回值、默认参数、可变参数
-- [ ] 1,000 行、10 模块、泛型容器 CLI 可编译
+- [ ] `comptime` 基础、attributes、`unsafe`（顺延 v0.3.1）
+- [ ] 多返回值、默认参数、可变参数（顺延 v0.3.1）
+- [ ] 1,000 行、10 模块、泛型容器 CLI 可编译（顺延 v0.3.1）
 
 ## 1. 结论先行
 
@@ -55,12 +55,12 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.2.2 + C/TCC
+### 2.1 当前基线 v0.3.0 + C/TCC
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
-| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；泛型首版（函数与结构体单态化，无约束检查）；闭包首版（显式/隐式捕获列表、按值快照，捕获结构体为浅拷贝，捕获环境不参与回收，闭包内不能 `break`/`continue` 外层循环）；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
-| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性、泛型推断与单态化 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；泛型无约束检查；sum type 分支收窄仅裸变量 |
+| 语言 | 函数、变量、`if/else`、三种 `for`、`break/continue/return`、字符串、动态数组、结构体、结构体数组字段、基本数值类型、零值、文件 IO；C-only：`map`、切片、数组/map/字符串 `for-in`、字符串插值（含原始字符串与 `$obj.field`）/11 个字符串方法、结构体方法（值/`mut`/`&S` 接收者、可见性、方法值、自动 `str/new/del`）、结构体字段修饰/嵌入、接口（值接收者、跨模块 `pub interface`）、`const`、`type` 别名、`enum`、`match`、`defer`、`assert`、完整 `?T`/`!T` 可选类型与 `or {}`、模块 `module`/`import`/`pub`/`v.mod`/别名/循环检测/三级查找、`vlang -v` | 接口为首版（值接收者、不能作字段/数组/map 值静态类型、无下转）；sum type 首版（成员限 struct/enum/内建标量，收窄仅裸变量 subject）；泛型首版（函数与结构体单态化，约束用 `$if T is` 静态分派而非 `[T: X]`）；闭包首版（显式/隐式捕获列表、按值快照，捕获结构体为浅拷贝，捕获环境不参与回收，闭包内不能 `break`/`continue` 外层循环）；`defer` 仅函数体顶层；`assert` 无源位置；方法无同名多签名重载、方法表达式、`mut` 接收者方法值；类型别名无前向声明；enum 无基类型/重复数值检查/整数互转；结构体比较显式拒绝、字段级 `__global` 未实现；模块无依赖字段/锁文件 |
+| 类型系统 | 运行期 `(tag,data)` 值模型；结构体静态布局；数值宽度与零值；C-only `sem.py` 作用域符号表、字段可见性/可变性、泛型推断与单态化、`$if T is` 分支裁剪 | 无完整类型推导；C-only 检查未回填解释器/AOT/vgen；泛型约束只在单态化期生效（`$if` 之外无约束语法）；sum type 分支收窄仅裸变量 |
 | 后端 | 解释器、C/TCC 默认后端 `vtcc.py`、Python AOT `vc.py`、自举 `vgen`；共享前端 `front.py`，C 后端与 `vc.py` 共用 lexer/parser/AST；C/TCC 模块先合并 AST 再生成 C | C 后端仍是单翻译单元；IR 为第一版（表达式三地址 + 常量传播/死分支），无 CFG/SSA/内联；`vgen` 仍自己解析源码并冻结在共享子集；模块无增量编译 |
 | 运行时 | C 模式 libc + `Value/Arr`；freestanding 模式零 libc + syscall；C FFI 首批（整数/浮点/字符串/`voidptr`）与 `vlib/math|os|strings|arrays` | C 模式字符串/数组/结构体不回收；无 GC/ownership；无线程/通道；无网络；无 TLS；FFI 无变参/回调/结构体按值；标准库函数无泛型 |
 | 平台 | Linux x86-64（TCC 0.9.28rc / gcc）；Windows PE（TCC 0.9.27）；BSD ELF 与 macOS Mach-O 实验目标 | macOS 未实测；无 ARM64；hosted 动态链接未接 C 库 |
@@ -460,18 +460,21 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] Linux TCC/GCC 全矩阵在 `50d33e3` 上重跑（C-only 166/166、模块 49/49、IR 7/7、TCC 23/23、功能 11/11，`2fc977d`）
 - [x] 创建 `v0.2.2` annotated tag 与 release notes
 
-### v0.3.0 — 类型系统与 hosted 后端（P2）
+### v0.3.0 — 语言核心（批次 D，已发布 2026-12-07）
 
 - [x] 接口：声明、实现检查、接口方法调用（首版，值接收者）
 - [x] 最小 C FFI：`#include`、`fn C.xxx`、整数/浮点/字符串/`voidptr` 映射、`-lm` 链接参数（v0.3 前置批次 B）
 - [x] 最小标准库：`vlib/math`、`vlib/os`、`vlib/strings`、`vlib/arrays` 与端到端 `import` 用例（v0.3 前置批次 B）
-- [x] `tests/conformance/` 最小入口：12 个官方 V 0.5.2 样例差分 stdout/退出码（v0.3 前置批次 A，`tests/conformance/README.md`）
+- [x] `tests/conformance/`：官方 V 0.5.2 样例差分 stdout/退出码（前置批次 A 建入口，批次 D 扩到 19 例）
 - [x] sum type：声明、构造、`match` 收窄与穷尽检查、`is`/`as`（跨模块 `pub type` + 限定模式）
 - [x] 泛型函数：`fn f[T](x T) T` 声明、推断与显式实参、单态化、`?T`/`[]T`/`[N]T`/`map[K]V`、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]`、`Name[int]` 标注/字面量、字段替换、泛型方法、跨模块 `pub struct`
 - [x] 泛型约束：以官方现行语法 `$if T is Type` 实现（`[T: X]` 已被官方 0.5.2 移除），单态化时裁剪分支、未选中分支不参与类型检查；支持内建/容器/struct/enum/interface、泛型结构体方法、跨模块限定
-- [ ] `comptime` 基础、attributes、`unsafe`
 - [x] 闭包与函数值：函数类型注解/字段/数组元素/类型别名、函数值调用、匿名函数、显式捕获与按值快照、跨模块 `pub fn` 作值
+
+顺延到 v0.3.1（v0.3.0 检查清单里未完成，按“没有证据不得打勾”保留未勾选）：
+
+- [ ] `comptime` 基础、attributes、`unsafe`
 - [ ] 多返回值、默认参数、可变参数（至少内部可用）
 - [ ] 共享 AST → HIR → IR；`vgen` 删除重复解析器
 - [ ] C 后端补齐 >3 参数、结构体按值、数组/map 嵌套
@@ -481,6 +484,15 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [ ] 编译耗时/产物体积/fib/字符串/数组基准进 CI
 - [ ] 1,000 行、10 模块、泛型容器 CLI 可编译
 - [ ] 编译错误全部带 span；诊断 JSON 可选输出
+
+### v0.3.0 已验收（2026-12-07）
+
+- [x] 语言核心四件套与 `$if` 约束：sum type（`d779800`）、泛型函数（`12359b8`+`0f8ef42`）、泛型结构体（`e15d1a4`+`a29be88`）、函数值与闭包（`4ad4259`）、`$if T is` 编译期分派（`81c5f84`）
+- [x] 回归：解释器 20、AOT 25、token 35、AST 31、功能 11、负例 9、vgen 24、平台 6、消息 12、版本 4、模块查找 5、conformance golden 19；C 23、IR 7；C-only 241、模块 71；`tests/` 322 个 `.v`，总回归 543
+- [x] 平台验证：Windows TCC 0.9.27 / w64devkit GCC 15.2、Linux TCC 0.9.28rc / gcc 13.3 的 C-only 与模块均全绿；Linux TCC/gcc 的 TCC 23/23、IR 7/7、AOT 25/25、`make test` 全绿（2026-12-07 本轮复跑）
+- [x] 版本：`version.py` 升到 `0.3.0`，`vlang -v` / `--version` / `vcc -v` 一致（4/4）
+- [x] 文档与技能同步：README/EN、CHANGELOG、status、roadmap、platforms、tcc-backend、conformance README、`v-fullstack-dev` 2.0.63
+- [x] 创建 `v0.3.0` annotated tag（本地，未 push）
 
 ### v0.4.0 — 运行时、内存与并发（P3）
 

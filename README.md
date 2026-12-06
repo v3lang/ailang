@@ -1,6 +1,6 @@
 简体中文 | [English](README.en.md)
 
-# vlang — V 语言最小实现（v0.2.2，C/TCC 默认）
+# vlang — V 语言最小实现（v0.3.0，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -8,14 +8,14 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.2.2**（Windows 自举、C-only interface、struct/方法审查、
-字段修饰与嵌入）。解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
+当前开发版本为 **v0.3.0**（批次 D 语言核心：sum type、泛型函数/结构体、`$if T is`
+编译期分派、函数值与闭包）。解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
 复用同一 AST。
 
 命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
 
 ```sh
-./vlang.sh -v          # vlang 0.2.2
+./vlang.sh -v          # vlang 0.3.0
 ./vlang.sh examples/basics/hello.v
 ```
 
@@ -344,7 +344,7 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 166/166；模块 61/61（gcc 13.3；Linux TCC 待复跑） |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 241/241；模块 71/71；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
 | Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 226/226、模块 69/69（TCC 与 GCC）、conformance 18/18 |
@@ -438,9 +438,11 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 .\vlib\compiler\vcc_tcc.ps1 examples\hello.v bin\hello-tcc.exe
 ```
 
-验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、gcc 11.4 各 23/23；Windows
-解释器 20/20、功能 11/11；IR 优化专项 7/7（Linux 与 Windows，TCC/GCC）；C-only
-专项 241/241，模块专项 71/71，官方 conformance 19/19（Windows TCC/GCC 与 Linux gcc 13.3 均全绿）。基础 `make test` 199/199，golden-only conformance 19/19。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
+w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 241/241、模块专项 71/71 在四条
+工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
+Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。

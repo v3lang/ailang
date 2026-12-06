@@ -1,6 +1,6 @@
 English | [简体中文](README.md)
 
-# vlang — Minimal V Language Implementation (v0.2.2, C/TCC by default)
+# vlang — Minimal V Language Implementation (v0.3.0, C/TCC by default)
 
 The default compilation path is **shared front end → C99 → TinyCC**: `vc.py` lexes
 and parses the source into an AST, `vtcc.py` lowers it to C, and the `vcc` driver
@@ -10,8 +10,9 @@ libc-free x86-64 runtime in GNU as (Intel syntax)** is also maintained for Linux
 static ELF, Windows PE32+, and experimental BSD / macOS targets. It serves the
 interpreter and the freestanding legacy mode.
 
-The current development version is **v0.2.2** (Windows bootstrap, C-only
-interfaces, struct/method review, field modifiers, and embedding). The interpreter is still
+The current development version is **v0.3.0** (batch D language core: sum types,
+generic functions and structs, `$if T is` compile-time dispatch, function values
+and closures). The interpreter is still
 tree-walking: read source → lex → recursive-descent AST → walk and evaluate.
 The C backend reuses the same AST directly.
 
@@ -19,7 +20,7 @@ The command-line entry point is `vlang`, and the version has a single source in
 `vlib/compiler/version.py`:
 
 ```sh
-./vlang.sh -v          # vlang 0.2.2
+./vlang.sh -v          # vlang 0.3.0
 ./vlang.sh examples/basics/hello.v
 ```
 
@@ -466,7 +467,7 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 208/208; modules 67/67 (gcc 13.3; Linux TCC rerun pending) |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 241/241; modules 71/71; `make test` green (TCC 0.9.28rc and gcc 13.3) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
 | Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 226/226, modules 69/69 (TCC and GCC), conformance 18/18 |
@@ -573,12 +574,12 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 .\vlib\compiler\vcc_tcc.ps1 examples\hello.v bin\hello-tcc.exe
 ```
 
-Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, and gcc 11.4 each
-pass 23/23; the Windows interpreter passes 20/20 and features 11/11; IR
-optimization passes 7/7 (Linux and Windows, TCC/GCC); C-only passes 241/241,
-modules 71/71, and official conformance 19/19 on Windows TCC
-(Linux TCC rerun pending; Windows w64devkit GCC 15.2 is now fully green). The base
-`make test` suite remains 199/199 and golden-only conformance is 19/19. C/TCC,
+Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
+Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
+and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
+C-only 241/241 and modules 71/71 are green on all four toolchains; official
+conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
+25/25 and base `make test` is green on both platforms. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
 assembly interpreter and `vgen` remain frozen on the common subset. See
 [docs/tcc-backend.md](docs/tcc-backend.md) for limitations (no GC, modules only
