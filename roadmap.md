@@ -494,6 +494,12 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 文档与技能同步：README/EN、CHANGELOG、status、roadmap、platforms、tcc-backend、conformance README、`v-fullstack-dev` 2.0.63
 - [x] 创建 `v0.3.0` annotated tag（本地，未 push）
 
+### v0.3.1 增量（进行中，2026-12-07）
+
+- [x] 运行时按可达性裁剪：`rt_trim.py` 以生成 C 的标识符为根对 `funcs.c` 的函数定义做名字闭包，未被触达的辅助函数不再写出；声明/typedef/宏/静态表照旧保留并计入根。`hello.v` 45,056 → 19,968 字节、闭包用例 49,152 → 26,624 字节，输出不变；`run_c_only_tests.py` 增 `check_runtime_trim` 自检
+- [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
+- [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
+
 ### v0.4.0 — 运行时、内存与并发（P3）
 
 - [ ] 请求级 arena：HTTP 请求结束整体释放

@@ -33,6 +33,7 @@ from front import (TYPE_SLOTS, TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
 import sem
 import viropt
 import modules
+import rt_trim
 
 # Value tags are shared with the interpreter/AOT backend.
 T_INT = 0
@@ -2373,7 +2374,14 @@ def main() -> int:
             with open(out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(code)
             # Keep the include literal: generated C says #include "funcs.c".
-            shutil.copyfile(FUNCS_C, out.with_name("funcs.c"))
+            # The runtime is trimmed to the helpers this program can reach, so
+            # TinyCC (which has no per-function dead code elimination) does not
+            # drag the whole catalog into every binary.
+            runtime = rt_trim.trim_runtime(
+                FUNCS_C.read_text(encoding="utf-8"), code)[0]
+            with open(out.with_name("funcs.c"), "w", encoding="utf-8",
+                      newline="\n") as f:
+                f.write(runtime)
             shutil.copyfile(MESSAGES_H, out.with_name("messages.h"))
         else:
             sys.stdout.write(code)

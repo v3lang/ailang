@@ -67,6 +67,32 @@ def check_diagnostics() -> list[str]:
     return errors
 
 
+def check_runtime_trim() -> list[str]:
+    """The emitter must drop runtime helpers a program cannot reach."""
+    sys.path.insert(0, str(VTCC.parent))
+    try:
+        import rt_trim
+    finally:
+        sys.path.pop(0)
+    source = FUNCS_C.read_text(encoding="utf-8")
+    program = ('#include "funcs.c"\n'
+               'Value fn_main(void) { return v_println_n(v_arr_new()); }\n')
+    text, stats = rt_trim.trim_runtime(source, program)
+    kept = {name for name, _ in rt_trim.split_definitions(text) if name}
+    errors: list[str] = []
+    if stats["defined"] != len(kept) + stats["dropped"]:
+        errors.append("rt_trim: inconsistent helper counts")
+    if stats["dropped"] * 2 < stats["defined"]:
+        errors.append(
+            f"rt_trim: dropped only {stats['dropped']}/{stats['defined']}")
+    for name in ("v_println_n", "v_arr_new"):
+        if name not in kept:
+            errors.append(f"rt_trim: dropped reachable {name}")
+    if "v_map_get" in kept:
+        errors.append("rt_trim: kept unreachable v_map_get")
+    return errors
+
+
 def find_tcc() -> str | None:
     env = os.environ.get("TCC")
     if env and Path(env).is_file():
@@ -103,7 +129,7 @@ def main() -> int:
     ap.add_argument("--cc", choices=("tcc", "gcc"), default="tcc")
     args = ap.parse_args()
 
-    diag_errors = check_diagnostics()
+    diag_errors = check_diagnostics() + check_runtime_trim()
     if diag_errors:
         for error in diag_errors:
             print(f"FAIL(diagnostic catalog) {error}")
