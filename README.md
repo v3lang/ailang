@@ -251,6 +251,12 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   重赋值，不需要的那一位写 `_`。C 后端用出参实现（`Value *r0, ...`），因此
   `defer` 与多返回值可以共存（返回值先求值，defer 先跑，再写出参）。限制：方法、
   泛型函数暂不支持多返回值；多返回值函数不能作函数值；`main` 不能多返回值。
+- 参数默认值与可变参数：`fn greet(name string, greeting string = 'hi')` 省略尾部实参，
+  默认值可以是常量或常量表达式；`fn sum(prefix string, xs ...int)` 在函数体内就是
+  `[]int`，调用侧写 `sum('a', 1, 2)`，已有数组用 `sum('a', nums...)` 展开。方法同样
+  支持（`fn (mut c Counter) add(delta int = 1)`）。限制：默认值必须尾随、不能引用其它
+  参数；泛型函数/方法、`fn C.*`、接口方法与函数字面量不支持；带默认值或可变参数的
+  函数不能当函数值；Legacy AOT 报 `msg_aot_params`。
 - 诊断位置：语法与语义错误统一输出 `file:line:col: vc: error: ...`，模块加载错误回退到
   入口文件；未使用局部变量/未使用导入在 `--check` 和正常编译时输出
   `file:line:col: vc: warning: ...`。函数参数、方法接收者与 `or` 的 `err` 不告警。
@@ -351,10 +357,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 255/255；模块 79/79；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 267/267；模块 81/81；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 255/255、模块 79/79（TCC 与 GCC）、conformance 19/19 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 267/267、模块 81/81（TCC 与 GCC）、conformance 19/19 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -447,7 +453,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 255/255、模块专项 79/79 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 267/267、模块专项 81/81 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
@@ -667,3 +673,5 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 ## 许可
 
 本项目采用 [MIT License](LICENSE)。Copyright (c) 2026 VioceWang。
+
+

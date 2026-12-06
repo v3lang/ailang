@@ -39,6 +39,13 @@ def check_diagnostics() -> list[str]:
     catalog = set(re.findall(
         r'^\s*([A-Za-z_][A-Za-z0-9_]*):\s*\.asciz',
         MESSAGES_INC.read_text(encoding="utf-8"), re.MULTILINE))
+    globls = re.findall(r'^\.globl\s+([A-Za-z_][A-Za-z0-9_]*)',
+                        MESSAGES_INC.read_text(encoding="utf-8"), re.MULTILINE)
+    seen: set[str] = set()
+    for name in globls:
+        if name in seen:
+            errors.append(f"messages.inc: duplicate key {name}")
+        seen.add(name)
     sem_text = SEM.read_text(encoding="utf-8")
     vtcc_text = VTCC.read_text(encoding="utf-8")
     modules_text = MODULES.read_text(encoding="utf-8")

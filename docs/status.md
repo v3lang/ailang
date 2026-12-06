@@ -40,6 +40,7 @@
 | 闭包（显式 `fn [a, b]` / 隐式捕获、按值快照、返回闭包、嵌套闭包；超集：隐式列表、`fn` 类型零值声明） | 否 | 是 | 否 | 否 | `c-only` |
 | 泛型约束（官方语法 `$if T is Type` 编译期分派；`[T: X]` 已被官方 0.5.2 移除） | 否 | 是 | 否 | 否 | `c-only` |
 | 多返回值（`fn f() (int, string)`、`return a, b`、`a, b := f()` / `a, b = f()`、`_` 丢弃；C 层用出参；方法/泛型/作值/`main` 拒绝） | 否 | 是 | 否 | 否 | `c-only` |
+| 默认参数 `b int = 3` 与可变参数 `xs ...int`（调用侧 `f(a, 1, 2)` / 展开 `f(a, arr...)`；方法支持；泛型/FFI/接口/函数字面量/作值拒绝；AOT 报专用诊断） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -868,14 +869,14 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 69 个成功用例各跑优化开关；117 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 255/255 |
-| `make test-modules` | 79 | 30 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 79/79 |
+| `make test-c-only` | 71 个成功用例各跑优化开关；125 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 267/267 |
+| `make test-modules` | 81 | 31 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 81/81 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 255 + 79 + 19 = 565` 项；`tests/` 下共 340 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 267 + 81 + 19 = 579` 项；`tests/` 下共 352 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
-C-only 255/255、模块 79/79、`make test`（含 AOT 25/25、conformance 19/19）全绿。
+C-only 267/267、模块 81/81、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。
@@ -934,6 +935,13 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 重赋值、循环内声明）、`multi_return_struct.v`（返回结构体 + int、`defer` 与
 多返回值共存）；`diag_single_assign/arity/return_count/type/main/method/generic/value/decl/reassign`
 锁定单值接收、名字个数、`return` 个数与类型、`main`、方法、泛型函数、作值与非多值调用。
+`defaults/` 覆盖默认参数：常量默认值、`base * 2` 这类常量表达式、`bool` 默认、
+`greet` 的三级省略组合、可变方法 `(mut c Counter) add(delta int = 1)` 的 `c.add()`；
+`variadic/` 覆盖可变参数：零个/一个/多个实参、`nums...` 展开、
+`for i, part in parts` 遍历与 `first_or` 的空参回退。
+`diag_default_order/param/generic/value`、`diag_variadic_last`、
+`diag_spread_nonvariadic/not_array`、`diag_arity_min` 锁定默认值尾随、
+默认值引用参数、泛型拒绝、作值拒绝、可变参数位置、展开目标与最小 arity 文案。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
@@ -944,7 +952,10 @@ stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件�
 （`f := shapes.double`、`apply(shapes.double, 5)`、`[]fn` 数组元素调用）、
 `module_ctif` 的跨模块 `$if T is`（模块内 `$if T is Point` 由 resolver 限定成
 `kit.Point`，`first_or[T]` 只在 string 实例里用 `+`）；新增 `vlib_math` / `vlib_strings` /
-`vlib_arrays` / `vlib_os` 四个标准库用例和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
+`vlib_arrays` / `vlib_os` 四个标准库用例、`vlib_os_fs` / `vlib_strings_builder` /
+`vlib_arrays_sort` 三个 E2 用例、`default_variadic`（跨模块 `pub fn tag(name string, sep string = sep_default)`
+的常量默认值、`total(base int, xs ...int)` 的展开、`pub fn (mut s Shelf) stock(n int = 1)`
+的方法默认值）和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、
 重复声明、`v.mod` 缺失/空名、未导入类型与非法 FFI 类型/`#include`。`tests/run_module_tests.py` 对成功用例跑

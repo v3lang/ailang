@@ -77,8 +77,12 @@ class CGen:
                  sum_types: Optional[Dict[str, List[str]]] = None,
                  generics: Optional[Dict[str, GenericFunc]] = None,
                  generic_structs: Optional[Dict[str, GenericStruct]] = None,
-                 generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None) -> None:
+                 generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+                 func_defaults: Optional[Dict[str, Dict[int, list]]] = None,
+                 func_variadic: Optional[Dict[str, bool]] = None) -> None:
         self.funcs = funcs
+        self.func_defaults = func_defaults or {}
+        self.func_variadic = func_variadic or {}
         self.generics = generics or {}
         self.generic_structs = generic_structs or {}
         self.generic_methods = generic_methods or {}
@@ -580,6 +584,10 @@ class CGen:
         if name in self.funcs:
             if multi_return_types(self.func_returns.get(name, "")):
                 self.err(msg("msg_mret_value", name=name))
+            if self.func_defaults.get(name) or self.func_variadic.get(name):
+                # The adapter has a fixed arity; a short call would read past
+                # the argument array.
+                self.err(msg("msg_default_value", name=name))
             self.fn_refs.add(name)
             return f"v_fn_new({self.c_fnv(name)}, v_void())"
         if name in self.generics:
@@ -1056,7 +1064,7 @@ class CGen:
             sid = self.struct_ids[type_name]
             method = self.methods.get((type_name, name))
             if method is not None:
-                args = self.args_for(method.param_types, node[3])
+                args = self.call_args(method.param_types, node[3], method.defaults, method.variadic)
                 recv = f"v_new_{sid}()"
                 if not method.mutable and not method.pointer:
                     recv = f"v_copy_{sid}({recv})"
@@ -1082,7 +1090,7 @@ class CGen:
             recv = self.expr(receiver)
             if path:
                 recv = self.field_get_path(recv, rtype, path)
-            args = self.args_for(method.param_types, node[3])
+            args = self.call_args(method.param_types, node[3], method.defaults, method.variadic)
             if not method.mutable and not method.pointer:
                 sid = self.struct_ids[method.struct]
                 recv = f"v_copy_{sid}({recv})"
@@ -1162,7 +1170,9 @@ class CGen:
     def mret_call(self, node: list, outs: List[str]) -> str:
         """Emit a call to a multi-return function, passing out-parameter slots."""
         name = str(node[1])
-        args = self.args_for(self.func_param_types.get(name, []), node[2])
+        args = self.call_args(self.func_param_types.get(name, []), node[2],
+                              self.func_defaults.get(name),
+                              bool(self.func_variadic.get(name, False)))
         args += [f"&{slot}" for slot in outs]
         return f"{self.c_func(name)}({', '.join(args)})"
 
@@ -1185,7 +1195,10 @@ class CGen:
         # Side-effecting expressions such as `or {}` / `?` emit C statements
         # through self.expr(); never evaluate an argument twice just to discard it.
         lazy = ("println", "print", "eprintln", "str", "string", "error")
-        args = [] if name in lazy else [self.expr(a) for a in node[2]]
+        # Calls that fill defaults or pack a variadic list build their
+        # arguments in call_args(); do not evaluate them twice here.
+        adjusted = bool(self.func_defaults.get(name)) or bool(self.func_variadic.get(name))
+        args = [] if name in lazy or adjusted else [self.expr(a) for a in node[2]]
         # Builtins whose parameters are static `string` targets format structs
         # through the same explicit-or-auto `.str()` selection.
         string_arity = {"read_file": 1, "write_file": 2, "append_file": 2}.get(name, 0)
@@ -1252,7 +1265,9 @@ class CGen:
         if name in self.funcs:
             if multi_return_types(self.func_returns.get(name, "")):
                 self.err(msg("msg_mret_context"))
-            args = self.args_for(self.func_param_types.get(name, []), node[2])
+            args = self.call_args(self.func_param_types.get(name, []), node[2],
+                                  self.func_defaults.get(name),
+                                  bool(self.func_variadic.get(name, False)))
             return f"{self.c_func(name)}({', '.join(args)})"
         self.err(msg("msg_undef_fn") + msg("colon") + name)
         return "v_void()"
@@ -1999,6 +2014,46 @@ class CGen:
                 return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         return self.expr(node)
 
+    def call_args(self, param_types: List[Tuple[str, str]], nodes: list,
+                  defaults: Optional[Dict[int, list]] = None,
+                  variadic: bool = False) -> List[str]:
+        """Emit C arguments, filling omitted defaults and packing variadics.
+
+        Variadic parameters are ordinary `[]T` arrays in the callee, so the
+        extra arguments are packed into one with `v_arr_pack` (a Value array,
+        not C varargs: `Value` is a 16-byte struct and TinyCC's Windows x64
+        struct-varargs ABI is unreliable).  `xs...` passes the array through.
+        """
+        params = [ptype for _pname, ptype in param_types]
+        defaults = defaults or {}
+        nodes = list(nodes)
+        spread = None
+        if nodes and isinstance(nodes[-1], tuple) and nodes[-1] and nodes[-1][0] == "spread":
+            spread = nodes.pop()[1]
+        fixed = len(params) - (1 if variadic else 0)
+        args: List[str] = []
+        for index in range(fixed):
+            if index < len(nodes):
+                args.append(self.value_for(params[index], nodes[index]))
+            else:
+                expr = defaults.get(index)
+                args.append(self.value_for(params[index], expr) if expr is not None
+                            else self.zero_for(params[index]))
+        if variadic:
+            ptype = params[-1]
+            elem = ptype[2:] if ptype.startswith("[]") else ptype
+            if spread is not None:
+                args.append(self.expr(spread))
+            else:
+                extra = nodes[fixed:]
+                elems = [self.value_for(elem, node) for node in extra]
+                if elems:
+                    args.append(f"v_arr_pack({len(elems)}, "
+                                f"(Value[{len(elems)}]){{{', '.join(elems)}}})")
+                else:
+                    args.append("v_arr_pack(0, (Value *)0)")
+        return args
+
     def args_for(self, param_types: List[Tuple[str, str]], nodes: list) -> List[str]:
         return [
             self.value_for(param_types[i][1] if i < len(param_types) else "", node)
@@ -2285,6 +2340,7 @@ def normalize_methods(methods: Dict[Tuple[str, str], MethodDecl],
             [(p, resolve_type(t, aliases)) for p, t in method.param_types],
             resolve_type(method.ret, aliases), method.body,
             method.pointer, method.public, method.module,
+            method.defaults, method.variadic,
         )
     return out
 
@@ -2330,6 +2386,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         generic_funcs = loaded.generic_funcs
         generic_structs = loaded.generic_structs
         generic_methods = loaded.generic_methods
+        func_defaults = loaded.func_defaults
+        func_variadic = loaded.func_variadic
         spans = loaded.spans
         sources = loaded.sources
         func_spans = loaded.func_spans
@@ -2354,6 +2412,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         generic_funcs = parser.generic_funcs
         generic_structs = parser.generic_structs
         generic_methods = parser.generic_methods
+        func_defaults = parser.func_defaults
+        func_variadic = parser.func_variadic
         spans = parser.spans
         sources = {source_name: src}
         func_spans = parser.func_spans
@@ -2375,7 +2435,8 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
         methods, const_exprs, type_aliases, enums,
         spans, sources, func_spans, method_spans,
         decl_spans, imports, used_imports, interfaces, field_meta, sum_types,
-        generic_funcs, generic_structs, generic_methods)
+        generic_funcs, generic_structs, generic_methods,
+        func_defaults, func_variadic)
     if warnings is not None:
         warnings.extend(collected)
     if optimize:
@@ -2387,7 +2448,9 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
                 includes=includes, sum_types=sum_types,
                 generics=generic_funcs,
                 generic_structs=generic_structs,
-                generic_methods=generic_methods).program()
+                generic_methods=generic_methods,
+                func_defaults=func_defaults,
+                func_variadic=func_variadic).program()
 
 
 def main() -> int:
@@ -2457,3 +2520,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

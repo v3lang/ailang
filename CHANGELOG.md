@@ -37,7 +37,25 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   增加 `Builder`（`parts []string` + `total`、`new_builder`/`write_string`/`writeln`/`str`），
   `vlib/arrays` 增加 `sorted_strings`/`sorted_ints` 拷贝排序（就地排序仍用内建
   `sort()`；本子集调用点不支持 `mut` 实参）。新增 `tests/modules/vlib_os_fs`、
-  `vlib_strings_builder`、`vlib_arrays_sort`，合计 C-only 255、模块 79（总回归 565）。
+  `vlib_strings_builder`、`vlib_arrays_sort`（计数见下一条）。
+
+- **默认参数与可变参数（自举前置批次 E1 剩余项）**：声明侧 `fn f(a int, b int = 3)`
+  与 `fn f(prefix string, xs ...int)`，调用侧 `f('a', 1, 2)` 与展开 `f('a', arr...)`。
+  `parse_params` 改为返回 `(params, param_types, defaults, variadic)`，默认值必须以
+  常量或常量表达式尾随出现，可变参数必须是最后一个且类型必填、不能有默认值；参数类型
+  对可变参数存成 `[]T`，函数体里可以直接 `for`/展开使用。默认值表达式记录在
+  `Parser.func_defaults` / `MethodDecl.defaults`，模块合并时经 `resolver.expr` 限定
+  跨模块常量名。`sem.FnSig` 增加 `defaults`/`variadic` 与派生属性 `required`，
+  arity 检查改成区间（少传用 `msg_sem_arity_min`、多传仍用 `msg_sem_arity`，
+  可变参数多出的实参按元素类型检查），`("spread", expr)` 只在可变调用末位合法且
+  类型必须是 `[]T`；默认值在声明处校验类型并禁止引用其它参数。
+  C 后端新增 `call_args`：缺省位在调用点用 `value_for` 求值，可变参数用
+  `v_arr_pack(n, (Value[N]){...})` 打包（不用 C varargs——`Value` 是 16 字节结构体，
+  TinyCC 0.9.27 的 Windows x64 结构体 varargs ABI 不可靠），`arr...` 直接透传数组。
+  方法同样支持；泛型函数/方法、`fn C.*`、接口方法、函数字面量与「函数当值」明确
+  拒绝，Legacy AOT 报 `msg_aot_params`。新增 `tests/c_only/defaults`、
+  `tests/c_only/variadic`（2 个成功用例 + 8 个诊断）与
+  `tests/modules/default_variadic`，合计 C-only 267、模块 81（总回归 579）。
 
 ### Changed
 

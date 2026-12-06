@@ -7,7 +7,7 @@ clang/gcc 链接宿主 libc。本文第 1–7 节描述的是 **Legacy 汇编路
 
 C/TCC 默认后端当前验证：Linux TCC 0.9.28rc 与 gcc 13.3 各 23/23，Windows
 TCC 0.9.27 与 w64devkit GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/GCC
-下均为 7/7；C-only 专项 255/255、模块专项 79/79 在全部四条工具链（Windows
+下均为 7/7；C-only 专项 267/267、模块专项 81/81 在全部四条工具链（Windows
 TCC/GCC、Linux TCC 0.9.28rc、Linux gcc 13.3）与 Linux AOT 25/25、`make test`
 全绿；官方 conformance 在 Windows 官方 V 实时差分 19/19、Linux golden-only
 19/19；macOS 尚未验证。`vcc --release` 优先 clang/gcc `-O2`，仅 TCC 时退回 `-O2`
@@ -20,7 +20,7 @@ TCC/GCC、Linux TCC 0.9.28rc、Linux gcc 13.3）与 Linux AOT 25/25、`make test
 | Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：基础 182 项 + conformance golden 19 项 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
-| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 255/255、模块 79/79、conformance 19/19（TCC 与 GCC，含 sum type、泛型、`$if T is` 分派、闭包、多返回值与文件系统/`Builder`）；PS 5.1 与 PS 7 均通过 |
+| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 267/267、模块 81/81、conformance 19/19（TCC 与 GCC，含 sum type、泛型、`$if T is` 分派、闭包、多返回值、默认参数与可变参数、文件系统/`Builder`）；PS 5.1 与 PS 7 均通过 |
 
 **结论先说清楚**：Linux 是唯一经过端到端验证的目标；BSD 的 ELF 与系统调用编号
 已经静态核对，但“能链接”不等于“能运行”；macOS 是实验性移植，不能按稳定平台
@@ -211,3 +211,4 @@ GAS 文本；BSD 可直接用，macOS 需要先经过 `machofix.py`。
 - macOS 的 raw syscall ABI 可能随系统版本变化；升级系统后必须重新验证。
 - BSD 的 `open` 标志与 Linux 不同，新增文件操作时必须使用平台常量，不能
   直接把 Linux 的 `577`/`1089` 复制过去。
+

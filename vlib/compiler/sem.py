@@ -20,7 +20,7 @@ missing typed layer in front of them.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from front import (TYPE_TAGS, FieldMeta, GenericFunc, GenericStruct,
@@ -183,6 +183,27 @@ class FnSig:
     name: str
     params: List[Tuple[str, str]]
     ret: str
+    defaults: Dict[int, list] = field(default_factory=dict)
+    variadic: bool = False
+
+    @property
+    def required(self) -> int:
+        """How many arguments the caller has to pass."""
+        minimum = len(self.params) - len(self.defaults)
+        if self.variadic:
+            minimum -= 1
+        return minimum
+
+
+def _mentions(node: object, name: str) -> bool:
+    """True when the expression reads the identifier `name`."""
+    if isinstance(node, list):
+        return any(_mentions(item, name) for item in node)
+    if not isinstance(node, tuple) or not node:
+        return False
+    if node[0] == "var" and str(node[1]) == name:
+        return True
+    return any(_mentions(item, name) for item in node[1:])
 
 
 def _walk_names(node: object, refs: List[str], decls: set) -> None:
@@ -272,6 +293,8 @@ class Analyzer:
         generic_funcs: Optional[Dict[str, GenericFunc]] = None,
         generic_structs: Optional[Dict[str, GenericStruct]] = None,
         generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+        func_defaults: Optional[Dict[str, Dict[int, list]]] = None,
+        func_variadic: Optional[Dict[str, bool]] = None,
     ) -> None:
         self.funcs = funcs
         self.param_types = param_types if param_types is not None else {}
@@ -300,6 +323,8 @@ class Analyzer:
         for name, fields in list(self.structs.items()):
             self.structs[name] = [(fname, self.norm(ftype)) for fname, ftype in fields]
         self.sigs: Dict[str, FnSig] = {}
+        defaults_map = func_defaults or {}
+        variadic_map = func_variadic or {}
         for name, (params, _body) in funcs.items():
             typed = (param_types or {}).get(name)
             if typed is None:
@@ -308,6 +333,8 @@ class Analyzer:
                 name,
                 [(pname, self.norm(ptype)) for pname, ptype in typed],
                 self.norm((ret_types or {}).get(name, "")),
+                dict(defaults_map.get(name, {})),
+                bool(variadic_map.get(name, False)),
             )
         self.scopes: List[Dict[str, Symbol]] = []
         self.ret_type = ""
@@ -519,12 +546,14 @@ class Analyzer:
             self.at(self.func_spans.get(name))
             for pname, ptype in sig.params:
                 self.norm(ptype)
+            self.check_defaults(name, sig)
         for method in list(self.methods.values()):
             self.at(self.method_spans.get((method.struct, method.name)))
             if method.struct not in self.structs:
                 raise ValueError(_msg("msg_sem_unknown_struct", name=method.struct))
             for pname, ptype in method.param_types:
                 self.norm(ptype)
+            self.check_method_defaults(method)
         for name in list(self.funcs):
             self.check_one_function(name)
         while self.pending:
@@ -537,6 +566,46 @@ class Analyzer:
             for key in todo:
                 checked_methods.add(key)
                 self.check_one_method(self.methods[key])
+
+    def check_defaults(self, name: str, sig: FnSig) -> None:
+        """Validate the default expressions of one function declaration."""
+        if not sig.defaults:
+            return
+        names = [pname for pname, _ in sig.params]
+        self.at(self.func_spans.get(name))
+        for index, expr in sorted(sig.defaults.items()):
+            if index >= len(sig.params):
+                continue
+            pname, ptype = sig.params[index]
+            self.check_default_value(pname, ptype, expr, names)
+
+    def check_method_defaults(self, method: MethodDecl) -> None:
+        """Validate the default expressions of one method declaration."""
+        defaults = getattr(method, "defaults", None) or {}
+        if not defaults:
+            return
+        names = [pname for pname, _ in method.param_types]
+        for index, expr in sorted(defaults.items()):
+            if index >= len(method.param_types):
+                continue
+            pname, ptype = method.param_types[index]
+            self.check_default_value(pname, self.norm(ptype), expr, names)
+
+    def check_default_value(self, pname: str, ptype: str, expr: list,
+                            names: List[str]) -> None:
+        """A default may not read another parameter and must fit the parameter type."""
+        for other in names:
+            if other != pname and _mentions(expr, other):
+                raise ValueError(_msg("msg_default_param", param=pname, other=other))
+        saved = self.scopes
+        self.scopes = []
+        try:
+            atype = self.norm(self.expr_type(expr))
+        finally:
+            self.scopes = saved
+        if not self.compatible(ptype, atype):
+            raise ValueError(_msg("msg_default_type", param=pname,
+                                  actual=atype or "unknown", expected=ptype))
 
     def check_one_method(self, method: MethodDecl) -> None:
         """Check one method body; generic-struct copies run via the worklist."""
@@ -1332,11 +1401,74 @@ class Analyzer:
         if path:
             self.check_field_path(rtype, path, True)
 
+    def arity_min(self, ctx: Tuple[str, ...], minimum: int, actual: int) -> None:
+        """Report too few arguments with the right wording for the callee kind."""
+        if ctx[0] == "method":
+            raise ValueError(_msg("msg_sem_method_arity_min", struct=ctx[1],
+                                  name=ctx[2], arity=minimum, actual=actual))
+        raise ValueError(_msg("msg_sem_arity_min", name=ctx[1], arity=minimum,
+                              actual=actual))
+
+    def arity_max(self, ctx: Tuple[str, ...], maximum: int, actual: int) -> None:
+        """Report too many arguments with the right wording for the callee kind."""
+        if ctx[0] == "method":
+            raise ValueError(_msg("msg_sem_method_arity", struct=ctx[1],
+                                  name=ctx[2], arity=maximum, actual=actual))
+        raise ValueError(_msg("msg_sem_arity", name=ctx[1], arity=maximum,
+                              actual=actual))
+
+    def check_arg_list(self, params: List[Tuple[str, str]], defaults: Dict[int, list],
+                       variadic: bool, args: list, ctx: Tuple[str, ...]) -> List[tuple]:
+        """Check arity and spreads; return the (name, type, node) triples to type-check.
+
+        Defaults only shrink the minimum arity; the caller still checks the
+        types of whatever was passed.  `xs...` must be the last argument and
+        stands in for the whole variadic array.
+        """
+        fixed = len(params) - (1 if variadic else 0)
+        required = fixed - len(defaults)
+        nodes = list(args)
+        spread = None
+        if nodes and isinstance(nodes[-1], tuple) and nodes[-1] and nodes[-1][0] == "spread":
+            if not variadic:
+                raise ValueError(_msg("msg_spread_nonvariadic"))
+            spread = nodes.pop()
+        for node in nodes:
+            if isinstance(node, tuple) and node and node[0] == "spread":
+                raise ValueError(_msg("msg_spread_position"))
+        if len(nodes) < required:
+            if required == fixed and not variadic:
+                # Exact-arity callee: keep the familiar "expects N" wording.
+                self.arity_max(ctx, required, len(nodes))
+            self.arity_min(ctx, required, len(nodes))
+        if spread is not None:
+            if len(nodes) > fixed:
+                self.arity_max(ctx, fixed, len(nodes) + 1)
+        elif not variadic and len(nodes) > len(params):
+            self.arity_max(ctx, len(params), len(nodes))
+        checks: List[tuple] = []
+        for index, node in enumerate(nodes):
+            if variadic and index >= fixed:
+                pname, ptype = params[-1]
+                checks.append((pname, _array_elem(ptype) or ptype, node))
+            else:
+                pname, ptype = params[index]
+                checks.append((pname, ptype, node))
+        if spread is not None:
+            want = params[-1][1]
+            atype = self.norm(self.expr_type(spread[1]))
+            if not atype.startswith("["):
+                raise ValueError(_msg("msg_spread_not_array", actual=atype or "unknown"))
+            if not self.compatible(want, atype):
+                raise ValueError(_msg("msg_spread_type", actual=atype, expected=want))
+        return checks
+
     def check_method_args(self, rtype: str, name: str, method: MethodDecl, args: list) -> None:
-        if len(args) != len(method.params):
-            raise ValueError(_msg("msg_sem_method_arity", struct=rtype,
-                                  name=name, arity=len(method.params), actual=len(args)))
-        for (pname, ptype), arg in zip(method.param_types, args):
+        checks = self.check_arg_list(
+            method.param_types, getattr(method, "defaults", {}) or {},
+            bool(getattr(method, "variadic", False)), args,
+            ("method", rtype, name))
+        for pname, ptype, arg in checks:
             atype = self.expr_type(arg)
             if not self.compatible(self.norm(ptype), atype):
                 raise ValueError(_msg("msg_sem_method_arg", struct=rtype,
@@ -1482,6 +1614,10 @@ class Analyzer:
             if sig is not None:
                 if multi_return_types(sig.ret) is not None:
                     raise ValueError(_msg("msg_mret_value", name=name))
+                if sig.defaults or sig.variadic:
+                    # The adapter has the declared arity; a short call through
+                    # the value would read past the argument array.
+                    raise ValueError(_msg("msg_default_value", name=name))
                 return fn_type_text([ptype for _pname, ptype in sig.params],
                                     sig.ret)
             raise ValueError(_msg("msg_sem_unknown_var", name=name))
@@ -2059,11 +2195,9 @@ class Analyzer:
         sig = self.sigs.get(name)
         if sig is None:
             raise ValueError(_msg("msg_sem_unknown_fn", name=name))
-        if len(args) != len(sig.params):
-            raise ValueError(
-                f"sem: `{name}` expects {len(sig.params)} argument(s), got {len(args)}"
-            )
-        for (pname, ptype), arg in zip(sig.params, args):
+        checks = self.check_arg_list(sig.params, sig.defaults, sig.variadic,
+                                     args, ("fn", name))
+        for pname, ptype, arg in checks:
             atype = self.expr_type(arg)
             if not self.compatible(ptype, atype):
                 raise ValueError(_msg("msg_sem_arg_type", name=pname, expected=ptype, actual=atype))
@@ -2092,12 +2226,14 @@ def check_program(
     generic_funcs: Optional[Dict[str, GenericFunc]] = None,
     generic_structs: Optional[Dict[str, GenericStruct]] = None,
     generic_methods: Optional[Dict[Tuple[str, str], MethodDecl]] = None,
+    func_defaults: Optional[Dict[str, Dict[int, list]]] = None,
+    func_variadic: Optional[Dict[str, bool]] = None,
 ) -> Tuple[Dict[str, str], List[Tuple[Optional[Tuple[str, int]], str]]]:
     analyzer = Analyzer(funcs, structs, param_types, ret_types, methods,
                         const_exprs, type_aliases, enums,
                         spans, sources, func_spans, method_spans, decl_spans,
                         imports, used_imports, interfaces, field_meta,
                         sum_types, generic_funcs, generic_structs,
-                        generic_methods)
+                        generic_methods, func_defaults, func_variadic)
     analyzer.check()
     return analyzer.const_types, analyzer.warnings

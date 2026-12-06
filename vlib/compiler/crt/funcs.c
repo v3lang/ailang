@@ -738,6 +738,16 @@ static Value v_arr_make(long long n, ...) {
     return arr;
 }
 
+/* Pack the extra arguments of a variadic call into a `[]T`.
+ * The items come as a Value array rather than C varargs: Value is a 16-byte
+ * struct, and TinyCC 0.9.27 mis-passes struct varargs on Windows x64. */
+static Value v_arr_pack(long long n, Value *items) {
+    Value arr = v_arr_new();
+    long long i;
+    for (i = 0; i < n; i++) v_arr_pushv(arr, items[i]);
+    return arr;
+}
+
 static Value v_arr_fixed(long long n, long long tag) {
     Arr *a = (Arr *)malloc(sizeof(Arr));
     long long i;

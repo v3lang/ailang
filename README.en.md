@@ -363,6 +363,16 @@ landed:
   out-parameters are written). Limits: methods and generic functions do not
   support multi-return yet; a multi-return function cannot be used as a value;
   `main` cannot return multiple values.
+- Default and variadic parameters: `fn greet(name string, greeting string = 'hi')`
+  omits trailing arguments, and a default may be a constant or a constant
+  expression; `fn sum(prefix string, xs ...int)` makes `xs` a plain `[]int`
+  inside the body, called as `sum('a', 1, 2)` or with an existing array as
+  `sum('a', nums...)`. Methods work the same way
+  (`fn (mut c Counter) add(delta int = 1)`). Limits: defaults must come last and
+  may not refer to other parameters; generic functions/methods, `fn C.*`,
+  interface methods and function literals are rejected; a function with defaults
+  or a variadic tail cannot be used as a value; the legacy AOT path reports
+  `msg_aot_params`.
 - Diagnostic spans: syntax and semantic errors are uniformly printed as
   `file:line:col: vc: error: ...`; module-loading errors fall back to the entry
   file. Unused local variables and unused imports produce
@@ -478,10 +488,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 255/255; modules 79/79; `make test` green (TCC 0.9.28rc and gcc 13.3) |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 267/267; modules 81/81; `make test` green (TCC 0.9.28rc and gcc 13.3) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 255/255, modules 79/79 (TCC and GCC), conformance 19/19 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 267/267, modules 81/81 (TCC and GCC), conformance 19/19 |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -588,7 +598,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
 Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
-C-only 255/255 and modules 79/79 are green on all four toolchains; official
+C-only 267/267 and modules 81/81 are green on all four toolchains; official
 conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
 25/25 and base `make test` is green on both platforms. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
@@ -849,3 +859,4 @@ platform matrix and verification boundaries.
 
 This project is licensed under the [MIT License](LICENSE).
 Copyright (c) 2026 VioceWang.
+

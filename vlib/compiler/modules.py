@@ -55,6 +55,8 @@ class LoadedProgram:
     generic_funcs: Dict[str, vc.GenericFunc] = field(default_factory=dict)
     generic_structs: Dict[str, vc.GenericStruct] = field(default_factory=dict)
     generic_methods: Dict[Tuple[str, str], vc.MethodDecl] = field(default_factory=dict)
+    func_defaults: Dict[str, Dict[int, list]] = field(default_factory=dict)
+    func_variadic: Dict[str, bool] = field(default_factory=dict)
 
 
 def _split_map_type(t: str) -> Optional[Tuple[str, str]]:
@@ -273,6 +275,8 @@ class Loader:
                 export_interfaces[name].update(parsed.parser.pub_interfaces)
 
         funcs_all: Dict[str, Tuple[List[str], list]] = {}
+        func_defaults_all: Dict[str, Dict[int, list]] = {}
+        func_variadic_all: Dict[str, bool] = {}
         structs_all: Dict[str, List[Tuple[str, str]]] = {}
         params_all: Dict[str, List[Tuple[str, str]]] = {}
         returns_all: Dict[str, str] = {}
@@ -393,6 +397,14 @@ class Loader:
                         parsed.parser.func_returns.get(name, "")
                     )
                     funcs_all[qname] = (params, resolver.expr(body))
+                    defaults = parsed.parser.func_defaults.get(name)
+                    if defaults:
+                        func_defaults_all[qname] = {
+                            index: resolver.expr(expr)
+                            for index, expr in defaults.items()
+                        }
+                    if parsed.parser.func_variadic.get(name):
+                        func_variadic_all[qname] = True
                 for gname, gen in parsed.parser.generic_funcs.items():
                     qname = self._qualify(module, gname)
                     if qname in generics_all or qname in funcs_all:
@@ -462,6 +474,10 @@ class Loader:
                         (pname, resolver.type_name(ptype))
                         for pname, ptype in method.param_types
                     ]
+                    method_defaults = {
+                        index: resolver.expr(expr)
+                        for index, expr in (method.defaults or {}).items()
+                    }
                     methods_all[qkey] = vc.MethodDecl(
                         qstruct, mname, method.recv, method.mutable,
                         method.params,
@@ -471,6 +487,8 @@ class Loader:
                         method.pointer,
                         method.public,
                         module,
+                        method_defaults,
+                        method.variadic,
                     )
                 for key, method in parsed.parser.generic_methods.items():
                     gbase, mname = key
@@ -504,7 +522,9 @@ class Loader:
                              sum_types=sum_types_all,
                              generic_funcs=generics_all,
                              generic_structs=generic_structs_all,
-                             generic_methods=generic_methods_all)
+                             generic_methods=generic_methods_all,
+                             func_defaults=func_defaults_all,
+                             func_variadic=func_variadic_all)
 
 
 class Resolver:

@@ -509,8 +509,51 @@ msg_sem_bad_receiver: .asciz "cannot call method `{name}` on {type}"
 msg_sem_method_arg: .asciz "method `{struct}.{name}` argument `{param}` expects {expected}, got {actual}"
 .globl msg_sem_method_arity
 msg_sem_method_arity: .asciz "method `{struct}.{name}` expects {arity} argument(s), got {actual}"
+/* ---- default and variadic parameters -------------------------------- */
+.globl msg_sem_arity_min
+msg_sem_arity_min: .asciz "`{name}` expects at least {arity} argument(s), got {actual}"
+.globl msg_sem_method_arity_min
+msg_sem_method_arity_min: .asciz "method `{struct}.{name}` expects at least {arity} argument(s), got {actual}"
+.globl msg_default_order
+msg_default_order: .asciz "parameters with default values must come last"
+.globl msg_default_type
+msg_default_type: .asciz "default value of `{param}` has type {actual}, expected {expected}"
+.globl msg_default_param
+msg_default_param: .asciz "default value of `{param}` may not reference parameter `{other}`"
+.globl msg_default_generic
+msg_default_generic: .asciz "generic functions do not support default parameters"
+.globl msg_default_ffi
+msg_default_ffi: .asciz "C functions do not support default parameters"
+.globl msg_default_lambda
+msg_default_lambda: .asciz "function literals do not support default parameters"
+.globl msg_variadic_last
+msg_variadic_last: .asciz "the variadic parameter must be last"
+.globl msg_variadic_default
+msg_variadic_default: .asciz "the variadic parameter cannot have a default value"
+.globl msg_variadic_type
+msg_variadic_type: .asciz "the variadic parameter `{param}` needs an element type"
+.globl msg_variadic_generic
+msg_variadic_generic: .asciz "generic functions do not support variadic parameters"
+.globl msg_variadic_ffi
+msg_variadic_ffi: .asciz "C functions do not support variadic parameters"
+.globl msg_variadic_lambda
+msg_variadic_lambda: .asciz "function literals do not support variadic parameters"
+.globl msg_spread_nonvariadic
+msg_spread_nonvariadic: .asciz "`...` is only allowed in calls to variadic functions"
+.globl msg_spread_not_array
+msg_spread_not_array: .asciz "`...` needs an array argument, got {actual}"
+.globl msg_spread_type
+msg_spread_type: .asciz "spread argument has type {actual}, expected {expected}"
+.globl msg_spread_position
+msg_spread_position: .asciz "`...` is only allowed on the last argument"
+.globl msg_default_value
+msg_default_value: .asciz "`{name}` has default or variadic parameters; it cannot be used as a function value"
+.globl msg_aot_defaults
+msg_aot_defaults: .asciz "the AOT backend does not support default or variadic parameters yet"
 .globl msg_c_interface_mut
 msg_c_interface_mut: .asciz "interface `{name}` methods use value receivers only"
+.globl msg_c_interface_params
+msg_c_interface_params: .asciz "interface `{name}` methods cannot have default or variadic parameters"
 .globl msg_sem_unknown_interface
 msg_sem_unknown_interface: .asciz "unknown interface: {name}"
 .globl msg_sem_interface_method

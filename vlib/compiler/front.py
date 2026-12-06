@@ -13,7 +13,7 @@ import ast
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from bisect import bisect_right
 from typing import Callable, Dict, List, Optional, Tuple
@@ -125,6 +125,8 @@ class MethodDecl:
     pointer: bool = False
     public: bool = False
     module: str = "main"
+    defaults: Dict[int, list] = field(default_factory=dict)
+    variadic: bool = False
 
 
 @dataclass
@@ -881,6 +883,10 @@ class Parser:
         self.field_meta: Dict[Tuple[str, str], FieldMeta] = {}
         self.interfaces: Dict[str, InterfaceDecl] = {}
         self.func_params: Dict[str, List[Tuple[str, str]]] = {}
+        self.func_defaults: Dict[str, Dict[int, list]] = {}
+        self.func_variadic: Dict[str, bool] = {}
+        self.method_defaults: Dict[Tuple[str, str], Dict[int, list]] = {}
+        self.method_variadic: Dict[Tuple[str, str], bool] = {}
         self.func_returns: Dict[str, str] = {}
         self.methods: Dict[Tuple[str, str], MethodDecl] = {}
         self.module = "main"
@@ -1123,7 +1129,12 @@ class Parser:
                 self.parse_generic_func(name, decl_pos, public)
                 continue
             self.func_spans[name] = (self.source_path, decl_pos)
-            params, param_types = self.parse_params()
+            params, param_types, defaults, variadic = self.parse_params()
+            if name.startswith("C."):
+                if defaults:
+                    raise ValueError(msg("msg_default_ffi", name=name))
+                if variadic:
+                    raise ValueError(msg("msg_variadic_ffi", name=name))
             rettype = ""
             if self.at("p", "("):
                 rettype = self.parse_multi_return()
@@ -1141,6 +1152,10 @@ class Parser:
             else:
                 body = self.parse_block()
             self.func_params[name] = param_types
+            if defaults and not name.startswith("C."):
+                self.func_defaults[name] = defaults
+            if variadic and not name.startswith("C."):
+                self.func_variadic[name] = True
             self.func_returns[name] = rettype
             funcs[name] = (params, body)
             if public:
@@ -1217,7 +1232,11 @@ class Parser:
     def parse_generic_func(self, name: str, decl_pos: int, public: bool) -> None:
         """Parse `fn name<T>(...) Ret { ... }` into `self.generic_funcs`."""
         tparams = self.parse_type_params()
-        params, param_types = self.parse_params()
+        params, param_types, defaults, variadic = self.parse_params()
+        if defaults:
+            raise ValueError(msg("msg_default_generic", name=name))
+        if variadic:
+            raise ValueError(msg("msg_variadic_generic", name=name))
         rettype = ""
         if self.at("p", "("):
             raise ValueError(msg("msg_mret_generic"))
@@ -1237,22 +1256,74 @@ class Parser:
         if public:
             self.pub_funcs.add(name)
 
-    def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]]]:
+    def parse_params(self) -> Tuple[List[str], List[Tuple[str, str]],
+                                    Dict[int, list], bool]:
+        """Parse `(a int, b int = 3, rest ...string)`.
+
+        The default values are keyed by parameter index; a variadic parameter
+        is stored with its array type (`...string` becomes `[]string`) so the
+        body can use `len`/indexing on it like any other array.
+        """
         self.take_p("(")
         params: List[str] = []
         param_types: List[Tuple[str, str]] = []
+        defaults: Dict[int, list] = {}
+        variadic = False
+        tail_default = False
         while not self.at("p", ")"):
             pname = str(self.take("id").val)
+            is_variadic = False
+            if self.at("p", "..."):
+                # `xs ...int`: the `...` sits between the name and its type.
+                self.pos += 1
+                is_variadic = True
             ptype = ""
             if (self.at("id") or self.at("p", "[") or self.at("p", "?")
                     or self.at("p", "!") or self.at("kw", "fn")):
                 ptype = self.parse_type()
+            if is_variadic:
+                if not ptype:
+                    raise ValueError(msg("msg_variadic_type", param=pname))
+                ptype = "[]" + ptype
+            if variadic:
+                raise ValueError(msg("msg_variadic_last"))
+            default = None
+            if self.at("p", "="):
+                self.pos += 1
+                default = self.parse_expr()
+            if is_variadic:
+                if default is not None:
+                    raise ValueError(msg("msg_variadic_default"))
+                variadic = True
+            elif default is not None:
+                defaults[len(params)] = default
+                tail_default = True
+            elif tail_default:
+                raise ValueError(msg("msg_default_order"))
             params.append(pname)
             param_types.append((pname, ptype))
             if self.at("p", ","):
                 self.pos += 1
         self.take_p(")")
-        return params, param_types
+        return params, param_types, defaults, variadic
+
+    def parse_args(self) -> List[list]:
+        """Parse `(a, b, rest...)`; a trailing `...` becomes a spread node."""
+        self.take_p("(")
+        args: List[list] = []
+        while not self.at("p", ")"):
+            arg = self.parse_expr()
+            if self.at("p", "..."):
+                self.pos += 1
+                args.append(("spread", arg))
+                if self.at("p", ","):
+                    raise ValueError(msg("msg_spread_position"))
+                break
+            args.append(arg)
+            if self.at("p", ","):
+                self.pos += 1
+        self.take_p(")")
+        return args
 
     def parse_method_decl(self, public: bool = False) -> Tuple[str, str]:
         """Parse `fn (p S) name(...) Ret { ... }` (C-only)."""
@@ -1272,7 +1343,7 @@ class Parser:
         stype = self.parse_type()
         self.take_p(")")
         name = str(self.take("id").val)
-        params, param_types = self.parse_params()
+        params, param_types, defaults, variadic = self.parse_params()
         rettype = ""
         if self.at("p", "("):
             raise ValueError(msg("msg_mret_method"))
@@ -1282,12 +1353,16 @@ class Parser:
         body = self.parse_block()
         parts = generic_type_parts(stype)
         if parts and parts[0] in self.generic_structs:
+            if defaults:
+                raise ValueError(msg("msg_default_generic"))
+            if variadic:
+                raise ValueError(msg("msg_variadic_generic"))
             gkey = (parts[0], name)
             if gkey in self.generic_methods:
                 raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
             self.generic_methods[gkey] = MethodDecl(
                 stype, name, recv, mutable, params, param_types, rettype, body,
-                pointer, public, self.module
+                pointer, public, self.module, defaults, variadic
             )
             return gkey
         key = (stype, name)
@@ -1295,8 +1370,12 @@ class Parser:
             raise ValueError(msg("msg_c_dup_method", struct=stype, name=name))
         self.methods[key] = MethodDecl(
             stype, name, recv, mutable, params, param_types, rettype, body,
-            pointer, public, self.module
+            pointer, public, self.module, defaults, variadic
         )
+        if defaults:
+            self.method_defaults[key] = defaults
+        if variadic:
+            self.method_variadic[key] = True
         return key
 
     def parse_multi_return(self) -> str:
@@ -1501,7 +1580,9 @@ class Parser:
             if self.at("kw", "mut") or self.at("p", "&"):
                 raise ValueError(msg("msg_c_interface_mut", name=name))
             mname = str(self.take("id").val)
-            params, param_types = self.parse_params()
+            params, param_types, defaults, variadic = self.parse_params()
+            if defaults or variadic:
+                raise ValueError(msg("msg_c_interface_params"))
             rettype = ""
             if (self.at("id") or self.at("p", "[") or self.at("p", "?")
                     or self.at("p", "!") or self.at("kw", "fn")):
@@ -1905,13 +1986,7 @@ class Parser:
                         self.take_p(")")
                         node = ("push", node, arg)
                     else:
-                        self.pos += 1
-                        args: List[list] = []
-                        while not self.at("p", ")"):
-                            args.append(self.parse_expr())
-                            if self.at("p", ","):
-                                self.pos += 1
-                        self.take_p(")")
+                        args = self.parse_args()
                         node = ("methodcall", node, name, args)
                 elif name == "len":
                     node = ("len", node)
@@ -1941,14 +2016,7 @@ class Parser:
                         node = ("index", node, first)
             elif self.at("p", "("):
                 # Call through a value: `fns[0](x)`, `obj.fn_ptr(x)`.
-                self.pos += 1
-                args: List[list] = []
-                while not self.at("p", ")"):
-                    args.append(self.parse_expr())
-                    if self.at("p", ","):
-                        self.pos += 1
-                self.take_p(")")
-                node = ("call", node, args)
+                node = ("call", node, self.parse_args())
             elif self.at("p", "{"):
                 if self.pattern_depth > 0:
                     return node
@@ -2107,14 +2175,8 @@ class Parser:
                     and self.toks[self.pos + 1].kind == "id"
                     and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
                 member = str(self.toks[self.pos + 1].val)
-                self.pos += 3
-                args: List[list] = []
-                while not self.at("p", ")"):
-                    args.append(self.parse_expr())
-                    if self.at("p", ","):
-                        self.pos += 1
-                self.take_p(")")
-                return ("call", "C." + member, args)
+                self.pos += 2
+                return ("call", "C." + member, self.parse_args())
             if (name in self.import_aliases and self.pos + 2 < len(self.toks)
                     and self.toks[self.pos].kind == "p" and self.toks[self.pos].val == "."
                     and self.toks[self.pos + 1].kind == "id"
@@ -2134,23 +2196,10 @@ class Parser:
                     and self.toks[self.pos + 1].kind == "id"
                     and self.toks[self.pos + 2].kind == "p" and self.toks[self.pos + 2].val == "("):
                 member = str(self.toks[self.pos + 1].val)
-                self.pos += 3
-                args: List[list] = []
-                while not self.at("p", ")"):
-                    args.append(self.parse_expr())
-                    if self.at("p", ","):
-                        self.pos += 1
-                self.take_p(")")
-                return ("call", name + "." + member, args)
+                self.pos += 2
+                return ("call", name + "." + member, self.parse_args())
             if self.at("p", "("):
-                self.pos += 1
-                args: List[list] = []
-                while not self.at("p", ")"):
-                    args.append(self.parse_expr())
-                    if self.at("p", ","):
-                        self.pos += 1
-                self.take_p(")")
-                return ("call", name, args)
+                return ("call", name, self.parse_args())
             return ("var", name)
         if tok.kind == "p" and tok.val == "(":
             self.pos += 1
@@ -2171,7 +2220,11 @@ class Parser:
                 if self.at("p", ","):
                     self.pos += 1
             self.take_p("]")
-        params, param_types = self.parse_params()
+        params, param_types, defaults, variadic = self.parse_params()
+        if defaults:
+            raise ValueError(msg("msg_default_lambda"))
+        if variadic:
+            raise ValueError(msg("msg_variadic_lambda"))
         rettype = ""
         if (self.at("id") or self.at("p", "[") or self.at("p", "?")
                 or self.at("p", "!") or self.at("kw", "fn")):
@@ -2253,14 +2306,7 @@ class Parser:
 
     def finish_generic_call(self, name: str, targs: List[str]) -> list:
         """Consume `(args)` after the type arguments of a resolved call."""
-        self.take_p("(")
-        args: List[list] = []
-        while not self.at("p", ")"):
-            args.append(self.parse_expr())
-            if self.at("p", ","):
-                self.pos += 1
-        self.take_p(")")
-        return ("gcall", name, targs, args)
+        return ("gcall", name, targs, self.parse_args())
 
     def parse_array_items(self) -> list:
         self.take_p("{")

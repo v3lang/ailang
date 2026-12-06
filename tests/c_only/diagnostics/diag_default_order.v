@@ -1,0 +1,6 @@
+fn f(a int = 1, b int) int {
+	return a + b
+}
+
+fn main() {
+}
