@@ -79,6 +79,17 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   代价是分配器多一层间接调用：Windows TCC 下 `hello.v` 19,968 → 22,016 字节
   （+2,048，未使用到的 `v_ptr_*` 仍被可达性裁剪掉）。
 
+- **V 词法器差分（自举前置批次 F1）**：`selfhost/lex.v` 用本子集把
+  `front.py` 的词法器重写了一遍，覆盖注释、单双引号字符串与插值、原始字符串、
+  十进制/十六进制字面量、关键字与标识符、13 个多字符运算符、`eof` 与行号推导。
+  `tests/dump_tokens.py` 把 Python 侧的 token 流打成规范行
+  （`tok <n> kind=... line=... pos=... digits=... val=...`，`pos` 是字节偏移，
+  `istr` 的段渲染成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.py` 逐文件对拍
+  `examples/`、`tests/`、`vlib/`、`selfhost/` 下全部 386 个 `.v`，新增
+  `make test-lexer`。两侧统一按字节读入（不做 CRLF 归一，否则 `pos` 差一列）、
+  统一转义 `\`、`\n`、`\r`、`\t`、`\0`、`;`。Python 词法器拒绝的文件（诊断夹具）
+  记为 skip。实测 386/386，Windows TCC/GCC 与 Linux TCC/gcc 全绿。
+
 ### Changed
 
 - C/TCC 后端写出 `funcs.c` 时按可达性裁剪：以生成 C 里的标识符为根，对运行时函数

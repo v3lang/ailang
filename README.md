@@ -455,7 +455,8 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
 7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 272/272、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
-Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
+对拍 Python 版，全仓库 386 个 `.v` 的 token 流逐行一致（`make test-lexer`）。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。

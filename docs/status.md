@@ -872,12 +872,15 @@ fn main() {
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 72 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 272/272 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
+| `make test-lexer` | 386 | `selfhost/lex.v` 对拍 `front.py`：全仓库 386 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致；Python 侧拒绝的诊断夹具记为 skip |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
 C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
+`make test-lexer`（F1 词法器差分）不在上面 586 项内：它把 `selfhost/lex.v` 与
+`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 386 个 `.v`，四条工具链均 386/386。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。

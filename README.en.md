@@ -598,7 +598,9 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
 Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
-C-only 272/272 and modules 83/83 are green on all four toolchains; official
+C-only 272/272 and modules 83/83 are green on all four toolchains;
+`make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
+the Python one token by token over all 386 `.v` files (386/386); official
 conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
 25/25 and base `make test` is green on both platforms. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the

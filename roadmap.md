@@ -513,7 +513,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] E3 分配器抽象与最小 `unsafe`：`crt/funcs.c` 引入 `VAllocator` vtable（`alloc/zalloc/realloc/free`），默认后端是宿主 libc，现有二十余处裸 `malloc/calloc/realloc/free` 统一改走 `v_alloc/v_zalloc/v_realloc/v_free`；可切到 arena（bump 分配、8 字节块头记录大小以便 `realloc` 拷贝、`free` 为 no-op），并暴露分配次数/字节数与 arena 用量计数；`voidptr` 拿到独立运行期标签 22（原来与函数值 `T_FN=20` 撞车，指针会被打印成 `<fn>`），`v_to_str`/`v_print_value` 补十六进制分支；语言层加 `unsafe { ... }`（语句与表达式两用）与块内指针↔整数转换，块外报 `msg_unsafe_ptr`；新增 `vlib/runtime`（`alloc/free/stats/use_arena/drop_arena/arena_bytes/load_i64/store_i64/load_u8/store_u8/copy/str_ptr`）；C-only 272、模块 83
   - 不做 `&lvalue` 取址与 `*p` 解引用：标签化 `Value` 的静态类型无法在 C 侧落地，裸内存访问改由 `vlib/runtime` 的 `load_*/store_*` 提供，指针只来自 `runtime.alloc` 与 `runtime.str_ptr`
   - arena 只服务于“一次编译一趟、结束整体释放”的场景，`drop_arena` 之后先前拿到的指针即失效；`stats()` 统计的是请求字节累计，不区分 live/freed
-- [ ] F1 词法器差分（V 版 `lex` 对拍 Python 版）
+- [x] F1 词法器差分：`selfhost/lex.v` 用本子集重写 `front.py` 的词法器，`tests/dump_tokens.py` 把 Python 侧 token 流打成规范行（`tok <n> kind line pos digits val`，`pos` 为字节偏移，`istr` 的段渲染成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.py` 对 `examples/`、`tests/`、`vlib/`、`selfhost/` 下全部 386 个 `.v` 逐文件对拍；Windows TCC/GCC 与 Linux TCC/gcc 全绿（`make test-lexer`）
+  - Python 侧按字节解码、不做 CRLF 归一，否则 `pos` 差一列；`istr` 段里的 `;` 与 `\` 两侧用同一套转义
+  - 子集限制落到写法上：`s[i]` 是 1 字符字符串而非字节、结构体字段必须放在 `mut:` 段才能赋值、方法不能多返回值（`read_interp` 因此写成自由函数）、`push` 是内建名不能作方法名
 - [ ] F2 AST dump 差分、F3 C 代码生成对齐、F4 自编译跑通 241+ 用例、F5 不动点
 - [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
