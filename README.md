@@ -357,10 +357,10 @@ fn main() {
 
 | 平台 | 解释器 | 默认 C/TCC | Legacy 汇编 AOT | 状态 |
 |------|--------|------------|-----------------|------|
-| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 267/267；模块 81/81；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
+| Linux x86_64 | `bin/v001` 静态 ELF | `bin/hello`（TCC） | `bin/hello-asm` 静态 ELF | 完整构建并跑 182 项回归；C 后端 23/23；IR 7/7；C-only 272/272；模块 83/83；`make test` 全绿（TCC 0.9.28rc 与 gcc 13.3） |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` 静态 ELF | 未实测 | `bin/hello-bsd` 静态 ELF | 汇编 AOT 交叉链接通过，BSD 真机未跑 |
 | macOS x86_64 | 实验性 Mach-O | 未实测 | 实验性 Mach-O | 文本转换与脚本已就位，未在 macOS 实测 |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 267/267、模块 81/81（TCC 与 GCC）、conformance 19/19 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe`（TCC 0.9.27；release 用 w64devkit GCC 15.2） | 不支持 | 解释器 20/20、功能 11/11、C 后端 23/23（TCC 与 GCC）、IR 7/7、C-only 272/272、模块 83/83（TCC 与 GCC）、conformance 19/19 |
 
 BSD 使用 ELF + SysV 调用约定，与 Linux 的差异集中在 syscall 编号、`open` 标志和
 错误返回约定；macOS 还额外涉及 Mach-O 段名、入口符号与链接参数。详细矩阵、
@@ -453,7 +453,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 267/267、模块专项 81/81 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 272/272、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
@@ -466,6 +466,7 @@ Linux AOT 25/25，两侧基础 `make test` 全绿。C/TCC、`sem`、`modules`、
 |------|------|
 | 函数 | `fn name(a int, b int) int { ... }`（参数/返回类型仅为兼容语法，被跳过）；泛型 `fn name[T](a T) T { ... }`，调用写 `name[int](...)` 或交给推断 |
 | 多返回值 | `fn f(a int) (int, string)`、`return 1, "a"`、`x, s := f(1)`、`x, s = f(1)`、`_` 丢弃位（C/TCC 后端） |
+| 裸内存与 `unsafe` | `voidptr` 作变量/参数/字段类型；`unsafe { ... }` 块（语句或表达式）内 `voidptr(expr)` 与 `i64(p)` 互转，块外报错；`import runtime` 提供 `alloc`/`free`/`stats`/`use_arena`/`drop_arena`/`arena_bytes`/`load_i64`/`store_i64`/`load_u8`/`store_u8`/`copy`/`str_ptr`（C/TCC 后端） |
 | 泛型结构体 | `struct Pair[T] { a T }`，标注/字面量 `Pair[int]`、`Pair[int]{a: 1}`、`Pair[int]{}`，方法 `fn (p Pair[T]) first() T`；只支持 `[]` |
 | 函数值与闭包 | 类型 `fn (int) int`（参数/返回/结构体字段/数组元素/`type IntFn = fn () int`）；具名函数作值 `f := add`、任意 callee `fns[0](x)` / `h.op(x)` / `(fn () int {...})()`；匿名函数 `fn (x int) int {...}`、`fn ()`；显式捕获 `fn [a, b] (x int) int {...}`（按值快照），不写列表为超集隐式捕获 |
 | 泛型约束 | 官方语法 `$if T is Type { } $else $if ... { } $else { }`，单态化时按绑定类型裁剪分支（`[T: X]` 已被官方 0.5.2 移除） |

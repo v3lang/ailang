@@ -41,6 +41,7 @@
 | 泛型约束（官方语法 `$if T is Type` 编译期分派；`[T: X]` 已被官方 0.5.2 移除） | 否 | 是 | 否 | 否 | `c-only` |
 | 多返回值（`fn f() (int, string)`、`return a, b`、`a, b := f()` / `a, b = f()`、`_` 丢弃；C 层用出参；方法/泛型/作值/`main` 拒绝） | 否 | 是 | 否 | 否 | `c-only` |
 | 默认参数 `b int = 3` 与可变参数 `xs ...int`（调用侧 `f(a, 1, 2)` / 展开 `f(a, arr...)`；方法支持；泛型/FFI/接口/函数字面量/作值拒绝；AOT 报专用诊断） | 否 | 是 | 否 | 否 | `c-only` |
+| 分配器抽象与最小 `unsafe`（`voidptr` 独立标签 22、`unsafe { ... }` 块内指针↔整数转换、`vlib/runtime` 的 `alloc/use_arena/load_i64/store_u8/copy/str_ptr` 等；AOT 拒绝 `unsafe`） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -869,14 +870,14 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 71 个成功用例各跑优化开关；125 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 267/267 |
-| `make test-modules` | 81 | 31 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 81/81 |
+| `make test-c-only` | 72 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 272/272 |
+| `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 267 + 81 + 19 = 579` 项；`tests/` 下共 352 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
-C-only 267/267、模块 81/81、`make test`（含 AOT 25/25、conformance 19/19）全绿。
+C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。
@@ -942,6 +943,12 @@ C-only 用例按类型分组在 `tests/c_only/`：`arrays/`、`containers/`、`s
 `diag_default_order/param/generic/value`、`diag_variadic_last`、
 `diag_spread_nonvariadic/not_array`、`diag_arity_min` 锁定默认值尾随、
 默认值引用参数、泛型拒绝、作值拒绝、可变参数位置、展开目标与最小 arity 文案。
+`unsafe/unsafe.v` 覆盖分配器与裸内存：`runtime.alloc` 与 `store_i64`/`load_i64`、
+`store_u8`/`load_u8`、`runtime.str_ptr` 读字符串字节、`runtime.copy`、
+`stats()` 计数递增、`use_arena`/`arena_bytes`/`drop_arena` 与 arena 下的切片增长，
+以及 `unsafe { }` 内的指针↔整数互转与指针相等比较；
+`diag_unsafe_ptr`（块外 `voidptr(...)`）、`diag_unsafe_int`（块外 `i64(p)`）、
+`diag_unsafe_operand`（`voidptr('x')` 类型不符）锁定三处诊断文案。
 
 模块用例在 `tests/modules/<case>/`：成功用例以 `main.v` 为入口、`expect.out` 比对
 stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件主模块、模块方法/自动
@@ -955,7 +962,9 @@ stdout，覆盖默认别名、`as` 别名、带点模块名、`v.mod` 多文件�
 `vlib_arrays` / `vlib_os` 四个标准库用例、`vlib_os_fs` / `vlib_strings_builder` /
 `vlib_arrays_sort` 三个 E2 用例、`default_variadic`（跨模块 `pub fn tag(name string, sep string = sep_default)`
 的常量默认值、`total(base int, xs ...int)` 的展开、`pub fn (mut s Shelf) stock(n int = 1)`
-的方法默认值）和 `ffi_math` 直接 FFI 用例；失败用例用 `expect.err`
+的方法默认值）和 `ffi_math` 直接 FFI 用例；`runtime_alloc` 覆盖跨模块使用
+`vlib/runtime`（`struct` 里存 `voidptr` 字段、方法内经 `runtime.load_i64` 读回、
+`stats()` 计数与 arena 段），是 E3 的模块侧回归；失败用例用 `expect.err`
 锁定循环导入、缺失/空模块、混合模块名、重复别名、私有函数/结构体/常量/enum、私有字段、
 只读 `pub` 字段写入、入口模块、
 重复声明、`v.mod` 缺失/空名、未导入类型与非法 FFI 类型/`#include`。`tests/run_module_tests.py` 对成功用例跑

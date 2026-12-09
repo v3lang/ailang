@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 267 项 + 模块 81 项 + conformance 19 项 = 579）
+> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：执行中 + 可勾选检查清单，2026-12-07
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -510,7 +510,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   - 返回 `bool` 而不是 `!`：文件操作失败在编译器场景里按“没有就跳过”处理，省掉错误传播语法
   - `os.ls` 返回已排序的名字（跨文件系统构建顺序确定）；`join_path` 把分隔符归一到 `/`
   - 调用点不支持 `mut` 实参，所以 `arrays` 只提供拷贝排序 `sorted_strings`/`sorted_ints`，就地排序仍走内建 `sort()`
-- [ ] E3 分配器抽象与最小 `unsafe`
+- [x] E3 分配器抽象与最小 `unsafe`：`crt/funcs.c` 引入 `VAllocator` vtable（`alloc/zalloc/realloc/free`），默认后端是宿主 libc，现有二十余处裸 `malloc/calloc/realloc/free` 统一改走 `v_alloc/v_zalloc/v_realloc/v_free`；可切到 arena（bump 分配、8 字节块头记录大小以便 `realloc` 拷贝、`free` 为 no-op），并暴露分配次数/字节数与 arena 用量计数；`voidptr` 拿到独立运行期标签 22（原来与函数值 `T_FN=20` 撞车，指针会被打印成 `<fn>`），`v_to_str`/`v_print_value` 补十六进制分支；语言层加 `unsafe { ... }`（语句与表达式两用）与块内指针↔整数转换，块外报 `msg_unsafe_ptr`；新增 `vlib/runtime`（`alloc/free/stats/use_arena/drop_arena/arena_bytes/load_i64/store_i64/load_u8/store_u8/copy/str_ptr`）；C-only 272、模块 83
+  - 不做 `&lvalue` 取址与 `*p` 解引用：标签化 `Value` 的静态类型无法在 C 侧落地，裸内存访问改由 `vlib/runtime` 的 `load_*/store_*` 提供，指针只来自 `runtime.alloc` 与 `runtime.str_ptr`
+  - arena 只服务于“一次编译一趟、结束整体释放”的场景，`drop_arena` 之后先前拿到的指针即失效；`stats()` 统计的是请求字节累计，不区分 live/freed
 - [ ] F1 词法器差分（V 版 `lex` 对拍 Python 版）
 - [ ] F2 AST dump 差分、F3 C 代码生成对齐、F4 自编译跑通 241+ 用例、F5 不动点
 - [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）

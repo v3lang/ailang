@@ -1,0 +1,79 @@
+module runtime
+
+// Thin wrappers over the C runtime allocator. The runtime routes every
+// allocation (arrays, maps, strings, structs) through these hooks, so
+// `use_arena` turns a whole compile run into a handful of large blocks.
+//
+// Error text lives in vlib/compiler/messages.inc, never here.
+
+fn C.v_alloc(size i64) voidptr
+fn C.v_free(p voidptr) void
+fn C.v_alloc_calls() i64
+fn C.v_alloc_bytes() i64
+fn C.v_arena_on(block i64) void
+fn C.v_arena_off() void
+fn C.v_arena_bytes() i64
+fn C.v_ptr_load(p voidptr, offset i64) i64
+fn C.v_ptr_store(p voidptr, offset i64, value i64) void
+fn C.v_ptr_load_u8(p voidptr, offset i64) i64
+fn C.v_ptr_store_u8(p voidptr, offset i64, value i64) void
+fn C.v_mem_copy(dst voidptr, src voidptr, n i64) void
+fn C.v_str_ptr(s string) voidptr
+
+// alloc returns a raw block of `size` bytes.
+pub fn alloc(size int) voidptr {
+	return C.v_alloc(size)
+}
+
+// free releases a block obtained from alloc. Inside an arena it is a no-op.
+pub fn free(p voidptr) {
+	C.v_free(p)
+}
+
+// stats returns the number of allocation requests and their total byte count
+// since the process started.
+pub fn stats() (int, int) {
+	return C.v_alloc_calls(), C.v_alloc_bytes()
+}
+
+// use_arena sends every runtime allocation through a bump allocator whose
+// blocks are at least `block` bytes. Nothing is released until drop_arena.
+pub fn use_arena(block int) {
+	C.v_arena_on(block)
+}
+
+// drop_arena releases every arena block and restores the system allocator.
+pub fn drop_arena() {
+	C.v_arena_off()
+}
+
+// arena_bytes is the number of bytes handed out by the arena so far.
+pub fn arena_bytes() int {
+	return C.v_arena_bytes()
+}
+
+pub fn load_i64(p voidptr, offset int) int {
+	return C.v_ptr_load(p, offset)
+}
+
+pub fn store_i64(p voidptr, offset int, value int) {
+	C.v_ptr_store(p, offset, value)
+}
+
+pub fn load_u8(p voidptr, offset int) int {
+	return C.v_ptr_load_u8(p, offset)
+}
+
+pub fn store_u8(p voidptr, offset int, value int) {
+	C.v_ptr_store_u8(p, offset, value)
+}
+
+// copy moves `n` bytes from src to dst; overlapping blocks are not supported.
+pub fn copy(dst voidptr, src voidptr, n int) {
+	C.v_mem_copy(dst, src, n)
+}
+
+// str_ptr exposes the bytes behind a string. Only valid while the string lives.
+pub fn str_ptr(s string) voidptr {
+	return C.v_str_ptr(s)
+}

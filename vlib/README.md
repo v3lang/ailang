@@ -13,6 +13,7 @@
 | `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)`；`exists/is_dir/is_file`、`mkdir/mkdir_all/rmdir/rm/rename`、`ls(path)`、`getwd()`；路径 `join_path/dir/base/ext` | 内建 `argc/arg` + `fn C.*` + C shim（`_mkdir`/`_findfirst` 与 `dirent`） |
 | `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace`；`Builder`（`new_builder`/`write_string`/`writeln`/`str`/`total`） | 组合现有字符串方法 |
 | `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`）、`sorted_strings`/`sorted_ints`（拷贝排序） | 纯 V；就地排序走内建 `sort()` |
+| `runtime` | `alloc(size)`、`free(p)`、`stats() (int, int)`、`use_arena(block)`、`drop_arena()`、`arena_bytes()`、`load_i64/store_i64`、`load_u8/store_u8`、`copy(dst, src, n)`、`str_ptr(s)` | `fn C.v_alloc` 等运行时钩子（`VAllocator` vtable + arena） |
 
 约束：
 
@@ -26,6 +27,9 @@
   `read_file`/`write_file`，避免模块内同名函数递归到自身。
 - 文件系统失败返回 `bool` 而不是 `!`：编译器场景按“没有就跳过”处理，省掉错误传播。
   `ls` 在 shim 里拼成换行分隔的字符串、V 侧切分并排序，因为 FFI 不映射 `[]string`。
+- `runtime` 的 `voidptr` 形参在生成的 C 里是裸 `void*`，shim 签名必须写裸指针
+  （`static void *v_str_ptr(const char *s)`），写成 `Value` 会与生成的 `extern` 原型冲突；
+  指针只来自 `runtime.alloc` 与 `runtime.str_ptr`，`drop_arena()` 之后先前取到的指针失效。
 - 新增模块必须同时补 `tests/modules/<case>/main.v` 与 `expect.out`，并在
   `docs/status.md`、`roadmap.md`、`CHANGELOG.md` 登记。
 

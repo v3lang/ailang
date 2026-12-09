@@ -74,6 +74,159 @@ static void v_assert_fail(const char *msg) {
     exit(2);
 }
 
+/* --------------------------------------------------------------- allocator
+ * Every runtime allocation goes through these hooks. The default backend is
+ * the host allocator; a compile run can switch to the arena below so a whole
+ * lexer/parser pass is released in one go instead of per object. */
+typedef struct VAllocator {
+    void *(*alloc)(long long size);
+    void *(*zalloc)(long long size);
+    void *(*realloc)(void *ptr, long long size);
+    void (*free)(void *ptr);
+} VAllocator;
+
+static long long g_alloc_calls;
+static long long g_alloc_bytes;
+
+static void *v_sys_alloc(long long size) {
+    return malloc((size_t)(size > 0 ? size : 1));
+}
+
+static void *v_sys_zalloc(long long size) {
+    return calloc(1, (size_t)(size > 0 ? size : 1));
+}
+
+static void *v_sys_realloc(void *ptr, long long size) {
+    return realloc(ptr, (size_t)(size > 0 ? size : 1));
+}
+
+static void v_sys_free(void *ptr) {
+    free(ptr);
+}
+
+static VAllocator v_sys_allocator = {
+    v_sys_alloc, v_sys_zalloc, v_sys_realloc, v_sys_free
+};
+
+/* Arena blocks are bump allocated; free is a no-op and every block stores its
+ * own size so realloc can copy the old bytes. */
+typedef struct VArenaBlock {
+    struct VArenaBlock *next;
+    long long cap;
+    long long used;
+} VArenaBlock;
+
+static VArenaBlock *g_arena_blocks;
+static long long g_arena_block_size = 1 << 16;
+static long long g_arena_used;
+
+static void *v_arena_alloc(long long size) {
+    long long need = (size + 8 + 7) & ~7LL;
+    VArenaBlock *b = g_arena_blocks;
+    char *home;
+    if (!b || b->used + need > b->cap) {
+        long long cap = need > g_arena_block_size ? need : g_arena_block_size;
+        VArenaBlock *nb = (VArenaBlock *)malloc(sizeof(VArenaBlock) + (size_t)cap);
+        if (!nb) return NULL;
+        nb->next = g_arena_blocks;
+        nb->cap = cap;
+        nb->used = 0;
+        g_arena_blocks = nb;
+        b = nb;
+    }
+    home = (char *)(b + 1) + b->used;
+    b->used += need;
+    g_arena_used += need;
+    *(long long *)home = size;
+    return home + 8;
+}
+
+static void *v_arena_zalloc(long long size) {
+    void *p = v_arena_alloc(size);
+    if (p) memset(p, 0, (size_t)size);
+    return p;
+}
+
+static void *v_arena_realloc(void *ptr, long long size) {
+    long long old;
+    void *out;
+    if (!ptr) return v_arena_alloc(size);
+    old = *((long long *)ptr - 1);
+    out = v_arena_alloc(size);
+    if (!out) return NULL;
+    if (old > 0) memcpy(out, ptr, (size_t)(old < size ? old : size));
+    return out;
+}
+
+static void v_arena_free(void *ptr) {
+    (void)ptr;
+}
+
+static VAllocator v_arena_allocator = {
+    v_arena_alloc, v_arena_zalloc, v_arena_realloc, v_arena_free
+};
+
+static VAllocator *g_alloc = &v_sys_allocator;
+
+static void *v_alloc(long long size) {
+    void *p = g_alloc->alloc(size);
+    g_alloc_calls++;
+    g_alloc_bytes += size;
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void *v_zalloc(long long size) {
+    void *p = g_alloc->zalloc(size);
+    g_alloc_calls++;
+    g_alloc_bytes += size;
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void *v_realloc(void *ptr, long long size) {
+    void *p = g_alloc->realloc(ptr, size);
+    g_alloc_calls++;
+    g_alloc_bytes += size;
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void v_free(void *ptr) {
+    if (ptr) g_alloc->free(ptr);
+}
+
+/* Arena lifetime is the whole compile run: everything allocated after
+ * v_arena_on() is released by v_arena_off(), and free() becomes a no-op. */
+static void v_arena_on(long long block) {
+    if (block > 0) g_arena_block_size = block;
+    g_alloc = &v_arena_allocator;
+}
+
+static void v_arena_off(void) {
+    VArenaBlock *b = g_arena_blocks;
+    g_alloc = &v_sys_allocator;
+    while (b) {
+        VArenaBlock *next = b->next;
+        free(b);
+        b = next;
+    }
+    g_arena_blocks = NULL;
+    g_arena_used = 0;
+}
+
+static long long v_arena_bytes(void) {
+    return g_arena_used;
+}
+
+static long long v_alloc_calls(void) {
+    return g_alloc_calls;
+}
+
+static long long v_alloc_bytes(void) {
+    return g_alloc_bytes;
+}
+
 static Value v_void(void) {
     Value v;
     v.tag = -1;
@@ -109,8 +262,44 @@ static Value v_obj(long long tag, void *p) {
     return v;
 }
 
+/* Raw pointers live behind their own tag (22) so they never alias a function
+ * value (tag 20). Only `unsafe` code in the language can create or read one;
+ * these helpers are the shims that vlib/runtime wraps. */
+static Value v_ptr(void *p) {
+    Value v;
+    v.tag = 22;
+    v.u.p = p;
+    return v;
+}
+
+/* The `void *` signatures are deliberate: `fn C.v_ptr_*` in vlib/runtime maps
+ * `voidptr` to `void*`, so the shims must match the generated prototypes. */
+static long long v_ptr_load(void *p, long long offset) {
+    return *(long long *)((char *)p + offset);
+}
+
+static void v_ptr_store(void *p, long long offset, long long value) {
+    *(long long *)((char *)p + offset) = value;
+}
+
+static long long v_ptr_load_u8(void *p, long long offset) {
+    return (long long)((unsigned char *)p)[offset];
+}
+
+static void v_ptr_store_u8(void *p, long long offset, long long value) {
+    ((unsigned char *)p)[offset] = (unsigned char)value;
+}
+
+static void v_mem_copy(void *dst, void *src, long long n) {
+    if (n > 0) memcpy(dst, src, (size_t)n);
+}
+
+static void *v_str_ptr(const char *s) {
+    return (void *)s;
+}
+
 static Value v_fn_new(VFnPtr fn, Value recv) {
-    VFn *f = (VFn *)malloc(sizeof(VFn));
+    VFn *f = (VFn *)v_alloc(sizeof(VFn));
     if (!f) v_die(VMSG_OOM);
     f->fn = fn;
     f->recv = recv;
@@ -131,11 +320,11 @@ static Value v_fn_zero(void) {
 /* Capture environment for a closure: the captured values in declaration order.
  * Tag 21 keeps it out of ordinary array printing and copying helpers. */
 static Value v_clo_env(Value *caps, long long n) {
-    Arr *a = (Arr *)malloc(sizeof(Arr));
+    Arr *a = (Arr *)v_alloc(sizeof(Arr));
     if (!a) v_die(VMSG_OOM);
     a->len = n;
     a->cap = n;
-    a->data = (Value *)malloc(sizeof(Value) * (size_t)(n > 0 ? n : 1));
+    a->data = (Value *)v_alloc(sizeof(Value) * (size_t)(n > 0 ? n : 1));
     if (!a->data) v_die(VMSG_OOM);
     for (long long i = 0; i < n; i++) a->data[i] = caps[i];
     return v_obj(21, a);
@@ -149,7 +338,7 @@ static Value v_error(Value msg) {
 }
 
 static Value v_opt_ok(Value val) {
-    Opt *o = (Opt *)malloc(sizeof(Opt));
+    Opt *o = (Opt *)v_alloc(sizeof(Opt));
     if (!o) v_die(VMSG_OOM);
     o->ok = 1;
     o->val = val;
@@ -158,7 +347,7 @@ static Value v_opt_ok(Value val) {
 }
 
 static Value v_opt_err(Value err) {
-    Opt *o = (Opt *)malloc(sizeof(Opt));
+    Opt *o = (Opt *)v_alloc(sizeof(Opt));
     if (!o) v_die(VMSG_OOM);
     o->ok = 0;
     o->val = v_void();
@@ -216,7 +405,7 @@ static int v_truth(Value v) {
 }
 
 static char *v_strdup_len(const char *s, long long n) {
-    char *p = (char *)malloc((size_t)n + 1);
+    char *p = (char *)v_alloc((size_t)n + 1);
     if (!p) v_die(VMSG_OOM);
     if (n) memcpy(p, s, (size_t)n);
     p[n] = 0;
@@ -300,7 +489,7 @@ static Value v_str_replace(Value s, Value old, Value rep) {
         }
     }
     out_len = count * nb + (nx - count * na);
-    out = (char *)malloc(out_len + 1);
+    out = (char *)v_alloc(out_len + 1);
     if (!out) v_die(VMSG_OOM);
     p = out;
     i = 0;
@@ -323,7 +512,7 @@ static Value v_str_repeat(Value s, Value n) {
     size_t nx = strlen(x), i;
     char *out, *p;
     if (times <= 0) return v_str("");
-    out = (char *)malloc(nx * (size_t)times + 1);
+    out = (char *)v_alloc(nx * (size_t)times + 1);
     if (!out) v_die(VMSG_OOM);
     p = out;
     for (i = 0; i < (size_t)times; i++) {
@@ -466,7 +655,7 @@ static MapKeyItem *v_map_order(Map *m, long long *count) {
         *count = 0;
         return NULL;
     }
-    items = (MapKeyItem *)malloc((size_t)m->len * sizeof(MapKeyItem));
+    items = (MapKeyItem *)v_alloc((size_t)m->len * sizeof(MapKeyItem));
     if (!items) v_die(VMSG_OOM);
     for (i = 0; i < m->cap; i++) {
         if (!m->entries[i].used) continue;
@@ -487,7 +676,7 @@ static MapSortItem *v_map_sorted(Map *m, long long *count) {
         *count = 0;
         return NULL;
     }
-    items = (MapSortItem *)malloc((size_t)m->len * sizeof(MapSortItem));
+    items = (MapSortItem *)v_alloc((size_t)m->len * sizeof(MapSortItem));
     if (!items) v_die(VMSG_OOM);
     for (i = 0; i < m->cap; i++) {
         if (!m->entries[i].used) continue;
@@ -506,6 +695,12 @@ static Value v_to_str(Value v) {
     if (v.tag == 1) return v;
     if (v.tag == 2) return v_str(v.u.i ? "true" : "false");
     if (v.tag == 20) return v_str("<fn>");
+    if (v.tag == 22) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "0x%llx",
+                 (unsigned long long)(uintptr_t)v.u.p);
+        return v_str(v_strdup(buf));
+    }
     if (v.tag == 18 || v.tag == 19) return v_str(v_float_text(v.u.f));
     if (v.tag == 0 || (v.tag >= 10 && v.tag <= 17)) {
         char buf[64];
@@ -522,7 +717,7 @@ static Value v_to_str(Value v) {
                 Value item = a->data[i];
                 Value s = v_to_str(item);
                 const char *si = (const char *)s.u.p;
-                char *n = (char *)malloc(strlen(out) + strlen(si) + 4);
+                char *n = (char *)v_alloc(strlen(out) + strlen(si) + 4);
                 if (!n) v_die(VMSG_OOM);
                 strcpy(n, out);
                 if (i) strcat(n, ", ");
@@ -530,7 +725,7 @@ static Value v_to_str(Value v) {
                 out = n;
             }
             {
-                char *closed = (char *)malloc(strlen(out) + 2);
+                char *closed = (char *)v_alloc(strlen(out) + 2);
                 if (!closed) v_die(VMSG_OOM);
                 strcpy(closed, out);
                 strcat(closed, "]");
@@ -551,14 +746,14 @@ static Value v_to_str(Value v) {
                 const char *vsi = items[i].val;
                 char *s;
                 if (!first) {
-                    s = (char *)malloc(strlen(out) + 3);
+                    s = (char *)v_alloc(strlen(out) + 3);
                     if (!s) v_die(VMSG_OOM);
                     strcpy(s, out);
                     strcat(s, ", ");
                     out = s;
                 }
                 first = 0;
-                s = (char *)malloc(strlen(out) + strlen(ksi) + strlen(vsi) + 4);
+                s = (char *)v_alloc(strlen(out) + strlen(ksi) + strlen(vsi) + 4);
                 if (!s) v_die(VMSG_OOM);
                 strcpy(s, out);
                 strcat(s, ksi);
@@ -566,9 +761,9 @@ static Value v_to_str(Value v) {
                 strcat(s, vsi);
                 out = s;
             }
-            free(items);
+            v_free(items);
             {
-                char *closed = (char *)malloc(strlen(out) + 2);
+                char *closed = (char *)v_alloc(strlen(out) + 2);
                 if (!closed) v_die(VMSG_OOM);
                 strcpy(closed, out);
                 strcat(closed, "}");
@@ -621,7 +816,7 @@ static Value v_add(Value a, Value b) {
     if (a.tag == 1 || b.tag == 1) {
         Value sa = v_to_str(a), sb = v_to_str(b);
         const char *x = (const char *)sa.u.p, *y = (const char *)sb.u.p;
-        char *p = (char *)malloc(strlen(x) + strlen(y) + 1);
+        char *p = (char *)v_alloc(strlen(x) + strlen(y) + 1);
         if (!p) v_die(VMSG_OOM);
         strcpy(p, x); strcat(p, y);
         return v_str(p);
@@ -705,7 +900,7 @@ static Value v_inc(Value a, long long d) {
 }
 
 static Value v_arr_new(void) {
-    Arr *a = (Arr *)malloc(sizeof(Arr));
+    Arr *a = (Arr *)v_alloc(sizeof(Arr));
     if (!a) v_die(VMSG_OOM);
     a->len = 0;
     a->cap = 0;
@@ -719,7 +914,7 @@ static Value v_arr_pushv(Value arr, Value item) {
     a = (Arr *)arr.u.p;
     if (a->len == a->cap) {
         long long nc = a->cap ? a->cap * 2 : 8;
-        Value *nd = (Value *)realloc(a->data, (size_t)nc * sizeof(Value));
+        Value *nd = (Value *)v_realloc(a->data, (size_t)nc * sizeof(Value));
         if (!nd) v_die(VMSG_OOM);
         a->data = nd;
         a->cap = nc;
@@ -749,12 +944,12 @@ static Value v_arr_pack(long long n, Value *items) {
 }
 
 static Value v_arr_fixed(long long n, long long tag) {
-    Arr *a = (Arr *)malloc(sizeof(Arr));
+    Arr *a = (Arr *)v_alloc(sizeof(Arr));
     long long i;
     if (!a) v_die(VMSG_OOM);
     a->len = n;
     a->cap = n;
-    a->data = n ? (Value *)calloc((size_t)n, sizeof(Value)) : NULL;
+    a->data = n ? (Value *)v_zalloc(sizeof(Value) * (long long)n) : NULL;
     if (n && !a->data) v_die(VMSG_OOM);
     for (i = 0; i < n; i++) a->data[i] = v_zero(tag);
     return v_obj(3, a);
@@ -842,7 +1037,7 @@ static int v_key_eq(Value a, Value b) {
 }
 
 static Value v_map_new(void) {
-    Map *m = (Map *)malloc(sizeof(Map));
+    Map *m = (Map *)v_alloc(sizeof(Map));
     if (!m) v_die(VMSG_OOM);
     m->len = 0;
     m->cap = 0;
@@ -868,7 +1063,7 @@ static void v_map_rehash(Map *m, long long ncap) {
     MapEntry *old = m->entries;
     long long ocap = m->cap;
     long long i;
-    m->entries = (MapEntry *)calloc((size_t)ncap, sizeof(MapEntry));
+    m->entries = (MapEntry *)v_zalloc(sizeof(MapEntry) * (long long)ncap);
     if (!m->entries) v_die(VMSG_OOM);
     m->cap = ncap;
     for (i = 0; i < ocap; i++) {
@@ -880,7 +1075,7 @@ static void v_map_rehash(Map *m, long long ncap) {
             m->entries[j] = old[i];
         }
     }
-    free(old);
+    v_free(old);
 }
 
 static Value v_map_set(Value map, Value key, Value val) {
@@ -959,7 +1154,7 @@ static Value v_map_keys(Value map) {
     out = v_arr_new();
     items = v_map_order(m, &n);
     for (i = 0; i < n; i++) v_arr_pushv(out, items[i].entry->key);
-    free(items);
+    v_free(items);
     return out;
 }
 
@@ -973,7 +1168,7 @@ static Value v_map_values(Value map) {
     out = v_arr_new();
     items = v_map_order(m, &n);
     for (i = 0; i < n; i++) v_arr_pushv(out, items[i].entry->val);
-    free(items);
+    v_free(items);
     return out;
 }
 
@@ -1073,7 +1268,7 @@ static void v_print_value(Value v, FILE *f) {
     } else if (v.tag == 18 || v.tag == 19) {
         char *s = v_float_text(v.u.f);
         fputs(s, f);
-        free(s);
+        v_free(s);
     } else if (v.tag == 3 && v.u.p) {
         Arr *a = (Arr *)v.u.p;
         fputc('[', f);
@@ -1096,9 +1291,11 @@ static void v_print_value(Value v, FILE *f) {
             fputs(items[i].val, f);
         }
         fputc('}', f);
-        free(items);
+        v_free(items);
     } else if (v.tag == 20) {
         fputs("<fn>", f);
+    } else if (v.tag == 22) {
+        fprintf(f, "0x%llx", (unsigned long long)(uintptr_t)v.u.p);
     } else if (v.tag == 21 && v.u.p) {
         fputs("<closure>", f);
     } else if (v.tag >= T_ENUM_BASE) {
@@ -1152,7 +1349,7 @@ static Value v_arg(Value n) {
 }
 
 static Value v_chr(Value n) {
-    char *p = (char *)malloc(2);
+    char *p = (char *)v_alloc(2);
     if (!p) v_die(VMSG_OOM);
     p[0] = (char)v_to_i(n);
     p[1] = 0;
@@ -1173,7 +1370,7 @@ static Value v_read_file(Value path) {
     fseek(f, 0, SEEK_END);
     n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    buf = (char *)malloc((size_t)n + 1);
+    buf = (char *)v_alloc((size_t)n + 1);
     if (!buf) { fclose(f); v_die(VMSG_OOM); }
     if (n > 0) fread(buf, 1, (size_t)n, f);
     buf[n] = 0;
@@ -1204,7 +1401,7 @@ int v_ffi_write_file(const char *path, const char *text) {
 /* Filesystem shims.  Every predicate returns 1 for true / success. */
 static char *v_ffi_copy(const char *s) {
     size_t n = strlen(s) + 1;
-    char *p = (char *)malloc(n);
+    char *p = (char *)v_alloc(n);
     if (!p) v_die(VMSG_OOM);
     memcpy(p, s, n);
     return p;
@@ -1265,13 +1462,13 @@ char *v_ffi_getwd(void) {
 char *v_ffi_ls(const char *path) {
     size_t cap = 256;
     size_t len = 0;
-    char *out = (char *)malloc(cap);
+    char *out = (char *)v_alloc(cap);
     if (!out) v_die(VMSG_OOM);
     out[0] = 0;
 #ifdef _WIN32
     {
         size_t plen = strlen(path);
-        char *pattern = (char *)malloc(plen + 3);
+        char *pattern = (char *)v_alloc(plen + 3);
         intptr_t handle;
         struct _finddata_t fd;
         if (!pattern) v_die(VMSG_OOM);
@@ -1280,7 +1477,7 @@ char *v_ffi_ls(const char *path) {
         pattern[plen + 1] = '*';
         pattern[plen + 2] = 0;
         handle = _findfirst(pattern, &fd);
-        free(pattern);
+        v_free(pattern);
         if (handle == -1) return out;
         do {
             const char *name = fd.name;
@@ -1289,7 +1486,7 @@ char *v_ffi_ls(const char *path) {
             nl = strlen(name);
             if (len + nl + 2 > cap) {
                 while (len + nl + 2 > cap) cap = cap * 2;
-                out = (char *)realloc(out, cap);
+                out = (char *)v_realloc(out, cap);
                 if (!out) v_die(VMSG_OOM);
             }
             if (len) out[len++] = '\n';
@@ -1311,7 +1508,7 @@ char *v_ffi_ls(const char *path) {
             nl = strlen(name);
             if (len + nl + 2 > cap) {
                 while (len + nl + 2 > cap) cap = cap * 2;
-                out = (char *)realloc(out, cap);
+                out = (char *)v_realloc(out, cap);
                 if (!out) v_die(VMSG_OOM);
             }
             if (len) out[len++] = '\n';

@@ -61,7 +61,7 @@ TAG_TYPES = {
     10: "i8", 11: "i16", 12: "i32", 13: "i64",
     14: "u8", 15: "u16", 16: "u32", 17: "u64",
     18: "f32", 19: "f64",
-    20: "voidptr",
+    22: "voidptr",
 }
 
 
@@ -341,6 +341,8 @@ class Analyzer:
         self.loop_depth = 0
         self.in_const = ""
         self.in_defer = False
+        # `unsafe { }` nesting depth; pointer conversions are only legal here.
+        self.unsafe_depth = 0
         self.current_module = "main"
         self.current_fn = ""
         self.spans = spans or {}
@@ -1242,6 +1244,13 @@ class Analyzer:
         if kind == "block":
             self.block(st[1])
             return
+        if kind == "unsafe":
+            self.unsafe_depth += 1
+            try:
+                self.block(st[1])
+            finally:
+                self.unsafe_depth -= 1
+            return
         if kind == "defer":
             if self.in_defer or len(self.scopes) != 1:
                 raise ValueError(_msg("msg_defer_scope"))
@@ -1593,6 +1602,21 @@ class Analyzer:
             return "f64"
         if kind == "zero":
             return TAG_TYPES.get(int(node[1]), "")
+        if kind == "unsafe":
+            last_type = ""
+            self.unsafe_depth += 1
+            try:
+                self.push()
+                for item in node[1]:
+                    self.stmt(item)
+                if node[1] and node[1][-1][0] == "expr":
+                    # Still inside the block: the value type may itself need
+                    # the pointer escape hatch.
+                    last_type = self.norm(self.expr_type(node[1][-1][1]))
+                self.pop()
+            finally:
+                self.unsafe_depth -= 1
+            return last_type
         if kind == "voidzero":
             return ""
         if kind == "is":
@@ -2158,7 +2182,21 @@ class Analyzer:
                 if name == "error" and not self.compatible("string", atype):
                     raise ValueError(_msg("msg_sem_arg_type", name="error",
                                           expected="string", actual=atype))
+                if atype == "voidptr" and name in INTEGERS and not self.unsafe_depth:
+                    # Reading a pointer as a number is an escape hatch.
+                    raise ValueError(_msg("msg_unsafe_ptr", name=name))
             return ret
+        if name == "voidptr":
+            # Pointer conversion: only inside `unsafe { }` and only from an
+            # integer or another pointer.
+            if len(args) != 1:
+                raise ValueError(_msg("msg_sem_arity", name=name, arity=1, actual=len(args)))
+            actual = self.norm(self.expr_type(args[0]))
+            if not self.unsafe_depth:
+                raise ValueError(_msg("msg_unsafe_ptr", name=name))
+            if _known(actual) and actual != "voidptr" and actual not in NUMERIC:
+                raise ValueError(_msg("msg_unsafe_operand", name=name, type=actual))
+            return "voidptr"
         wanted = self.norm(name)
         if wanted in self.sum_types:
             if len(args) != 1:

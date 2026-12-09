@@ -936,6 +936,8 @@ def main() -> int:
         funcs = parser.parse_program()
         if parser.func_defaults or parser.func_variadic:
             raise ValueError(msg("msg_aot_defaults"))
+        if parser.uses_unsafe:
+            raise ValueError(msg("msg_aot_unsafe"))
         if parser.methods:
             raise ValueError(msg("msg_aot_method_c_only"))
         asm = Codegen(funcs, parser.structs, sys.argv[1]).program()

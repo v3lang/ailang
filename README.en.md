@@ -488,10 +488,10 @@ are not implemented yet.
 
 | Platform | Interpreter | Default C/TCC | Legacy assembly AOT | Status |
 |----------|-------------|---------------|---------------------|--------|
-| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 267/267; modules 81/81; `make test` green (TCC 0.9.28rc and gcc 13.3) |
+| Linux x86_64 | `bin/v001` static ELF | `bin/hello` (TCC) | `bin/hello-asm` static ELF | Full build and 182 regressions; C backend 23/23; IR 7/7; C-only 272/272; modules 83/83; `make test` green (TCC 0.9.28rc and gcc 13.3) |
 | FreeBSD / OpenBSD / NetBSD x86_64 | `bin/v001-bsd` static ELF | Not tested | `bin/hello-bsd` static ELF | Assembly AOT cross-link passes; not run on real BSD |
 | macOS x86_64 | Experimental Mach-O | Not tested | Experimental Mach-O | Text conversion and scripts are in place; not tested on macOS |
-| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 267/267, modules 81/81 (TCC and GCC), conformance 19/19 |
+| Windows x86_64 | `bin/v001.exe` PE32+ | `bin\hello.exe` (TCC 0.9.27; release uses w64devkit GCC 15.2) | Not supported | Interpreter 20/20, features 11/11, C backend 23/23 (TCC and GCC), IR 7/7, C-only 272/272, modules 83/83 (TCC and GCC), conformance 19/19 |
 
 BSD uses ELF and the SysV calling convention; its differences from Linux are
 concentrated in syscall numbers, `open` flags, and error-return conventions.
@@ -598,7 +598,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
 Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
-C-only 267/267 and modules 81/81 are green on all four toolchains; official
+C-only 272/272 and modules 83/83 are green on all four toolchains; official
 conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
 25/25 and base `make test` is green on both platforms. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the

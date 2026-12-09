@@ -90,7 +90,7 @@ KEYWORDS = {
     "fn", "if", "else", "for", "return", "mut", "true", "false",
     "break", "continue", "struct", "interface", "in", "module", "import",
     "pub", "as", "is", "const", "enum", "type", "match", "defer", "assert", "or",
-    "none",
+    "none", "unsafe",
 }
 
 
@@ -173,7 +173,7 @@ TYPE_TAGS = {
     "i8": 10, "i16": 11, "i32": 12, "i64": 13,
     "u8": 14, "u16": 15, "u32": 16, "u64": 17,
     "f32": 18, "f64": 19, "byte": 14, "rune": 12,
-    "voidptr": 20,
+    "voidptr": 22,
 }
 
 
@@ -911,6 +911,9 @@ class Parser:
         self.pub_consts: set = set()
         self.pub_types: set = set()
         self.pub_enums: set = set()
+        # Set when the source contains an `unsafe { }` block: the legacy AOT
+        # backend and the module merger both refuse it explicitly.
+        self.uses_unsafe = False
 
     # helpers -----------------------------------------------------
     def cur(self) -> Tok:
@@ -1691,6 +1694,10 @@ class Parser:
                 self.pos += 1
                 message = self.parse_expr()
             return ("assert", cond, message)
+        if self.at("kw", "unsafe"):
+            self.pos += 1
+            self.uses_unsafe = True
+            return ("unsafe", self.parse_block())
         if self.at("kw", "for"):
             self.pos += 1            # C-only: for x in xs / for i, x in xs
             if self.at("id"):
@@ -2054,6 +2061,10 @@ class Parser:
             return self.parse_match(False)
         if tok.kind == "kw" and tok.val == "fn":
             return self.parse_lambda()
+        if tok.kind == "kw" and tok.val == "unsafe":
+            self.pos += 1
+            self.uses_unsafe = True
+            return ("unsafe", self.parse_block())
         if tok.kind == "id" and tok.val == "map":
             save = self.pos
             try:

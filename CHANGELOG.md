@@ -57,6 +57,28 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   `tests/c_only/variadic`（2 个成功用例 + 8 个诊断）与
   `tests/modules/default_variadic`，合计 C-only 267、模块 81（总回归 579）。
 
+- **分配器抽象与最小 `unsafe`（自举前置批次 E3）**：运行时引入 `VAllocator`
+  vtable（`alloc`/`zalloc`/`realloc`/`free` 四个函数指针），默认后端仍走宿主 libc，
+  `funcs.c` 里二十余处裸 `malloc`/`calloc`/`realloc`/`free` 统一改走
+  `v_alloc`/`v_zalloc`/`v_realloc`/`v_free` 钩子；全局 `g_alloc` 可切到 arena
+  （bump 分配，块头 8 字节记录大小供 `realloc` 拷贝，`free` 为 no-op），并暴露
+  `v_alloc_calls`/`v_alloc_bytes`/`v_arena_bytes` 计数。语言层 `voidptr` 修正为
+  独立运行期标签 22（此前与函数值 `T_FN = 20` 撞车，指针会被当成可调用值并打印成
+  `<fn>`；21 已被闭包捕获环境占用），`v_to_str`/`v_print_value` 补十六进制分支。
+  前端新增 `unsafe` 关键字、`Parser.uses_unsafe` 与语句/表达式两处入口；语义层加
+  `unsafe_depth`，块内允许 `voidptr(expr)` 与把 `voidptr` 传给整数转换，块外报
+  `msg_unsafe_ptr`，类型不符报 `msg_unsafe_operand`；C 后端把 `unsafe` 输出成普通
+  `{ }` 块、表达式用临时量承接最后一条语句，FFI 返回值走 `v_obj(22, r)`，零值走
+  `case 22`。刻意不做 `&lvalue` 取址与 `*p` 解引用——标签化 `Value` 的静态类型无法
+  在 C 侧落地；裸内存访问改由新增的 `vlib/runtime`
+  （`alloc`/`free`/`stats`/`use_arena`/`drop_arena`/`arena_bytes`/`load_i64`/
+  `store_i64`/`load_u8`/`store_u8`/`copy`/`str_ptr`）提供，指针只来自
+  `runtime.alloc` 与 `runtime.str_ptr`。Legacy AOT 报 `msg_aot_unsafe`。新增
+  `tests/c_only/unsafe/`（1 个成功用例 + 3 个诊断）与
+  `tests/modules/runtime_alloc/`，合计 C-only 272、模块 83（总回归 586）。
+  代价是分配器多一层间接调用：Windows TCC 下 `hello.v` 19,968 → 22,016 字节
+  （+2,048，未使用到的 `v_ptr_*` 仍被可达性裁剪掉）。
+
 ### Changed
 
 - C/TCC 后端写出 `funcs.c` 时按可达性裁剪：以生成 C 里的标识符为根，对运行时函数

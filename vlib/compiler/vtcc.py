@@ -544,6 +544,9 @@ class CGen:
                 return parts[1] if parts is not None else ""
             if self.norm(name) in self.sum_types:
                 return self.norm(name)
+            if self.norm(name) in TYPE_TAGS:
+                # `int(x)`, `i64(p)`, `voidptr(n)`: the result is the named type.
+                return self.norm(name)
             fn_method = self.lookup_fn_method(name)
             if fn_method is not None:
                 return self.methods[fn_method].ret
@@ -576,6 +579,11 @@ class CGen:
                 return array_elem_type(base)
             _key, value = sem._map_parts(base)
             return value
+        if kind == "unsafe":
+            body = node[1]
+            if body and body[-1][0] == "expr":
+                return self.type_of(body[-1][1])
+            return ""
         return ""
 
     # ---------------------------------------------------------------- exprs
@@ -853,6 +861,27 @@ class CGen:
             if op == "!":
                 return f"v_not({val})"
             self.err(msg("msg_c_unsupported_unop", op=op))
+        if kind == "unsafe":
+            # A block used as an expression: the value of its last statement.
+            self.uid += 1
+            tmp = f"v_unsafe_{self.uid}"
+            self.emit(f"Value {tmp} = v_void();")
+            self.emit("{")
+            self.indent += 1
+            self.push_scope()
+            body = node[1]
+            for item in body[:-1]:
+                self.stmt(item)
+            if body:
+                last = body[-1]
+                if last[0] == "expr":
+                    self.emit(f"{tmp} = {self.expr(last[1])};")
+                else:
+                    self.stmt(last)
+            self.pop_scope()
+            self.indent -= 1
+            self.emit("}")
+            return tmp
         if kind == "len":
             return f"v_len({self.expr(node[1])})"
         if kind == "index":
@@ -1227,6 +1256,10 @@ class CGen:
             return self.string_arg(node[2][0])
         if name == "int":
             return f"v_int(v_to_i({args[0]}))"
+        if name == "voidptr":
+            if len(node[2]) != 1:
+                self.err(msg("msg_c_str_arg"))
+            return f"v_ptr((void *)(uintptr_t)v_to_i({args[0]}))"
         if name == "bool":
             return f"v_bool(v_truth({args[0]}))"
         if name in ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "byte", "rune"):
@@ -1407,6 +1440,16 @@ class CGen:
             self.emit(f"{self.expr(st[1])};")
             return
         if kind == "block":
+            self.emit("{")
+            self.indent += 1
+            self.block(st[1])
+            self.indent -= 1
+            self.emit("}")
+            return
+        if kind == "unsafe":
+            # `unsafe { }` only widens what the type checker accepts; the C
+            # output is an ordinary block, kept so inner declarations stay
+            # scoped exactly like a plain `{ }`.
             self.emit("{")
             self.indent += 1
             self.block(st[1])
@@ -1727,7 +1770,7 @@ class CGen:
             self.emit('return v_str(r ? (char*)r : (char*)"");')
         elif self.norm(self.func_returns.get(name, "")) == "voidptr":
             self.emit(f"void* r = {call};")
-            self.emit("return v_obj(20, r);")
+            self.emit("return v_obj(22, r);")
         elif self.norm(self.func_returns.get(name, "")) == "bool":
             self.emit(f"int r = {call};")
             self.emit("return v_bool(r);")
@@ -2174,6 +2217,7 @@ class CGen:
             self.emit(f"case {tag}: return v_int(0);")
         self.emit("case 18: return v_float_tag(0.0, 18);")
         self.emit("case 19: return v_float_tag(0.0, 19);")
+        self.emit("case 22: return v_ptr(NULL);")
         for name, fields in self.struct_defs.items():
             sid = self.struct_ids[name]
             self.emit(f"case {T_OBJ + sid}: return v_new_{sid}();")

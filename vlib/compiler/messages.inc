@@ -550,6 +550,12 @@ msg_spread_position: .asciz "`...` is only allowed on the last argument"
 msg_default_value: .asciz "`{name}` has default or variadic parameters; it cannot be used as a function value"
 .globl msg_aot_defaults
 msg_aot_defaults: .asciz "the AOT backend does not support default or variadic parameters yet"
+.globl msg_unsafe_ptr
+msg_unsafe_ptr: .asciz "`{name}`: pointer conversions are only allowed inside an unsafe block"
+.globl msg_unsafe_operand
+msg_unsafe_operand: .asciz "`{name}` expects an integer or a pointer, got `{type}`"
+.globl msg_aot_unsafe
+msg_aot_unsafe: .asciz "the AOT backend does not support unsafe blocks yet"
 .globl msg_c_interface_mut
 msg_c_interface_mut: .asciz "interface `{name}` methods use value receivers only"
 .globl msg_c_interface_params
