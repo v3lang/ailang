@@ -464,7 +464,9 @@ TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 272/272（含字符串插
 Windows TCC/GCC 为 83/83，Linux TCC 0.9.28rc 与 Linux gcc 13.3 为 83/83（32 个成功用例 × 优化开关 + 19 个诊断，
 含 FFI、七个 `vlib` 用例（含文件系统、`strings.Builder`、拷贝排序、`runtime` 分配器）、跨模块 `pub fn` 作值与跨模块 `$if T is`），官方 conformance 19/19（Windows 实时差分与 Linux golden-only 一致），
 Linux AOT 25/25 与 `make test` 全绿；`selfhost/lex.v`（本子集重写的词法器）与
-Python 版逐 token 差分，全仓库 386 个 `.v` 一致。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
+Python 版逐 token 差分，全仓库 388 个 `.v` 一致；`selfhost/parse.v`（本子集重写的
+语法分析器）与 `tests/dump_ast.py` 的 AST 树逐行差分，同一批文件 363 例一致、
+25 例诊断夹具两侧同时拒绝。Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链
 都是本地工具链，二进制未纳入仓库。

@@ -15,6 +15,11 @@ verify/vlang.linux
 /tests/tmp/
 /out.txt
 
+# self-host build outputs (generated next to the sources by vlang.py)
+/selfhost/*.c
+/selfhost/*.exe
+/selfhost/*.h
+
 # local scratch
 *.tar.gz
 .DS_Store

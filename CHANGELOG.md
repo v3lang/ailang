@@ -90,6 +90,22 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   统一转义 `\`、`\n`、`\r`、`\t`、`\0`、`;`。Python 词法器拒绝的文件（诊断夹具）
   记为 skip。实测 386/386，Windows TCC/GCC 与 Linux TCC/gcc 全绿。
 
+- **V 语法分析器差分（自举前置批次 F2）**：`selfhost/parse.v` 用本子集把
+  `front.py` 的 `Parser` 整体重写了一遍（`module`/`import`/`include`/`const`/
+  别名/sum type/enum/struct/泛型结构体/interface/函数/方法/泛型函数，语句层的
+  `if`/`for`/`for-in`/`match`/`defer`/`assert`/`unsafe`/`mut`/多返回值与表达式层的
+  全部优先级层、lambda、泛型调用、结构体字面量、`map`/`[]`/`[N]` 字面量）。
+  `tests/dump_ast.py` 把 Python 侧的结果打成缩进树（每行 `tag` 或
+  `tag <转义文本>`，2 空格一级，声明按名字排序），`tests/run_ast_diff_tests.py`
+  逐文件对拍同一批 388 个 `.v`：363 个逐行一致，25 个（`tests/diagnostics` 一类
+  故意报错的夹具）两侧同时拒绝即算通过，新增 `make test-ast`；Windows
+  TCC/GCC 与 Linux 全绿。词法器同时抽成模块 `selfhost/modules/vlex`
+  （`pub fn tokenize`、`pub fn escape_text`），`selfhost/lex.v` 退化成 CLI 包装。
+  差分只比结构不比位置：Python 侧 span 以 `id(node)` 为键，V 侧无从复现同一序号。
+  V 侧没有异常机制，`take()` 只把首个错误记进 `p.bad`，后续循环一律
+  `for !p.bad && ...`，投机解析用 `save := p.pos` 与 `p.restore(save)` 回滚；
+  方法不能多返回值，多值回传改走 `Parser` 的 `sc_*` scratch 字段。
+
 ### Changed
 
 - C/TCC 后端写出 `funcs.c` 时按可达性裁剪：以生成 C 里的标识符为根，对运行时函数
