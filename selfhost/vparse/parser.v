@@ -203,12 +203,20 @@ pub fn fixed_array_parts(t string) (int, string, bool) {
 pub fn str_int(s string) int {
 	mut v := 0
 	mut k := 0
+	mut neg := false
+	if s.len > 0 && s[0] == '-' {
+		neg = true
+		k = 1
+	}
 	for k < s.len {
 		c := s[k]
 		if c >= '0' && c <= '9' {
 			v = v * 10 + digit_val(c)
 		}
 		k++
+	}
+	if neg {
+		return 0 - v
 	}
 	return v
 }

@@ -12,6 +12,7 @@ module main
 import os
 import vlex
 import vparse
+import vmodules
 
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
@@ -1533,13 +1534,13 @@ fn (mut g G) const_code() {
 	}
 	order := g.const_order()
 	for name in order {
-		g.emit('static Value v_' + name + ';')
+		g.emit('static Value ' + g.c_name(name) + ';')
 	}
 	g.emit('static void init_consts(void) {')
 	g.indent = g.indent + 1
 	for name in order {
 		idx := g.const_in(name)
-		g.emit('v_' + name + ' = ' + g.expr(g.consts_v[idx]) + ';')
+		g.emit(g.c_name(name) + ' = ' + g.expr(g.consts_v[idx]) + ';')
 	}
 	g.indent = g.indent - 1
 	g.emit('}')
@@ -1812,7 +1813,10 @@ fn (mut g G) expr(node vparse.Node) string {
 			return nnx
 		}
 		if g.const_in(name) >= 0 {
-			return 'v_' + name
+			return g.c_name(name)
+		}
+		if !g.has_var(name) && g.var_type(name) == '' && g.fn_known(name) {
+			return 'v_fn_new(' + g.c_fnv(name) + ', v_void())'
 		}
 		return g.c_name(name)
 	}
@@ -2985,12 +2989,34 @@ fn main() {
 		consts_v: p.consts_v
 		src_path: src_path
 	}
-	if p.imports.len > 0 {
-		g.fail('imports')
-	}
 	vmod := os.join_path(os.dir(src_path), 'v.mod')
-	if os.exists(vmod) {
-		g.fail('v.mod module directory')
+	if p.imports.len > 0 || os.exists(vmod) {
+		prog := vmodules.load(src_path)
+		if prog.bad {
+			eprintln('codegen: ' + prog.err)
+			exit(3)
+		}
+		if prog.ifaces.len > 0 {
+			g.fail('interfaces')
+		}
+		if prog.gfns.len > 0 || prog.gmethods.len > 0 || prog.gstructs.len > 0 {
+			g.fail('generics')
+		}
+		g = G{
+			includes: prog.includes
+			funcs: prog.funcs
+			methods: prog.methods
+			structs: prog.structs
+			enums: prog.enums
+			sums: prog.sums_n
+			sums_t: prog.sums_v
+			alias_names: prog.alias_n
+			alias_types: prog.alias_t
+			ifaces: prog.ifaces
+			consts_n: prog.consts_n
+			consts_v: prog.consts_v
+			src_path: src_path
+		}
 	}
 	if p.ifaces.len > 0 {
 		g.fail('interfaces')
