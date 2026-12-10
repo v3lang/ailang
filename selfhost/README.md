@@ -33,3 +33,25 @@
 路径塞进 `args[1]`（为了对齐 `arg(1)` 的历史语义），所以第一个真正的命令行参数下标是 2。
 `parse.v` 失败时把原因打到 stderr 并以 3 退出，差分驱动据此判断“两侧是否同时拒绝”；
 `codegen.v` 用 3 报告解析失败、4 报告尚未支持的构造。
+
+## 自举链（F4 / F5）
+
+`make test-selfhost`（`tests/run_selfhost_tests.py`）把编译器自己喂给自己：
+
+```
+stage1.c = vtcc.py --no-opt selfhost/codegen.v      # Python 引导
+stage1   = cc stage1.c
+stage2.c = stage1 selfhost/codegen.v                # 自己编自己
+stage2   = cc stage2.c        -> bin/vlang
+stage3.c = stage2 selfhost/codegen.v
+```
+
+- F5 不动点：`stage1.c`、`stage2.c`、`stage3.c` 三段逐字节相同，2026-12-10 在
+  Windows TCC 0.9.27 上实测通过。
+- F4 语料：用 `bin/vlang`（stage2）重跑全部语料，180 个成功用例的 C 与
+  `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致。
+
+产物大小由 `make test-size` 看住：`hello` 22,016 字节、`fib` 25,600 字节
+（Windows TCC），基线写进 `tests/size_baseline.json`，超基线 2% 或超硬上限即红。
+单二进制仍带全部运行时（单翻译单元），拆成 per-function 的目标在 v0.4.0 的
+“运行时多翻译单元 + 静态库缓存”一项里。

@@ -50,4 +50,15 @@ python3 tests/run_c_only_tests.py --cc "$CC_KIND"
 python3 tests/run_module_tests.py --cc "$CC_KIND"
 python3 -m py_compile tests/run_benchmarks.py
 
+echo "== self-hosting diffs ($CC_KIND) =="
+python3 tests/run_lexer_diff_tests.py
+python3 tests/run_ast_diff_tests.py
+python3 tests/run_cgen_diff_tests.py --cc "$CC_KIND"
+
+echo "== self-hosting fixed point + corpus ($CC_KIND) =="
+TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
+
+echo "== product size gate =="
+TCC="$CC" python3 tests/run_size_gate.py
+
 echo "== CI OK: $CC_KIND =="

@@ -462,7 +462,12 @@ Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子�
 368 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
 重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，180 个文件全部一致、0 差异、
 0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
-产物完全相同，即 V 版生成器已能生成自己。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+产物完全相同，即 V 版生成器已能生成自己。`make test-selfhost` 再往下一层：用 Python
+侧引导出 stage1，stage1 生成 stage2 并编译成 `bin/vlang`，stage2 再生成 stage3，
+三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 180 个成功用例
+产出与 `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致；
+`make test-size` 把 `hello`/`fib` 的可执行文件体积记进 `tests/size_baseline.json`
+（Windows TCC：22,016 / 25,600 字节），超基线 2% 或超硬上限即红。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。
@@ -600,6 +605,8 @@ make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官�
 make test-lexer  # 词法器差分：全仓库 393 个 .v 的 token 流与 Python 侧一致
 make test-ast    # AST 差分：368 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
 make test-cgen   # C 生成器差分：180 个 .v 与 vtcc.py --no-opt 逐字节一致
+make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 180 个语料（约 3 分钟）
+make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh

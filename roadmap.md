@@ -1,6 +1,6 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.3.1`（2026-12-10）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、运行时按可达性裁剪、`tests/conformance/` 官方对照 19 例，以及 F1/F2/F3 自举差分（词法器 393 个 `.v`、AST 368 个 `.v`、C 代码生成 180 个 `.v`，全部与 Python 侧逐字节一致，`selfhost/codegen.v` 已能生成自己）（2026-12-10，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
+> 基线：vlang `v0.3.1`（2026-12-10）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、运行时按可达性裁剪、`tests/conformance/` 官方对照 19 例，以及 F1/F2/F3 自举差分（词法器 393 个 `.v`、AST 368 个 `.v`、C 代码生成 180 个 `.v`，全部与 Python 侧逐字节一致，`selfhost/codegen.v` 已能生成自己；F4 自编译 180 个语料 + F5 三阶段不动点；产物体积门禁 `hello` 22,016 / `fib` 25,600 字节）（2026-12-10，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
 > 文档状态：执行中 + 可勾选检查清单，2026-12-10
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
@@ -8,7 +8,7 @@
 
 ## 0. 当前执行计划（2026-12-10）
 
-> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；下一步按 5.3 的顺延清单推进 `comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标，并进入自举批次 F4（`vlang` 用自身编译自身跑通语料）与 F5（不动点）。
+> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；v0.4.0 已完成 F4（自编译产物跑通语料）、F5（三阶段不动点）与产物体积门禁，下一步是运行时拆多翻译单元 + 静态库缓存，并按 5.3 的顺延清单推进 `comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
 ### 批次 A：v0.2.2 收口（已完成）
@@ -509,11 +509,19 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 文档与技能同步：README/EN、CHANGELOG、status、roadmap、tcc-backend、v-basic、examples/README、selfhost/README、`v-fullstack-dev`
 - [x] 创建 `v0.3.1` annotated tag（本地，未 push）
 
-顺延到 v0.4.0：
+### v0.4.0（进行中，2026-12-10 起）
 
-- [ ] F4 自编译跑通语料：用 `bin/vlang`（V 版生成器）编译 `tests/` 成功用例并逐项与 Python 侧对齐
-- [ ] F5 自举不动点：`codegen.v → codegen2 → codegen3` 生成的 C 逐字节相同
-- [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
+- [x] F4 自编译跑通语料：`tests/run_selfhost_tests.py` 用 Python 侧引导 stage1，
+  stage1 编出 stage2 并落成 `bin/vlang`，再用它把 180 个成功用例重新编一遍，
+  C 与 `vtcc.py --no-opt` 逐字节一致（0 failed / 0 unsupported / 208 诊断跳过）；
+  `hello`、`fib` 两个可执行文件运行输出也与 Python 路径相同
+- [x] F5 自举不动点：`stage1.c == stage2.c == stage3.c` 逐字节相同（Windows TCC
+  0.9.27，2026-12-10），即编译器已是自身的不动点；`make test-selfhost` 一次跑完
+  引导、两代不动点与语料重跑
+- [x] 产物体积进 CI 门禁：`tests/run_size_gate.py` + `tests/size_baseline.json`，
+  `hello` 22,016 / `fib` 25,600 字节（Windows TCC），超基线 2% 或超硬上限
+  （48 KB / 64 KB）即失败；基线随提交走，等于和上一提交对比；`scripts/ci_linux.sh`
+  已把体积门禁、三条差分与自举一起接进 CI
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
 
 ### 自举前置批次 E（已完成 2026-12-10）

@@ -12,6 +12,34 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased]
+
+v0.4.0 开工：把自举从"源码对拍"推到"编译器真的能编出自己并跑语料"，并给产物
+体积上闸。
+
+### Added
+
+- **F4 自编译产物跑通语料**：`tests/run_selfhost_tests.py`（`make test-selfhost`）
+  先用 Python 侧引导 `stage1`，由 stage1 生成 `stage2` 并编译成 `bin/vlang`，
+  再用这个自举二进制把语料重编一遍：180 个成功用例的 C 与 `vtcc.py --no-opt`
+  逐字节一致，0 failed、0 unsupported，208 个诊断夹具照旧跳过；另抽
+  `hello`/`fib` 两个样例，两边编出的可执行文件运行输出与退出码完全相同。
+- **F5 自举不动点**：同一驱动里的 `stage1.c == stage2.c == stage3.c` 逐字节比较，
+  Windows TCC 0.9.27 实测达成，即编译器是自身的不动点。
+- **产物体积门禁**：`tests/run_size_gate.py`（`make test-size`）把
+  `examples/basics/hello.v`、`fib.v` 的可执行文件大小记进
+  `tests/size_baseline.json`（Windows TCC：22,016 / 25,600 字节），超基线 2%
+  或超硬上限（48 KB / 64 KB）即失败；Linux 无基线时按硬上限判定，`--update`
+  才刷新基线。基线随提交走，等于跟上一提交比较。
+
+### Changed
+
+- `scripts/ci_linux.sh` 补上此前没进 CI 的三条自举差分（lexer/AST/cgen）与
+  新增的自举不动点、语料重跑、体积门禁，`make` 侧对应新增
+  `test-selfhost` / `test-size` 目标。
+- README / README.en / `docs/status.md` / `roadmap.md` / `selfhost/README.md`
+  同步 F4、F5 与体积门禁的口径与实测数字。
+
 ## [0.3.1] - 2026-12-10
 
 自举前置收口版本：C 后端补齐多返回值、默认/可变参数、文件系统与容器辅助、

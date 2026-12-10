@@ -877,6 +877,8 @@ fn main() {
 | `make test-lexer` | 393 | `selfhost/lex.v` 对拍 `front.py`：全仓库 393 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
 | `make test-ast` | 368 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 393 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，368 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
 | `make test-cgen` | 180 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：180 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 208 个诊断夹具跳过 |
+| `make test-selfhost` | 180 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 180 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
@@ -897,6 +899,16 @@ V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，
 Python 自己拒绝的 208 个诊断夹具直接跳过。解析器同时抽成
 `selfhost/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。
+`make test-selfhost`（F4 + F5）把这条链推到"编译器真的能编自己"：Python 侧产出
+`stage1.c`，stage1 编出 `stage2.c`，stage2 编出 `stage3.c`，三段逐字节相同
+（不动点，2026-12-10 实测）；stage2 落盘成 `bin/vlang`，再用它把同一批语料
+重跑一遍，180 个成功用例的 C 与 Python 侧完全一致，`hello`/`fib` 编出的可执行
+文件运行输出也逐字节相同。
+`make test-size` 是体积门禁：`examples/basics/hello.v` 与 `fib.v` 经默认 TCC
+后端编出的可执行文件大小写进 `tests/size_baseline.json`（Windows:
+22,016 / 25,600 字节，v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），
+超过基线 2% 或超过硬上限（48 KB / 64 KB）即失败；Linux 没有基线时按硬上限判定，
+`--update` 才有意刷新基线。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.1`，并拒绝多余的版本参数。

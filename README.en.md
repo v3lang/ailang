@@ -609,7 +609,14 @@ the Python one token by token over all 393 `.v` files (393/393);
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
 byte by byte: 180 files match, 0 differ, and no construct is reported as
 unsupported any more, so the V generator also produces its own C source
-unchanged.
+unchanged. `make test-selfhost` goes one level higher: Python bootstraps stage1,
+stage1 emits stage2 (built into `bin/vlang`), stage2 emits stage3, and all three
+C sources are byte-identical (fixed point, verified 2026-12-10); `bin/vlang`
+then reproduces `vtcc.py --no-opt` on all 180 corpus successes, and the
+`hello`/`fib` executables it builds print exactly the same output.
+`make test-size` records the `hello`/`fib` binary sizes in
+`tests/size_baseline.json` (Windows TCC: 22,016 / 25,600 bytes) and fails when a
+build grows more than 2% over that baseline or above a hard cap.
 Official
 conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
 25/25 and base `make test` is green on both platforms. C/TCC,
