@@ -7,7 +7,8 @@
 函数值/闭包、`$if T is` 编译期分派、多返回值、默认/可变参数、文件系统与
 `strings.Builder`/排序、分配器抽象与最小 `unsafe` 已落地；词法器/语法分析器/C
 代码生成器三件自举武器的逐字节差分全部对齐，且 F4/F5 把自举推到“自编译产物跑通
-语料 + 三阶段不动点”；产物体积有 CI 门禁，编译缓存默认开启。同名重载仍留待解冻批次。
+语料 + 三阶段不动点”；`bin/vlang` 已是可用编译器本身（一步出可执行文件，产物与
+`vcc.py` 路径字节数相同）；产物体积有 CI 门禁，编译缓存默认开启。同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -875,10 +876,11 @@ fn main() {
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 72 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 272/272 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
-| `make test-lexer` | 393 | `selfhost/lex.v` 对拍 `front.py`：全仓库 393 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
-| `make test-ast` | 368 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 393 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，368 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 180 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：180 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 208 个诊断夹具跳过 |
-| `make test-selfhost` | 180 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 180 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-lexer` | 396 | `selfhost/lex.v` 对拍 `front.py`：全仓库 396 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
+| `make test-ast` | 371 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 396 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，371 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
+| `make test-cgen` | 180 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：180 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
+| `make test-selfhost` | 181 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 181 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-compile` | 19 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v` |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
@@ -890,9 +892,9 @@ fn main() {
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
 C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 `make test-lexer`（F1 词法器差分）不在上面 586 项内：它把 `selfhost/lex.v` 与
-`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 393 个 `.v`，四条工具链均 393/393。
+`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 396 个 `.v`，四条工具链均 396/396。
 `make test-ast`（F2 AST dump 差分）同理不计入 586：`selfhost/parse.v` 与
-`tests/dump_ast.py` 的树形输出逐行比对同一批 393 个 `.v`，368 例一致、25 例是
+`tests/dump_ast.py` 的树形输出逐行比对同一批 396 个 `.v`，371 例一致、25 例是
 两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置，
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 586 内：`selfhost/codegen.v` 用本
@@ -901,13 +903,16 @@ C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19�
 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 侧产物哈希相同，说明
 V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会打
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，
-Python 自己拒绝的 208 个诊断夹具直接跳过。解析器同时抽成
+Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时抽成
 `selfhost/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。
 `make test-selfhost`（F4 + F5）把这条链推到"编译器真的能编自己"：Python 侧产出
 `stage1.c`，stage1 编出 `stage2.c`，stage2 编出 `stage3.c`，三段逐字节相同
 （不动点，2026-12-10 实测）；stage2 落盘成 `bin/vlang`，再用它把同一批语料
-重跑一遍，180 个成功用例的 C 与 Python 侧完全一致，`hello`/`fib` 编出的可执行
+重跑一遍，181 个成功用例的 C 与 Python 侧完全一致，`hello`/`fib` 编出的可执行
 文件运行输出也逐字节相同。
+`make test-compile` 从另一头看同一个二进制：`bin/vlang hello.v` 直接出可执行
+文件，产物与 `vcc.py` 路径字节数相同（运行时按可达性裁过），`-c` 出的 C 与
+`vtcc.py --no-opt` 逐字节相同，共 19 项。
 `make test-size` 是体积门禁：`examples/basics/hello.v` 与 `fib.v` 经默认 TCC
 后端编出的可执行文件大小写进 `tests/size_baseline.json`（Windows:
 22,016 / 25,600 字节，v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），

@@ -78,8 +78,8 @@ def main() -> int:
             if ref_run.returncode != 0:
                 skipped += 1
                 continue
-            v_run = subprocess.run([str(exe), rel, str(got)], cwd=ROOT,
-                                   capture_output=True, text=True)
+            v_run = subprocess.run([str(exe), rel, "-c", "-o", str(got)],
+                                   cwd=ROOT, capture_output=True, text=True)
             if v_run.returncode == UNSUPPORTED:
                 unsupported += 1
                 print(f"unsupported {rel}: {v_run.stderr.strip()}")

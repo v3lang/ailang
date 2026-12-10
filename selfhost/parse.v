@@ -13,11 +13,11 @@ import vparse
 
 fn main() {
 	args := os.args()
-	if args.len < 3 {
+	if args.len < 2 {
 		eprintln('usage: parse.exe <file.v>')
 		exit(2)
 	}
-	src := os.read_file(args[2])
+	src := os.read_file(args[1])
 	toks := vlex.tokenize(src)
 	mut p := vparse.new_parser(toks)
 	p.parse_program()

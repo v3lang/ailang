@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""Self-hosted driver: `vlang <file.v>` builds an executable in one step.
+
+The compiler under test is `selfhost/codegen.v`, whose `main` is the driver
+(argv parsing, runtime emission, C compiler invocation).  We bootstrap it with
+the Python compiler into a temporary directory and then exercise the CLI the way
+a user would:
+
+* default output name next to the source, `-o` override, paths with spaces
+* `-c` emits C only -- and that C must be byte-identical to `vtcc.py --no-opt`,
+  with `funcs.c` byte-identical to `rt_trim.trim_runtime`'s output
+* `-k` keeps the intermediate `.c` / `funcs.c` / `messages.h`, default cleans up
+* product size matches the `vcc` path (the runtime is trimmed, not inlined whole)
+* a module project compiles and runs
+* diagnostics: parse error exits 3, unknown flag exits 2, missing input exits 2
+* `-v` prints the version from `vlib/compiler/version.py`
+
+Usage::
+
+    python tests/run_selfhost_compile_tests.py [--work DIR] [--keep]
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SELFHOST_SRC = ROOT / "selfhost" / "codegen.v"
+VTCC = ROOT / "vlib" / "compiler" / "vtcc.py"
+VERSION_PY = ROOT / "vlib" / "compiler" / "version.py"
+CRT = ROOT / "vlib" / "compiler" / "crt"
+IS_WINDOWS = sys.platform == "win32"
+
+sys.path.insert(0, str(ROOT / "vlib" / "compiler"))
+
+
+def rexe(name: str) -> str:
+    return name + (".exe" if IS_WINDOWS else "")
+
+
+def find_cc(name: str = "tcc") -> str:
+    import os
+
+    env = os.environ.get(name.upper())
+    if env and Path(env).is_file():
+        return env
+    local = ROOT / "third" / name / ("tcc.exe" if IS_WINDOWS else "tcc")
+    if local.is_file():
+        return str(local)
+    found = shutil.which(name)
+    if found:
+        return found
+    raise SystemExit(f"error: C compiler {name!r} not found; set "
+                     f"{name.upper()} or install {name}")
+
+
+def expected_version() -> str:
+    for line in VERSION_PY.read_text(encoding="utf-8").splitlines():
+        if line.startswith("VERSION"):
+            return line.split("=", 1)[1].strip().strip('"').strip("'")
+    return ""
+
+
+class Harness:
+    def __init__(self, work: Path, cc: str) -> None:
+        self.work = work
+        self.cc = cc
+        self.passed = 0
+        self.failed = 0
+        self.failures: list[str] = []
+
+    def check(self, name: str, ok: bool, detail: str = "") -> None:
+        if ok:
+            self.passed += 1
+            print(f"PASS {name}")
+            return
+        self.failed += 1
+        print(f"FAIL {name}{('  ' + detail) if detail else ''}")
+        self.failures.append(name)
+
+    # ------------------------------------------------------------- building
+    def build_driver(self) -> Path:
+        """Bootstrap `selfhost/codegen.v` into a fake repo layout.
+
+        The driver finds its runtime by walking up from its own executable
+        (`bin/vlang` -> repo root), so the test copies the runtime and the
+        version file into `<work>/vlib/compiler/` and drops the binary in
+        `<work>/bin`. That keeps the real repository untouched while still
+        exercising the real discovery path.
+        """
+        c_path = self.work / "driver.c"
+        bindir = self.work / "bin"
+        bindir.mkdir(exist_ok=True)
+        crt = self.work / "vlib" / "compiler" / "crt"
+        crt.mkdir(parents=True, exist_ok=True)
+        for name in ("funcs.c", "messages.h"):
+            shutil.copy(CRT / name, crt / name)
+        shutil.copy(VERSION_PY, self.work / "vlib" / "compiler" / "version.py")
+        exe = bindir / rexe("vlang")
+        subprocess.run([sys.executable, str(VTCC), str(SELFHOST_SRC),
+                        "-o", str(c_path), "--no-opt"],
+                       cwd=ROOT, check=True, capture_output=True)
+        subprocess.run([self.cc, str(c_path), "-o", str(exe)],
+                       cwd=ROOT, check=True, capture_output=True)
+        return exe
+
+    def run(self, cmd: list[str], cwd: Path | None = None):
+        import os
+
+        env = dict(os.environ)
+        # The fake repo root has no `third/tcc`, so point the driver at the real
+        # compiler through the same environment variable users would set.
+        env["TCC"] = self.cc
+        return subprocess.run(cmd, cwd=str(cwd or ROOT), env=env,
+                              capture_output=True, text=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work", default="", help="keep artifacts in this directory")
+    ap.add_argument("--keep", action="store_true", help="same as --work")
+    args = ap.parse_args()
+
+    cc = find_cc()
+    tmp = None
+    if args.work or args.keep:
+        work = Path(args.work or (ROOT / ".cache" / "selfhost-compile")).resolve()
+        work.mkdir(parents=True, exist_ok=True)
+    else:
+        tmp = tempfile.TemporaryDirectory(prefix="vlang-compile-")
+        work = Path(tmp.name)
+
+    try:
+        h = Harness(work, cc)
+        exe = h.build_driver()
+        print(f"driver: {exe} ({exe.stat().st_size} bytes, cc={cc})")
+        print()
+
+        # 1. default output name, next to the source, run from the repo root
+        demo_dir = work / "demo"
+        demo_dir.mkdir(exist_ok=True)
+        shutil.copy(ROOT / "examples" / "basics" / "hello.v", demo_dir / "demo.v")
+        r = h.run([str(exe), "demo.v"], cwd=demo_dir)
+        out_exe = demo_dir / rexe("demo")
+        h.check("default_name_builds", r.returncode == 0 and out_exe.is_file(),
+                r.stderr.strip())
+        if out_exe.is_file():
+            run = h.run([str(out_exe)])
+            h.check("default_name_runs", run.stdout == "hello, world\n",
+                    repr(run.stdout))
+
+        # 2. -o override, and the intermediate C is gone afterwards
+        spaced = work / "a b"
+        spaced.mkdir(exist_ok=True)
+        r = h.run([str(exe), "demo.v", "-o", str(spaced / "hello s.exe")],
+                  cwd=demo_dir)
+        spaced_exe = spaced / "hello s.exe"
+        h.check("out_flag_spaces", r.returncode == 0 and spaced_exe.is_file(),
+                r.stderr.strip())
+        if spaced_exe.is_file():
+            run = h.run([str(spaced_exe)])
+            h.check("out_flag_spaces_runs", run.stdout == "hello, world\n")
+        leftovers = sorted(p.name for p in spaced.iterdir() if p.suffix == ".c")
+        h.check("intermediate_c_removed", leftovers == [], str(leftovers))
+
+        # 3. -k keeps the C plus the runtime side files
+        keep_dir = work / "keep"
+        keep_dir.mkdir(exist_ok=True)
+        r = h.run([str(exe), str(demo_dir / "demo.v"), "-k",
+                   "-o", str(keep_dir / "k.exe")], cwd=ROOT)
+        names = sorted(p.name for p in keep_dir.iterdir())
+        h.check("keep_c_files", r.returncode == 0 and names ==
+                sorted(["k.exe", "k.c", "funcs.c", "messages.h"]), str(names))
+
+        # 4. -c emits C only, byte-identical to the Python backend
+        c_dir = work / "emit"
+        c_dir.mkdir(exist_ok=True)
+        ref_c = c_dir / "ref.c"
+        got_c = c_dir / "got.c"
+        subprocess.run([sys.executable, str(VTCC), "examples/basics/hello.v",
+                        "-o", str(ref_c), "--no-opt"],
+                       cwd=ROOT, check=True, capture_output=True)
+        r = h.run([str(exe), "examples/basics/hello.v", "-c", "-o", str(got_c)])
+        same = got_c.is_file() and got_c.read_bytes() == ref_c.read_bytes()
+        h.check("emit_c_matches_python", r.returncode == 0 and same,
+                r.stderr.strip())
+        h.check("emit_c_writes_no_exe", not (c_dir / "got.exe").exists())
+
+        # 5. the trimmed runtime is byte-identical to rt_trim.trim_runtime
+        import rt_trim
+
+        runtime_src = (CRT / "funcs.c").read_text(encoding="utf-8")
+        want_rt, _stats = rt_trim.trim_runtime(runtime_src,
+                                               got_c.read_text(encoding="utf-8"))
+        have_rt = (c_dir / "funcs.c").read_text(encoding="utf-8")
+        h.check("runtime_trim_matches_python", want_rt == have_rt,
+                f"{len(have_rt)} vs {len(want_rt)} bytes")
+        h.check("runtime_header_copied",
+                (c_dir / "messages.h").read_bytes() ==
+                (CRT / "messages.h").read_bytes())
+
+        # 6. product size equals what the vcc path produces
+        vcc_exe = work / rexe("hello_vcc")
+        subprocess.run([sys.executable, str(ROOT / "vlib" / "compiler" / "vcc.py"),
+                        "examples/basics/hello.v", "-o", str(vcc_exe)],
+                       cwd=ROOT, check=True, capture_output=True)
+        h.check("size_matches_vcc",
+                out_exe.is_file() and vcc_exe.is_file() and
+                out_exe.stat().st_size == vcc_exe.stat().st_size,
+                f"{out_exe.stat().st_size if out_exe.is_file() else 'missing'} vs "
+                f"{vcc_exe.stat().st_size if vcc_exe.is_file() else 'missing'}")
+
+        # 7. a module project builds and runs
+        mod_exe = work / rexe("multi")
+        r = h.run([str(exe), "examples/multi_file/main.v", "-o", str(mod_exe)])
+        h.check("module_project_builds", r.returncode == 0 and mod_exe.is_file(),
+                r.stderr.strip())
+        if mod_exe.is_file():
+            run = h.run([str(mod_exe)])
+            h.check("module_project_runs", run.stdout == "hello, V\n12\n",
+                    repr(run.stdout))
+
+        # 8. diagnostics
+        bad = work / "bad.v"
+        bad.write_text("fn main() {\n\tprintln('x'\n}\n", encoding="utf-8")
+        r = h.run([str(exe), str(bad), "-o", str(work / rexe("bad"))])
+        h.check("parse_error_exit3", r.returncode == 3, str(r.returncode))
+        h.check("parse_error_message", "parse error" in r.stderr, r.stderr.strip())
+        h.check("parse_error_no_exe", not (work / rexe("bad")).exists())
+
+        r = h.run([str(exe), "--nope", "x.v"])
+        h.check("unknown_flag_exit2", r.returncode == 2, str(r.returncode))
+        r = h.run([str(exe)])
+        h.check("missing_input_exit2", r.returncode == 2, str(r.returncode))
+
+        r = h.run([str(exe), "-v"])
+        want = "vlang " + expected_version()
+        h.check("version_flag", r.returncode == 0 and r.stdout.strip() == want,
+                repr(r.stdout))
+
+        print()
+        print(f"{h.passed} passed, {h.failed} failed (selfhost driver)")
+        for item in h.failures:
+            print(f"  failed: {item}")
+        return 0 if h.failed == 0 else 1
+    finally:
+        if tmp is not None:
+            tmp.cleanup()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

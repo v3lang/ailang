@@ -1,12 +1,12 @@
 // selfhost/codegen.v -- the C code generator (vlib/compiler/vtcc.py `CGen`)
 // rewritten in the V subset for the C-output differential (batch F3).
 //
-//   codegen.exe <file.v> <out.c>
+//   vlang <file.v> [-o out] [-c] [-k] [--cc name] [-v] [-h]
 //
-// The output must match `vtcc.py --no-opt` byte for byte, so every emit()
-// here mirrors one emit() in vtcc.py: same order, same strings, same indent.
-// Anything not covered yet reports a `codegen: unsupported ...` diagnostic and
-// exits 4, which keeps the differential honest instead of emitting bad C.
+// 作为自举编译器，默认一步出可执行文件：生成 C、把裁剪后的运行时写到 C 旁边、
+// 调 C 编译器；`-c` 只出 C。C 代码必须与 `vtcc.py --no-opt` 逐字节一致，所以
+// 这里每个 emit() 都对应 vtcc.py 里的同一个 emit()：同顺序、同字符串、同缩进。
+// 未覆盖的构造报 `codegen: unsupported ...` 并退出 4，避免悄悄生成坏 C。
 module main
 
 import os
@@ -14,6 +14,8 @@ import vlex
 import vparse
 import vmodules
 import vtypes
+import vdriver
+import vtrim
 
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
@@ -2362,12 +2364,11 @@ fn (mut g G) program() string {
 	g.emit('int main(int argc, char **argv) {')
 	g.indent = g.indent + 1
 	g.emit('int i;')
-	g.emit('g_argc = argc + 1;')
+	g.emit('g_argc = argc;')
 	g.emit('g_argv = (char **)malloc(sizeof(char *) * (size_t)(g_argc + 1));')
 	g.emit('if (!g_argv) return 2;')
 	g.emit('g_argv[0] = argv[0];')
-	g.emit('g_argv[1] = (char *)' + g.c_string(g.src_path) + ';')
-	g.emit('for (i = 1; i < argc; i++) g_argv[i + 1] = argv[i];')
+	g.emit('for (i = 1; i < argc; i++) g_argv[i] = argv[i];')
 	g.emit('g_argv[g_argc] = 0;')
 	g.emit('g_struct_str = v_struct_str_dispatch;')
 	g.emit('g_enum_str = v_enum_str_dispatch;')
@@ -4476,21 +4477,16 @@ fn (mut g G) for_stmt(node vparse.Node) {
 
 // ---------------------------------------------------------------- entry
 
-fn main() {
-	args := os.args()
-	if args.len < 4 {
-		eprintln('usage: codegen.exe <file.v> <out.c>')
-		exit(2)
-	}
-	src_path := args[2]
-	out_path := args[3]
+// compile_to_c 把 src_path 生成到 out_path；返回退出码，0 表示成功。
+// 这是原来的 main 主体，参数解析与 C 编译器调用交给 vdriver。
+fn compile_to_c(src_path string, out_path string) int {
 	src := os.read_file(src_path)
 	toks := vlex.tokenize(src)
 	mut p := vparse.new_parser(toks)
 	p.parse_program()
 	if p.bad {
 		eprintln('codegen: parse error: ' + p.errtxt)
-		exit(3)
+		return 3
 	}
 	mut g := G{
 		includes: p.includes
@@ -4517,7 +4513,7 @@ fn main() {
 		prog := vmodules.load(src_path)
 		if prog.bad {
 			eprintln('codegen: ' + prog.err)
-			exit(3)
+			return 3
 		}
 		g = G{
 			includes: prog.includes
@@ -4542,4 +4538,75 @@ fn main() {
 	}
 	text := g.program()
 	os.write_file(out_path, text)
+	return 0
+}
+
+// write_runtime 把裁剪后的 funcs.c 与 messages.h 写到生成的 C 旁边：
+// 生成的 C 第一行是 `#include "funcs.c"`，没有这两个文件就编不过。
+fn write_runtime(root_path string, c_path string) int {
+	rt_src := os.read_file(os.join_path(root_path, 'vlib/compiler/crt/funcs.c'))
+	msg_src := os.read_file(os.join_path(root_path, 'vlib/compiler/crt/messages.h'))
+	prog := os.read_file(c_path)
+	trimmed, _kept := vtrim.trim(rt_src, prog)
+	dir_path := os.dir(c_path)
+	os.write_file(os.join_path(dir_path, 'funcs.c'), trimmed)
+	os.write_file(os.join_path(dir_path, 'messages.h'), msg_src)
+	return 0
+}
+
+fn drop_runtime(c_path string) {
+	dir_path := os.dir(c_path)
+	os.rm(c_path)
+	os.rm(os.join_path(dir_path, 'funcs.c'))
+	os.rm(os.join_path(dir_path, 'messages.h'))
+}
+
+fn main() {
+	opts, err := vdriver.parse_args(os.args())
+	if err != '' {
+		eprintln('vlang: ' + err)
+		eprintln(vdriver.usage_text())
+		exit(2)
+	}
+	if opts.help {
+		println(vdriver.usage_text())
+		return
+	}
+	root := vdriver.find_repo_root()
+	if opts.version {
+		version := vdriver.version_of(root)
+		println('vlang ' + version)
+		return
+	}
+	if root == '' {
+		eprintln('vlang: ' + vdriver.msg_no_crt)
+		exit(5)
+	}
+	mut out_path := opts.out
+	if out_path == '' {
+		out_path = vdriver.default_out(opts.src, opts.emit_c, vdriver.looks_windows())
+	}
+	mut c_path := out_path
+	if !opts.emit_c {
+		c_path = vdriver.c_path_of(out_path)
+	}
+	rc := compile_to_c(opts.src, c_path)
+	if rc != 0 {
+		exit(rc)
+	}
+	write_runtime(root, c_path)
+	if opts.emit_c {
+		println(vdriver.fill(vdriver.msg_written, 'path', c_path))
+		return
+	}
+	cc := vdriver.find_cc(root, opts.cc)
+	code := vdriver.system_cmd(vdriver.build_cmd(cc, c_path, out_path))
+	if code != 0 {
+		eprintln('vlang: ' + vdriver.fill(vdriver.msg_cc_failed, 'code', '$code'))
+		exit(6)
+	}
+	if !opts.keep_c {
+		drop_runtime(c_path)
+	}
+	println(vdriver.fill(vdriver.msg_built, 'path', out_path))
 }

@@ -13,7 +13,9 @@ F5 三阶段 C 逐字节相同即编译器已是自身不动点，产物体积�
 编译缓存把 `hello` 从 162 ms 压到 67 ms、`selfhost/codegen.v` 从 879 ms 压到 97 ms；
 再往前 v0.3.1 收口了自举前置的多返回值、默认/可变参数、文件系统与分配器抽象，
 以及 F1/F2/F3 三条自举差分；批次 D 语言核心的 sum type、泛型函数/结构体、
-`$if T is` 编译期分派、函数值与闭包）。解释器仍是 tree-walking：读源码 → 词法 →
+`$if T is` 编译期分派、函数值与闭包）。未发布的增量已经让自举件变成可用编译器：
+`bin/vlang hello.v` 一步出可执行文件，产物与 `vcc.py` 路径字节数相同。
+解释器仍是 tree-walking：读源码 → 词法 →
 递归下降建 AST → 遍历执行；C 后端直接复用同一 AST。
 
 命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
@@ -469,15 +471,18 @@ w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优�
 7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 272/272、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
-对拍 Python 版，全仓库 393 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
-`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 393 个文件里
-368 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
+对拍 Python 版，全仓库 396 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
+`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 396 个文件里
+371 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
 重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，180 个文件全部一致、0 差异、
 0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
 产物完全相同，即 V 版生成器已能生成自己。`make test-selfhost` 再往下一层：用 Python
 侧引导出 stage1，stage1 生成 stage2 并编译成 `bin/vlang`，stage2 再生成 stage3，
-三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 180 个成功用例
+三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 181 个成功用例
 产出与 `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致；
+这个自举出来的编译器已经是可用编译器：`bin/vlang hello.v` 一步出可执行文件
+（`-o`/`-c`/`-k`/`--cc`，产物与 `vcc.py` 路径字节数相同），`make test-compile` 19 项看住
+它的命令行契约；
 `make test-size` 把 `hello`/`fib` 的可执行文件体积记进 `tests/size_baseline.json`
 （Windows TCC：22,016 / 25,600 字节），超基线 2% 或超硬上限即红。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
@@ -614,10 +619,11 @@ make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；�
 make test-c-only # C-only 272 项（72 个成功用例 × 优化开关 + 128 个诊断/告警用例；先检查诊断目录）
 make test-modules # 模块 83 项（32 个成功用例 × 优化开关 + 19 个加载/可见性诊断）
 make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官方 V 的 CI）
-make test-lexer  # 词法器差分：全仓库 393 个 .v 的 token 流与 Python 侧一致
-make test-ast    # AST 差分：368 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
+make test-lexer  # 词法器差分：全仓库 396 个 .v 的 token 流与 Python 侧一致
+make test-ast    # AST 差分：371 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
 make test-cgen   # C 生成器差分：180 个 .v 与 vtcc.py --no-opt 逐字节一致
-make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 180 个语料（约 3 分钟）
+make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 181 个语料（约 3 分钟）
+make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 19 项
 make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
@@ -685,7 +691,9 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
   C-only 仅在目标类型为 `string` 时允许并自动调用 `.str()`。
   字段支持标量、`[]T` 数组和嵌套结构体。
 - 文件 IO 只有整文件 `read_file`、`write_file`、`append_file`；没有逐行读写、没有目录操作。
-- Windows argv 已合成完整 `argv[]`：`arg(0)` 是 exe，`arg(1)` 是源文件，`arg(2)` 起是用户参数。
+- Windows argv 已合成完整 `argv[]`：解释器里 `arg(0)` 是 exe，`arg(1)` 是源文件，`arg(2)` 起是用户参数。
+- C 后端产物的 `argv` 与 V 一致（当前开发版起）：`arg(0)` 是 exe，`arg(1)` 起就是用户参数，
+  不再把源文件路径塞进 `argv[1]`；`os.args()` 在两种路径下都是 `[exe, 参数...]`。
 - Windows 路径建议用 `/`，因为字符串里的 `\t`、`\n` 会按转义处理。
 - `x = 3` 在名字未定义时声明一个**不可变**变量；想后续修改必须写 `mut x = 3`。同名重复赋值会报 `cannot assign to immutable variable`。
 - 函数参数默认不可变（与 V 一致），`a = 1` 会报错；需要修改时先 `mut t = a`。

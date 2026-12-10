@@ -105,7 +105,9 @@ $Exe = Join-Path $Tmp 'args.exe'
 & python (Join-Path $Root 'vlib\compiler\vtcc.py') $Src -o $CFile
 & $CC -std=c99 -w -O0 -o $Exe $CFile
 $Want = Invoke-Capture (Join-Path $Root 'bin\v001.exe') @($Src, 'alpha', 'beta')
-$Got = Invoke-Capture $Exe @('alpha', 'beta')
+# The C backend no longer prepends the source path to argv, so the compiled
+# program sees exactly the argv the interpreter sees above.
+$Got = Invoke-Capture $Exe @($Src, 'alpha', 'beta')
 if (($Want.Text -ceq $Got.Text) -and ($Want.Rc -eq $Got.Rc)) {
     $Pass++
 } else {

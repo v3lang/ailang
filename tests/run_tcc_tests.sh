@@ -79,8 +79,9 @@ for rel in $CASES; do
     fi
 done
 
-# argv is a special case: the interpreter prepends the source path, the C
-# wrapper prepends argv[0] and the source path.
+# argv is a special case: the interpreter prepends the source path, and since
+# the C backend stopped prepending it the compiled program sees the same argv
+# when we pass the source path ourselves.
 rel="tests/features/args.v"
 src="$ROOT/$rel"
 exe="$TMP/args.exe"
@@ -88,7 +89,7 @@ python3 "$ROOT/vlib/compiler/vtcc.py" "$src" -o "$TMP/args.c" || fail=$((fail + 
 "$CC" -std=c99 -w -O0 -o "$exe" "$TMP/args.c" || fail=$((fail + 1))
 want=$("$ROOT/bin/v001" "$src" alpha beta 2>&1)
 wrc=$?
-got=$("$exe" alpha beta 2>&1)
+got=$("$exe" "$src" alpha beta 2>&1)
 grc=$?
 if [ "$want" = "$got" ] && [ "$wrc" -eq "$grc" ]; then
     pass=$((pass + 1))

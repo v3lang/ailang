@@ -1458,6 +1458,27 @@ char *v_ffi_getwd(void) {
     return v_ffi_copy(buf);
 }
 
+/* 当前可执行文件的路径，供自举驱动反推仓库根（> `bin/vlang.exe` -> 仓库）。
+   Windows 下手写声明，避免为两个类型拖进整份 <windows.h>。 */
+char *v_exe_path(void) {
+    char buf[4096];
+#ifdef _WIN32
+    __declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(void *module,
+                                                                  char *name,
+                                                                  unsigned long size);
+    unsigned long n = GetModuleFileNameA(0, buf, (unsigned long)sizeof(buf));
+    if (n == 0 || n >= sizeof(buf)) buf[0] = 0;
+#else
+    long n = (long)readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+    if (n <= 0) {
+        buf[0] = 0;
+    } else {
+        buf[n] = 0;
+    }
+#endif
+    return v_ffi_copy(buf);
+}
+
 /* Directory listing as newline separated names: `[]string` has no FFI mapping. */
 char *v_ffi_ls(const char *path) {
     size_t cap = 256;

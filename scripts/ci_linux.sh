@@ -58,6 +58,11 @@ python3 tests/run_cgen_diff_tests.py --cc "$CC_KIND"
 echo "== self-hosting fixed point + corpus ($CC_KIND) =="
 TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
 
+echo "== self-hosted one-step compile driver ($CC_KIND) =="
+# The suite picks its C compiler from $TCC (or third/tcc), same as the other
+# self-hosting suites.
+TCC="$CC" python3 tests/run_selfhost_compile_tests.py
+
 echo "== product size gate =="
 TCC="$CC" python3 tests/run_size_gate.py
 

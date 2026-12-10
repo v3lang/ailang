@@ -21,14 +21,12 @@ fn render_istr(t vlex.Token) string {
 }
 
 fn main() {
-	// The C backend injects the program's own source path as args[1], so the
-	// file to lex is the first real argument.
 	args := os.args()
-	if args.len < 3 {
+	if args.len < 2 {
 		eprintln('usage: lex.exe <file.v>')
 		exit(2)
 	}
-	src := os.read_file(args[2])
+	src := os.read_file(args[1])
 	toks := vlex.tokenize(src)
 	mut idx := 0
 	for idx < toks.len {

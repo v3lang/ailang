@@ -546,6 +546,27 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   selfhost/README、`v-fullstack-dev` 2.0.82
 - [x] 创建 `v0.4.0` annotated tag（本地，未 push）
 
+### 未发布增量：自举件一步编译（2026-12-10）
+
+- [x] `bin/vlang` 从“只出 C”升级为可用编译器：`vlang hello.v` 直接出可执行文件，
+  `-o` / `-c` / `-k` / `--cc tcc|gcc|clang|<path>` / `-v` / `-h`；仓库根由 exe 位置
+  反推，任意目录可调用；退出码 2（参数）/3（解析）/5（找不到运行时）/6（C 编译器失败）
+- [x] `selfhost/vdriver`（命令行、产物命名、仓库定位、编译器发现与命令拼装，
+  文案集中在 `messages.v`）与 `selfhost/vtrim`（`rt_trim.py` 的可达性裁剪重写，
+  与 Python 逐字节相同）——所以自举产物与 `vcc.py` 路径字节数一致（`hello` 22,016）
+- [x] 运行时补 `v_exe_path()` 与 `vlib/os` 的 `executable()`/`system(cmd)`
+- [x] 编译产物 `argv` 语义修回与 V 一致：`os.args()` 从 `[exe, 源文件, 参数...]`
+  改成 `[exe, 参数...]`（`lex.v`/`parse.v`/`codegen.v`/`tests/modules/vlib_os` 已同步）
+- [x] `make test-compile`（`tests/run_selfhost_compile_tests.py`）19 项：默认命名、
+  `-o` 带空格、`-c`/`-k`、中间文件清理、C 与裁剪 `funcs.c` 逐字节对拍、产物字节数、
+  模块工程、错误退出码、`-v`；`scripts/ci_linux.sh` 已接线
+- [x] vtrim 性能：运行时没有字符串长度缓存，逐字符扫 MB 级文本是平方级
+  （437 KB 15 s、2.9 MB 跑不完）；改用 C 层 `split('\n')` 切行后 2.9 MB 约 12 s，
+  自举三段恢复可跑
+- [x] 回归：cgen 180/0/0/211、lexer 396/0、AST 371/0 + 25 双侧拒绝、conformance 19/19、
+  IR 7/7、c_only 272/272、modules 83/83、module-lookup 5/5、version 4/4、缓存 21/21、
+  体积门禁 2/2（`fib` 实测 25,088，仍在基线容差内）、自举三段不动点 + F4 语料 181 + 2
+
 ### 自举前置批次 E（已完成 2026-12-10）
 
 - [x] E1 多返回值（见 v0.3.1 增量第二条）

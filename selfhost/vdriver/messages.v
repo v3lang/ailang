@@ -1,0 +1,32 @@
+// 自举驱动（`codegen.v` 的 main）用到的全部命令行文本。
+// 代码里只引用常量，不内联字符串，与 `vlib/compiler/messages.inc` 的口径一致。
+module vdriver
+
+pub const usage = 'usage: vlang <file.v> [-o out] [-c] [-k] [--cc tcc|gcc|<path>] [-v] [-h]'
+pub const usage_o = '  -o <path>   输出路径；默认是源文件同目录的同名产物（exe 或 .c）'
+pub const usage_c = '  -c          只生成 C，不调用 C 编译器'
+pub const usage_k = '  -k          保留中间 C 与 funcs.c/messages.h'
+pub const usage_cc = '  --cc <name> C 编译器：tcc（默认）、gcc、clang 或可执行文件路径'
+pub const usage_v = '  -v          打印版本'
+pub const usage_h = '  -h          打印本帮助'
+
+pub const msg_need_src = 'no input file'
+pub const msg_missing_value = 'option {flag} needs a value'
+pub const msg_unknown_flag = 'unknown option {flag}'
+pub const msg_extra_arg = 'unexpected argument {arg}'
+pub const msg_no_crt = 'cannot locate the runtime: vlib/compiler/crt/funcs.c not found'
+pub const msg_no_cc = "C compiler `{cc}` not found; set TCC or pass --cc <path>"
+pub const msg_cc_failed = 'C compiler failed with exit code {code}'
+pub const msg_read = 'cannot read `{path}`'
+pub const msg_write = 'cannot write `{path}`'
+pub const msg_written = 'wrote {path}'
+pub const msg_built = 'built: {path}'
+
+// fill / fill2 与 vmodules 的占位符替换同形，避免每个调用点自己拼字符串。
+pub fn fill(tpl string, key string, val string) string {
+	return tpl.replace('{' + key + '}', val)
+}
+
+pub fn fill2(tpl string, k1 string, v1 string, k2 string, v2 string) string {
+	return fill(fill(tpl, k1, v1), k2, v2)
+}

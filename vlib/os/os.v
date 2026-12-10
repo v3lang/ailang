@@ -12,6 +12,8 @@ fn C.v_ffi_rm(path string) int
 fn C.v_ffi_rename(from string, to string) int
 fn C.v_ffi_getwd() string
 fn C.v_ffi_ls(path string) string
+fn C.v_exe_path() string
+fn C.system(cmd string) int
 
 pub fn args() []string {
 	mut result := []string{}
@@ -27,6 +29,18 @@ pub fn getenv(key string) string {
 
 pub fn exit(code int) {
 	C.exit(code)
+}
+
+// executable 返回当前进程可执行文件的路径；自举驱动靠它从 `bin/vlang`
+// 反推仓库根，不依赖调用者的 cwd。
+pub fn executable() string {
+	return C.v_exe_path()
+}
+
+// system 跑一条 shell 命令行并返回退出码（0 表示成功）。子集里没有进程
+// API，自举驱动调 C 编译器就走这里；命令串由调用方负责加引号。
+pub fn system(cmd string) int {
+	return C.system(cmd)
 }
 
 pub fn temp_dir() string {

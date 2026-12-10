@@ -6,7 +6,10 @@
 |------|------|------|
 | `lex.v` | `vlib/compiler/front.py` 词法器的 V 重写（CLI 包装），打印与 `tests/dump_tokens.py` 完全一致的 token 流 | `make test-lexer` |
 | `parse.v` | `front.py` Parser 的 V 重写（CLI 包装），打印与 `tests/dump_ast.py` 完全一致的 AST 树 | `make test-ast` |
-| `codegen.v` | `vtcc.py` 的 `CGen` 的 V 重写，输出与 `vtcc.py --no-opt` 逐字节一致的 C 源码 | `make test-cgen` |
+| `codegen.v` | `vtcc.py` 的 `CGen` 的 V 重写，外加真正的命令行入口：默认一步出可执行文件，`-c` 时输出与 `vtcc.py --no-opt` 逐字节一致的 C 源码 | `make test-cgen` / `make test-compile` |
+| `vdriver/driver.v` | `module vdriver`：命令行解析、产物命名、仓库根定位、C 编译器发现与命令拼装 | 随 `test-compile` 验证 |
+| `vdriver/messages.v` | `module vdriver`：命令行全部文案（`pub const` 与 `fill`/`fill2`），不内联错误串 | 随 `test-compile` 验证 |
+| `vtrim/trim.v` | `module vtrim`：`rt_trim.py` 的运行时可达性裁剪重写，输出与 Python 侧逐字节相同 | 随 `test-compile` 验证 |
 | `vlex/lexer.v` | `module vlex`：`pub fn tokenize(src) []Token` 与 `pub fn escape_text(s)`，供上面三个工具复用 | 随三条差分一起验证 |
 | `vparse/parser.v` | `module vparse`：`pub struct Parser`/`Node` 与全部解析函数（含 AST dump 打印） | 随 `test-ast` / `test-cgen` 一起验证 |
 | `vmodules/modules.v` | `module vmodules`：`modules.py` 的 `Loader`/`Resolver` 重写，负责 `v.mod` 校验、模块查找、声明合并与名字限定 | 随 `test-cgen` 的 import 用例验证 |
@@ -29,10 +32,30 @@
   （另 208 个诊断夹具由 Python 侧拒绝而跳过）；F3-6 收官后语料全部对齐，
   后续新增语料若落到未覆盖构造仍会以 unsupported 显形。
 
-`lex.v` / `parse.v` / `codegen.v` 的输入都是 `args[2]`：C 后端会把程序自身的源文件
-路径塞进 `args[1]`（为了对齐 `arg(1)` 的历史语义），所以第一个真正的命令行参数下标是 2。
+`lex.v` / `parse.v` / `codegen.v` 的输入都是 `args[1]`。编译产物的 `argv` 与 Python
+侧一致：`argv[1]` 就是第一个真正的命令行参数（历史上 C 后端会先把程序自身的源文件
+路径塞进 `argv[1]`，v0.4.1 起取消，见 `CHANGELOG`）。
 `parse.v` 失败时把原因打到 stderr 并以 3 退出，差分驱动据此判断“两侧是否同时拒绝”；
 `codegen.v` 用 3 报告解析失败、4 报告尚未支持的构造。
+
+## 一步编译（`bin/vlang`）
+
+`bin/vlang` 是自举出来的编译器本体，默认直接出可执行文件：
+
+```
+vlang hello.v                    # -> hello.exe / hello
+vlang hello.v -o build/hi        # 指定产物路径
+vlang hello.v -c -o hi.c         # 只出 C（与 vtcc.py --no-opt 逐字节相同）
+vlang hello.v -k                 # 保留中间 C 与 funcs.c/messages.h
+vlang hello.v --cc gcc           # tcc（默认）/ gcc / clang / 可执行文件路径
+vlang -v                         # 版本
+```
+
+- 仓库根由 exe 自身位置反推（向上找 `vlib/compiler/crt/funcs.c`），因此在任意目录下
+  调用都行；找不到时报 `cannot locate the runtime` 并以 5 退出。
+- 出 C 之后由 `vtrim` 裁掉程序不可达的运行时函数，把 `funcs.c`/`messages.h` 写到 C
+  同目录，再调 C 编译器；`hello` 因此是 22,016 字节，与 `vcc.py` 路径一模一样。
+- 失败口径：参数错 2、解析错 3、找不到运行时 5、C 编译器失败 6。
 
 ## 自举链（F4 / F5）
 
@@ -48,8 +71,11 @@ stage3.c = stage2 selfhost/codegen.v
 
 - F5 不动点：`stage1.c`、`stage2.c`、`stage3.c` 三段逐字节相同，2026-12-10 在
   Windows TCC 0.9.27 上实测通过。
-- F4 语料：用 `bin/vlang`（stage2）重跑全部语料，180 个成功用例的 C 与
+- F4 语料：用 `bin/vlang`（stage2）重跑全部语料，181 个成功用例的 C 与
   `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致。
+- `make test-compile`（`tests/run_selfhost_compile_tests.py`）单独看 `bin/vlang`
+  的命令行契约：默认命名、`-o`/`-c`/`-k`、中间文件清理、与 Python 侧的 C 与裁剪
+  `funcs.c` 逐字节对拍、产物字节数、模块工程、错误退出码与 `-v`，共 19 项。
 
 产物大小由 `make test-size` 看住：`hello` 22,016 字节、`fib` 25,600 字节
 （Windows TCC），基线写进 `tests/size_baseline.json`，超基线 2% 或超硬上限即红。

@@ -76,7 +76,7 @@ def gen_with_python(rel: str, out_c: Path) -> subprocess.CompletedProcess:
 
 
 def gen_with_binary(exe: Path, rel: str, out_c: Path) -> subprocess.CompletedProcess:
-    return call([str(exe), rel, str(out_c)])
+    return call([str(exe), rel, "-c", "-o", str(out_c)])
 
 
 def compile_c(cc: str, src_c: Path, out_exe: Path) -> None:

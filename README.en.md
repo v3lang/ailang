@@ -614,9 +614,9 @@ Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
 C-only 272/272 and modules 83/83 are green on all four toolchains;
 `make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
-the Python one token by token over all 393 `.v` files (393/393);
+the Python one token by token over all 396 `.v` files (396/396);
 `make test-ast` diffs the V rewrite of the parser (`selfhost/parse.v`) against
-`tests/dump_ast.py` over the same corpus: 368 files match line by line and the
+`tests/dump_ast.py` over the same corpus: 371 files match line by line and the
 25 diagnostic fixtures are rejected by both sides; `make test-cgen` diffs the V
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
 byte by byte: 180 files match, 0 differ, and no construct is reported as
@@ -624,8 +624,12 @@ unsupported any more, so the V generator also produces its own C source
 unchanged. `make test-selfhost` goes one level higher: Python bootstraps stage1,
 stage1 emits stage2 (built into `bin/vlang`), stage2 emits stage3, and all three
 C sources are byte-identical (fixed point, verified 2026-12-10); `bin/vlang`
-then reproduces `vtcc.py --no-opt` on all 180 corpus successes, and the
+then reproduces `vtcc.py --no-opt` on all 181 corpus successes, and the
 `hello`/`fib` executables it builds print exactly the same output.
+That bootstrapped compiler is a usable compiler in its own right:
+`bin/vlang hello.v` builds an executable in one step (`-o`, `-c`, `-k`, `--cc`;
+same binary size as the `vcc.py` path), and `make test-compile` guards its
+command-line contract with 19 checks.
 `make test-size` records the `hello`/`fib` binary sizes in
 `tests/size_baseline.json` (Windows TCC: 22,016 / 25,600 bytes) and fails when a
 build grows more than 2% over that baseline or above a hard cap.

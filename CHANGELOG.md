@@ -16,6 +16,43 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased]
+
+自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
+到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。
+
+### Added
+
+- **一步编译到可执行文件**：`bin/vlang hello.v` 直接出 `hello.exe`（Windows）/
+  `hello`（POSIX），中间 C 与裁剪后的 `funcs.c`/`messages.h` 写在产物旁边、默认
+  编译完即清理。参数：`-o <path>`、`-c`（只出 C，与 `vtcc.py --no-opt` 逐字节
+  相同）、`-k`（保留中间文件）、`--cc tcc|gcc|clang|<path>`、`-v`、`-h`。
+  仓库根由 exe 位置反推（向上找 `vlib/compiler/crt/funcs.c`），所以在任意目录
+  调用都行。退出码：参数 2、解析 3、找不到运行时 5、C 编译器失败 6。
+- **`selfhost/vdriver`**：命令行解析（`Opts`/`parse_args`）、产物命名、仓库根定位、
+  C 编译器发现（`TCC` 环境变量 → `third/tcc/tcc.exe` → 裸 `tcc`）与命令拼装；
+  全部文案集中在 `messages.v`，代码里只引用常量。
+- **`selfhost/vtrim`**：`vlib/compiler/rt_trim.py` 的 V 重写，按可达性裁掉程序用不到
+  的运行时 helper，输出与 Python 侧逐字节相同——所以自举产物与 `vcc.py` 路径的
+  字节数一致（`hello` 22,016）。
+- **运行时**：`v_exe_path()`（Windows `GetModuleFileNameA`、POSIX `/proc/self/exe`），
+  `vlib/os` 新增 `executable()` 与 `system(cmd)`。
+- **`tests/run_selfhost_compile_tests.py`（`make test-compile`）**：19 项检查覆盖上面
+  整条链——默认命名、`-o` 带空格路径、`-c`/`-k`、中间文件清理、与 Python 的 C 和
+  裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、错误退出码、`-v`。
+
+### Changed
+
+- **编译产物的 `argv` 语义修正（对既有程序可见）**：此前后端把程序自身的源文件
+  路径硬塞进 `argv[1]`，于是 `os.args()` 是 `[exe, 源文件, 真参数...]`；现在与 V
+  一致，`argv[1]` 就是第一个真参数，`os.args()` 是 `[exe, 真参数...]`。
+  受影响的是 `selfhost/lex.v`、`selfhost/parse.v`、`selfhost/codegen.v` 与
+  `tests/modules/vlib_os/main.v`，全部已随本次改动调整。
+- **`vtrim` 对 MB 级文本的处理**：运行时没有缓存字符串长度，`s[i]`、`s[a..b]`、
+  `s.len` 内部都要 `strlen(整串)`，逐字符扫一遍就是平方级（实测 437 KB 需要 15 s，
+  2.9 MB 跑不完）。改为先用 C 层 `split('\n')` 切行（只在入口算一次长度），再逐行
+  扫描，2.9 MB 降到约 12 s，自举三段因此重新可跑。
+
 ## [0.4.0] - 2026-12-10
 
 自举闭环 + 编译缓存版本：把自举从“源码对拍”推到“编译器真的能编出自己并跑语料”，
