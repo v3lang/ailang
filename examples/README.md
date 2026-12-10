@@ -1,7 +1,7 @@
 # Examples
 
 这里按用途组织 vlang 的 V 语言示例（当前开发版 v0.1.9-dev）。单文件示例直接放在
-所属类型目录；涉及多个文件的示例各自放在 `multi_file/` 下的独立目录。
+所属类型目录；涉及多个文件的示例放在 `multi_file/`，它自己就是 `v.mod` 项目根。
 
 ```text
 examples/
@@ -9,8 +9,7 @@ examples/
 ├── features/      # match、const/type/enum、vgen 类型传播
 ├── advanced/      # C 式 for、多维下标、argv、字符串操作
 ├── compiler/      # vlex、vparse、vgen 三个纯 V 编译器前端
-└── multi_file/
-    └── modules/   # v.mod + 多模块目录的项目
+└── multi_file/    # v.mod 项目根：greet/ shapes/ 与 main.v 同级
 ```
 
 默认 C/TCC 产物依赖 libc；Legacy 汇编 AOT 才是不依赖 libc 的静态 ELF。
@@ -98,7 +97,7 @@ ld -o /tmp/hello /tmp/hello.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
 | `compiler/vlex.v` | 纯 V 词法器，与汇编 `--tokens` 对齐 |
 | `compiler/vparse.v` | 纯 V 语法器，与汇编 `--ast` 对齐 |
 | `compiler/vgen.v` | 纯 V 代码生成器与自举入口 |
-| `multi_file/modules/` | `v.mod` + `greet` / `shapes` 多文件模块项目 |
+| `multi_file/` | `v.mod` 项目根下的 `greet` / `shapes` 两个模块目录 |
 
 `advanced/` 与 `features/` 下的示例覆盖超出里程碑 3 基础语法子集的能力，因此不进入
 token/AST 逐字节比对；它们仍由解释器、AOT 和 `vgen` 的功能回归覆盖。

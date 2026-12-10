@@ -1,8 +1,8 @@
 module shapes
 
 pub struct Rect {
-	w int
-	h int
+	pub w int
+	pub h int
 }
 
 pub fn (r Rect) area() int {

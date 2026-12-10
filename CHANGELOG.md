@@ -126,7 +126,7 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
 - **C 代码生成对齐 F3-6：闭合最后的 unsupported**：`selfhost/codegen.v` 把剩余
   27 个覆盖缺口逐条补齐，`python tests/run_cgen_diff_tests.py` 从
   **152 passed / 0 failed / 27 unsupported** 推进到
-  **179 passed / 0 failed / 0 unsupported**（209 个诊断夹具仍由 Python 拒绝跳过），
+  **180 passed / 0 failed / 0 unsupported**（208 个诊断夹具仍由 Python 拒绝跳过），
   并且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 `vtcc.py` 产物 SHA256 相同：
 
   1. 多返回值（7 例）：`vparse.multi_return_types` 切类型串，`mret_parts`/
@@ -158,6 +158,15 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   8. `vparse.join_str` 改二分递归：原线性累加在 codegen.v（4 万行输出）上占用
      约 31GB 内存后 `out of memory`，改后 53 秒 → 9 秒；`function()`/
      `method_function()` 进出快照恢复 `var_types`/`var_mut`，修掉跨函数类型污染。
+
+- **示例项目去掉 `modules/` 子层**：`examples/multi_file/modules/` 里原本还套了一层
+  `modules/`，与“模块目录直接放在项目根下”的约定不一致，现改成
+  `main.v` / `v.mod` 与 `greet/`、`shapes/` 同级。同时修掉该示例自身的陈旧错误：
+  `pub struct Rect` 的 `w`/`h` 是私有字段，`main.v` 却直接写
+  `shapes.Rect{ w: 3, h: 4 }`，早已被 `sem` 拒绝（`field w of shapes.Rect is
+  private to module shapes`），改为 `pub w int` / `pub h int` 后示例重新可编译运行
+  （`hello, V` / `12`）。因该文件从“Python 拒绝”变成可编译，cgen 对拍计数从
+  179 passed / 209 skipped 变为 **180 passed / 208 skipped**，仍 0 差异、0 unsupported。
 
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`

@@ -423,7 +423,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 ### v0.2.0 — 语言核心与模块（P1）
 
 - [x] `module` / `import` / `pub` / `v.mod` / 模块查找根 / 循环导入诊断（C-only，`4900e06`，模块 39/39）
-- [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/multi_file/modules/`）
+- [x] 多文件项目：至少 2 文件、1 个 `pub` 函数可编译运行（`examples/multi_file/`）
 - [x] `const`、`type` 别名、`enum`（C-only，`6f40a50`，C-only 78/78、模块 38/38）
 - [x] `match`：表达式/语句、穷尽检查、枚举分支（C-only，`df5327f`，C-only 78/78、模块 38/38）
 - [x] 字符串插值 `${}` / `$var` / `\$`（C-only，`df58614`）
@@ -520,7 +520,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   - 只对拍结构不对拍位置：Python 侧 span 用 `id(node)` 做键，V 侧无法复现同一序号，位置信息留待有稳定 span 模型之后再进差分（代码生成对齐归 F3）
   - V 侧没有异常：`take()` 失败把首个错误写进 `p.bad`，之后所有遍历循环写成 `for !p.bad && ...`，投机解析（泛型结构体字面量、`map[K]V{}`、`[]T{}`、`[N]T{}`、`a, b := f()`）用 `save := p.pos` + `p.restore(save)` 回滚
   - 方法不能多返回值，多值传递改走 `Parser` 的 scratch 字段（`sc_params / sc_types / sc_idx / sc_val / sc_variadic / sc_ok`），`parse_params`、`parse_type_params`、`try_multi_assign`、`generic_call` 共用这套约定
-- [x] F3（完成）C 代码生成对齐：Parser 抽成 `selfhost/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；已覆盖标量/算术/条件/循环/函数调用/内建 print 族、struct/enum/sum type/const/容器/方法/方法值/FFI/默认与可变参数/可选类型与收窄/match/defer/assert/for-in，F3-4 又把 `modules.py` 的 `Loader`/`Resolver` 移植成 `selfhost/vmodules`（`modules.v` + `messages.v`），import 合并与名字解析全部对齐；F3-5 再把泛型单态化补上——新增 `selfhost/vtypes`（`types.v`：`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`），`codegen.v` 预扫描登记实例（泛型函数按显式实参或按形参推导，泛型结构体递归实例化字段、克隆泛型方法，`$if T is` 按绑定裁剪 then/else）；F3-6 补齐剩余构造——多返回值（`mtuple` 展开成出参 + `a, b := f()` 拆分）、`unsafe` 语句与表达式、定长数组 `sort`、fn 类型字段与 tag、闭包 lambda（原型/定义/捕获表/`v_lam_N` 命名、局部名避开运行时符号）、方法值与方法表达式（`type_of` 的 `call` 分支 + `fn_methods` 登记）、内建 `new`/`str`/`string`/`read_file`/`write_file`/`append_file` 与别名归一、嵌入字段与模块字段路径（`field_path`/`method_path`）、interface（`ifaces` 表、`implements_iface` 实现判定、`fn_iface_*` switch 分派、`zeroiface` 零值、`$if T is <接口>` 按实现关系命中），实测 **179 passed / 0 failed / 0 unsupported**，且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 产物哈希相同（V 版生成器已能生成自己）
+- [x] F3（完成）C 代码生成对齐：Parser 抽成 `selfhost/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；已覆盖标量/算术/条件/循环/函数调用/内建 print 族、struct/enum/sum type/const/容器/方法/方法值/FFI/默认与可变参数/可选类型与收窄/match/defer/assert/for-in，F3-4 又把 `modules.py` 的 `Loader`/`Resolver` 移植成 `selfhost/vmodules`（`modules.v` + `messages.v`），import 合并与名字解析全部对齐；F3-5 再把泛型单态化补上——新增 `selfhost/vtypes`（`types.v`：`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`），`codegen.v` 预扫描登记实例（泛型函数按显式实参或按形参推导，泛型结构体递归实例化字段、克隆泛型方法，`$if T is` 按绑定裁剪 then/else）；F3-6 补齐剩余构造——多返回值（`mtuple` 展开成出参 + `a, b := f()` 拆分）、`unsafe` 语句与表达式、定长数组 `sort`、fn 类型字段与 tag、闭包 lambda（原型/定义/捕获表/`v_lam_N` 命名、局部名避开运行时符号）、方法值与方法表达式（`type_of` 的 `call` 分支 + `fn_methods` 登记）、内建 `new`/`str`/`string`/`read_file`/`write_file`/`append_file` 与别名归一、嵌入字段与模块字段路径（`field_path`/`method_path`）、interface（`ifaces` 表、`implements_iface` 实现判定、`fn_iface_*` switch 分派、`zeroiface` 零值、`$if T is <接口>` 按实现关系命中），实测 **180 passed / 0 failed / 0 unsupported**，且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 产物哈希相同（V 版生成器已能生成自己）
 - [ ] F3 C 代码生成对齐（起步：`selfhost/vparse` + `selfhost/codegen.v` 骨架，45 个文件与 `vtcc.py --no-opt` 逐字节一致）、F4 自编译跑通 241+ 用例、F5 不动点
 - [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）

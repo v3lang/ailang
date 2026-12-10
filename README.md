@@ -324,7 +324,7 @@ println(s.speak())      // dog
 输出、`for-in` 遍历以及 `keys()` / `values()` 都使用同一稳定键序，但遍历期间仍不要
 修改 map。缺失 map 键返回该 map 首次写入值类型的零值。
 
-模块项目的最小示例在 `examples/multi_file/modules/`：
+模块项目的最小示例在 `examples/multi_file/`：
 
 ```v
 // main.v
@@ -340,7 +340,7 @@ fn main() {
 ```
 
 ```sh
-./vcc.sh examples/multi_file/modules/main.v -o bin/modules-demo
+./vcc.sh examples/multi_file/main.v -o bin/modules-demo
 ./bin/modules-demo
 # hello, V
 # 12
@@ -350,8 +350,9 @@ fn main() {
 才会把 `alias.member(` 解析为模块调用，因此不会劫持普通 `obj.method()`。模块函数、
 结构体字面量、限定类型（`[]foo.Point`）、结构体方法、自动 `.str()`、`foo.CONST`、
 `foo.Type` 与 `foo.Color.member` 都可跨模块使用。当前 `pub` 控制跨模块函数、结构体、
-常量、类型别名和 enum；字段与方法仍随结构体可见。`v.mod` 依赖字段、增量编译和
-别名前向引用尚未实现。
+常量、类型别名和 enum；字段与方法仍随结构体可见。模块目录直接放在项目根下
+（示例里的 `greet/`、`shapes/` 就与 `v.mod` 同级），不再有 `modules/` 这一层。
+`v.mod` 依赖字段、增量编译和别名前向引用尚未实现。
 
 ## 平台支持
 
@@ -459,7 +460,7 @@ Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子�
 对拍 Python 版，全仓库 393 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
 `selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 393 个文件里
 368 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
-重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，179 个文件全部一致、0 差异、
+重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，180 个文件全部一致、0 差异、
 0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
 产物完全相同，即 V 版生成器已能生成自己。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
@@ -559,7 +560,7 @@ tests/          回归测试，按类型分组：
                 features/（数组/结构体/文件 IO/类型）、c_only/{arrays,containers,strings,
                 declarations,control_flow,methods,diagnostics}/、modules/<case>/、ir/、negative/
 examples/       示例按用途分组：basics/、features/、advanced/、compiler/，
-                multi_file/<name>/ 存放需要多个文件的示例
+                multi_file/ 是需要多个文件的模块项目（v.mod 项目根）
 docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
 ```
 

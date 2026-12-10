@@ -172,8 +172,8 @@ python3 vlib/compiler/vtcc.py examples/basics/hello.v -o bin/hello.c
 python3 vlib/compiler/vtcc.py tests/language/diagnostics/err_immut.v --check
 
 # 模块项目：入口文件所在项目根 + modules/<name>/ 或 <name>/
-./vcc.sh examples/multi_file/modules/main.v -o bin/modules-demo
-python3 vlib/compiler/vtcc.py examples/multi_file/modules/main.v --check
+./vcc.sh examples/multi_file/main.v -o bin/modules-demo
+python3 vlib/compiler/vtcc.py examples/multi_file/main.v --check
 
 # 模块专项
 python3 tests/run_module_tests.py
@@ -467,7 +467,7 @@ Linux AOT 25/25 与 `make test` 全绿；`selfhost/lex.v`（本子集重写的�
 Python 版逐 token 差分，全仓库 393 个 `.v` 一致；`selfhost/parse.v`（本子集重写的
 语法分析器）与 `tests/dump_ast.py` 的 AST 树逐行差分，同一批文件 368 例一致、
 25 例诊断夹具两侧同时拒绝；`selfhost/codegen.v`（本子集重写的 C 生成器）与
-`vtcc.py --no-opt` 的产物逐字节比对，F3-6 收官后 179 个文件全部一致、0 差异、
+`vtcc.py --no-opt` 的产物逐字节比对，F3-6 收官后 180 个文件全部一致、0 差异、
 0 个 `unsupported`（原先是剩余 27 个构造：lambda 5、interface 5、多返回值 8、
 内建方法与嵌入字段 9，现已全部补齐），且 `selfhost/codegen.v` 生成的 C 与
 Python 侧产物哈希相同，即 V 版生成器能生成自己；import 模块合并已由 `selfhost/vmodules`（`modules.v` +

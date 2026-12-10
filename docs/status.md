@@ -874,7 +874,7 @@ fn main() {
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
 | `make test-lexer` | 393 | `selfhost/lex.v` 对拍 `front.py`：全仓库 393 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
 | `make test-ast` | 368 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 393 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，368 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 179 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：179 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 209 个诊断夹具跳过 |
+| `make test-cgen` | 180 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：180 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 208 个诊断夹具跳过 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
@@ -889,11 +889,11 @@ C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19�
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 586 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
-参考 C 源码再逐字节比对，F3-6 收官后 179 个文件全部一致、0 个 `unsupported`；
+参考 C 源码再逐字节比对，F3-6 收官后 180 个文件全部一致、0 个 `unsupported`；
 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 侧产物哈希相同，说明
 V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会打
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，
-Python 自己拒绝的 209 个诊断夹具直接跳过。解析器同时抽成
+Python 自己拒绝的 208 个诊断夹具直接跳过。解析器同时抽成
 `selfhost/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、

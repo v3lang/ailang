@@ -452,7 +452,7 @@ are copies; `println` / `str` output for maps, `for-in` traversal, and
 not be modified during traversal. A missing map key returns the zero value of the
 value type first written to that map.
 
-A minimal module project lives in `examples/multi_file/modules/`:
+A minimal module project lives in `examples/multi_file/`:
 
 ```v
 // main.v
@@ -468,7 +468,7 @@ fn main() {
 ```
 
 ```sh
-./vcc.sh examples/multi_file/modules/main.v -o bin/modules-demo
+./vcc.sh examples/multi_file/main.v -o bin/modules-demo
 ./bin/modules-demo
 # hello, V
 # 12
@@ -480,7 +480,9 @@ call, so an ordinary `obj.method()` is not hijacked. Module functions, struct
 literals, qualified types (`[]foo.Point`), struct methods, automatic `.str()`,
 `foo.CONST`, `foo.Type`, and `foo.Color.member` are all usable across modules.
 At present `pub` controls cross-module functions, structs, interfaces, constants,
-type aliases, and enums; fields and methods remain visible with the struct. `v.mod`
+type aliases, and enums; fields and methods remain visible with the struct. Module
+directories sit directly under the project root (in the example `greet/` and
+`shapes/` are siblings of `v.mod`), with no extra `modules/` layer. `v.mod`
 dependency fields, incremental compilation, and forward references to aliases
 are not implemented yet.
 
@@ -605,7 +607,7 @@ the Python one token by token over all 393 `.v` files (393/393);
 `tests/dump_ast.py` over the same corpus: 368 files match line by line and the
 25 diagnostic fixtures are rejected by both sides; `make test-cgen` diffs the V
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
-byte by byte: 179 files match, 0 differ, and no construct is reported as
+byte by byte: 180 files match, 0 differ, and no construct is reported as
 unsupported any more, so the V generator also produces its own C source
 unchanged.
 Official
@@ -711,7 +713,7 @@ tests/          regression tests, grouped by type:
                 features/ (arrays/structs/file IO/types), c_only/{arrays,containers,strings,
                 declarations,control_flow,methods,diagnostics}/, modules/<case>/, ir/, negative/
 examples/       examples grouped by purpose: basics/, features/, advanced/, compiler/,
-                multi_file/<name>/ for examples that need multiple files
+                multi_file/ is the module project that needs multiple files (v.mod root)
 docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message catalog/translations)
 ```
 

@@ -39,7 +39,7 @@ fn main() {
 - 有 `v.mod` 时，根目录所有 `.v` 都属于 `main`；没有 `v.mod` 时只编译入口文件。
   循环导入、缺失模块、同一目录混合模块名会报错。
 - 这是 C-only 语法；解释器、Legacy AOT、`vgen` 不支持。示例项目见
-  `examples/multi_file/modules/`，回归见 `python tests/run_module_tests.py`。
+  `examples/multi_file/`，回归见 `python tests/run_module_tests.py`。
 
 ### 1.2 常量、类型别名与枚举（C/TCC 后端）
 
