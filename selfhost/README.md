@@ -5,8 +5,10 @@
 | 文件 | 作用 | 门禁 |
 |------|------|------|
 | `lex.v` | `vlib/compiler/front.py` 词法器的 V 重写（CLI 包装），打印与 `tests/dump_tokens.py` 完全一致的 token 流 | `make test-lexer` |
-| `parse.v` | `front.py` Parser 的 V 重写，打印与 `tests/dump_ast.py` 完全一致的 AST 树 | `make test-ast` |
-| `modules/vlex/lexer.v` | `module vlex`：`pub fn tokenize(src) []Token` 与 `pub fn escape_text(s)`，供上面两个工具复用 | 随两条差分一起验证 |
+| `parse.v` | `front.py` Parser 的 V 重写（CLI 包装），打印与 `tests/dump_ast.py` 完全一致的 AST 树 | `make test-ast` |
+| `codegen.v` | `vtcc.py` 的 `CGen` 的 V 重写，输出与 `vtcc.py --no-opt` 逐字节一致的 C 源码 | `make test-cgen` |
+| `modules/vlex/lexer.v` | `module vlex`：`pub fn tokenize(src) []Token` 与 `pub fn escape_text(s)`，供上面三个工具复用 | 随三条差分一起验证 |
+| `modules/vparse/parser.v` | `module vparse`：`pub struct Parser`/`Node` 与全部解析函数（含 AST dump 打印） | 随 `test-ast` / `test-cgen` 一起验证 |
 
 约定：
 
@@ -18,7 +20,11 @@
   最后接进 `tests/run_*_tests.py`。
 - AST 差分只比结构不比位置：Python 侧的 span 以 `id(node)` 为键，V 侧无法复现同一
   序号，位置信息要等有稳定 span 模型之后才能进差分。
+- C 代码生成（F3）还没覆盖到的构造一律 `eprintln('codegen: unsupported ...')` 后
+  以 4 退出，绝不输出“看起来能编译”的半成品；驱动把退出码 4 单列成 unsupported，
+  这样覆盖缺口始终可见。
 
-`lex.v` / `parse.v` 的输入都是 `args[2]`：C 后端会把程序自身的源文件路径塞进 `args[1]`
-（为了对齐 `arg(1)` 的历史语义），所以第一个真正的命令行参数下标是 2。
-`parse.v` 失败时把原因打到 stderr 并以 3 退出，差分驱动据此判断“两侧是否同时拒绝”。
+`lex.v` / `parse.v` / `codegen.v` 的输入都是 `args[2]`：C 后端会把程序自身的源文件
+路径塞进 `args[1]`（为了对齐 `arg(1)` 的历史语义），所以第一个真正的命令行参数下标是 2。
+`parse.v` 失败时把原因打到 stderr 并以 3 退出，差分驱动据此判断“两侧是否同时拒绝”；
+`codegen.v` 用 3 报告解析失败、4 报告尚未支持的构造。

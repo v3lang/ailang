@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-modules test-lexer test-ast tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
+.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-modules test-lexer test-ast test-cgen tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
 
 tools:
 	python3 scripts/setup_tools.py
@@ -71,6 +71,9 @@ test-lexer: $(BIN)
 
 test-ast: $(BIN)
 	python3 ./tests/run_ast_diff_tests.py
+
+test-cgen: $(BIN)
+	python3 ./tests/run_cgen_diff_tests.py
 
 bench: $(BIN)
 	python3 ./tests/run_benchmarks.py

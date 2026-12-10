@@ -14,6 +14,20 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
 
 ### Added
 
+- **C 代码生成对齐（自举前置批次 F3，进行中）**：把 Parser 抽成模块
+  `selfhost/modules/vparse`（`pub struct Parser`/`Node` 与全部解析函数），
+  `selfhost/parse.v` 退化为 30 行 CLI；新增 `selfhost/codegen.v`，用本子集重写
+  `vlib/compiler/vtcc.py` 的 `CGen`：`program()` 骨架、`v_zero`/dispatch 表、
+  函数原型与 `v_fnv_*` 适配器、`main` 包装器，以及标量字面量、`+ - * / %` 与
+  比较/逻辑运算、`vardecl`/`set`/`inc`/`expr`/`if`/`for`/`return`/`break`/
+  `continue`/块语句、函数调用与 `println/print/eprintln/str/int/bool/str()/
+  exit/argc/arg/chr/read_file/write_file/append_file` 与 `i8..u64/f32/f64/
+  byte/rune/voidptr` 转换。`tests/run_cgen_diff_tests.py` 对同一批语料用
+  `--no-opt` 生成参考 C 源码再逐字节比对：45 个文件一致、0 差异；struct/enum/
+  方法/容器/`match`/泛型/`import`/`const` 一律以 `codegen: unsupported ...`
+  退出码 4 报告，驱动把它们单列为 unsupported（134 个）而不是混成通过，
+  Python 拒绝的 206 个诊断夹具跳过。`make test-cgen` 接入 Makefile。
+
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
   与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`
