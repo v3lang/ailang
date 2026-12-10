@@ -20,7 +20,8 @@ verify/vlang.linux
 /selfhost/*.exe
 /selfhost/*.h
 
-# local scratch
+# local scratch (probes, generated C, throwaway binaries)
+/.scratch/
 *.tar.gz
 .DS_Store
 Thumbs.db
