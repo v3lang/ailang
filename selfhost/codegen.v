@@ -24,6 +24,7 @@ const msg_sum_as_tail = '`: value holds a different member'
 const t_str = 1
 const t_arr = 3
 const t_map = 4
+const t_fn = 20
 const t_obj = 100
 const t_enum_base = 200
 
@@ -62,9 +63,198 @@ mut:
 	loop_cont  []string
 	current    string
 	src_path   string
+	current_str_type string
+    last_method int
+	lambda_defs []string
+	lambda_seq int
+	lambda_proto_at int
+	fn_methods map[string]int
 }
 
 // ---------------------------------------------------------------- utilities
+
+// ------------------------------------------------------------------ lambdas
+
+// Names read by a lambda body, in first-use order, skipping nested lambdas
+// (they resolve their own captures).
+fn ref_names(node vparse.Node) []string {
+	mut out := []string{}
+	if node.tag == 'lambda' {
+		return out
+	}
+	if node.tag == 'var' {
+		out << lit_text(node)
+		return out
+	}
+	if node.tag == 'set' || node.tag == 'inc' {
+		if node.kids.len > 0 && node.kids[0].tag == 'var' {
+			out << lit_text(node.kids[0])
+		}
+		return out
+	}
+	for k in node.kids {
+		for r in ref_names(k) {
+			out << r
+		}
+	}
+	return out
+}
+
+// Names declared inside a lambda body: locals shadow captures.
+fn decl_names(node vparse.Node) []string {
+	mut out := []string{}
+	if node.tag == 'lambda' {
+		return out
+	}
+	if node.tag == 'vardecl' {
+		out << lit_text(node.kids[0])
+		return out
+	}
+	if node.tag == 'forin' {
+		for k in node.kids[0].kids {
+			out << lit_text(k)
+		}
+		return out
+	}
+	if node.tag == 'for' {
+		first := node.kids[0]
+		if first.tag == 'vardecl' {
+			out << lit_text(first.kids[0])
+		}
+	}
+	for k in node.kids {
+		for r in decl_names(k) {
+			out << r
+		}
+	}
+	return out
+}
+
+fn (mut g G) lambda_value(node vparse.Node) string {
+	lam_id := g.lambda_seq
+	g.lambda_seq = g.lambda_seq + 1
+	mut params := []string{}
+	for k in node.kids[0].kids {
+		params << lit_text(k)
+	}
+	mut ptypes := []string{}
+	for p in node.kids[1].kids {
+		mut pt := ''
+		if p.kids.len > 0 {
+			pt = lit_text(p.kids[0])
+		}
+		ptypes << pt
+	}
+	ret := lit_text(node.kids[2])
+	body := node.kids[3].kids
+	mut explicit := []string{}
+	if node.kids.len > 5 && node.kids[5].tag == 'list' {
+		for c in node.kids[5].kids {
+			explicit << lit_text(c)
+		}
+	}
+	mut cap_names := []string{}
+	mut cap_types := []string{}
+	if explicit.len > 0 {
+		for c in explicit {
+			if vparse.name_in(cap_names, c) {
+				continue
+			}
+			cap_names << c
+			cap_types << g.norm(g.var_type(c))
+		}
+	} else {
+		mut decls := []string{}
+		for p in params {
+			decls << p
+		}
+		for st in body {
+			for d in decl_names(st) {
+				decls << d
+			}
+		}
+		for st in body {
+			for r in ref_names(st) {
+				if vparse.name_in(decls, r) || vparse.name_in(cap_names, r) {
+					continue
+				}
+				if g.has_var(r) {
+					cap_names << r
+					cap_types << g.norm(g.var_type(r))
+				}
+			}
+		}
+	}
+	saved_out := g.out
+	saved_indent := g.indent
+	saved_ret := g.current
+	saved_defers := g.defers
+	saved_loops := g.loop_cont
+	saved_types := copy_types(g.var_types)
+	saved_mut := copy_mut(g.var_mut)
+	g.out = []string{}
+	g.indent = 1
+	g.current = ret
+	g.defers = []vparse.Node{}
+	g.loop_cont = []string{}
+	mut i := 0
+	for i < cap_names.len {
+		g.declare(cap_names[i], false, cap_types[i])
+		i = i + 1
+	}
+	i = 0
+	for i < params.len {
+		mut pt := ''
+		if i < ptypes.len {
+			pt = g.norm(ptypes[i])
+		}
+		g.declare(params[i], false, pt)
+		i = i + 1
+	}
+	for st in body {
+		g.stmt(st)
+	}
+	g.emit_defers()
+	g.emit('return v_void();')
+	emitted := g.out
+	g.indent = saved_indent
+	g.out = saved_out
+	g.current = saved_ret
+	g.defers = saved_defers
+	g.loop_cont = saved_loops
+	g.var_types = saved_types
+	g.var_mut = saved_mut
+	mut lines := []string{}
+	lines << ('static Value v_lam_' + str(lam_id) + '(Value env, Value *args, long long argc) {')
+	lines << '    (void)argc;'
+	if cap_names.len > 0 {
+		lines << '    Arr *cap = (Arr *)env.u.p;'
+		i = 0
+		for i < cap_names.len {
+			lines << ('    Value ' + g.c_name(cap_names[i]) + ' = cap->data[' + str(i) + '];')
+			i = i + 1
+		}
+	}
+	i = 0
+	for i < params.len {
+		lines << ('    Value ' + g.c_name(params[i]) + ' = args[' + str(i) + '];')
+		i = i + 1
+	}
+	for line in emitted {
+		lines << line
+	}
+	lines << '}'
+	g.lambda_defs << vparse.join_str(lines, '\n')
+	if cap_names.len == 0 {
+		return 'v_fn_new(v_lam_' + str(lam_id) + ', v_void())'
+	}
+	mut vals := []string{}
+	for c in cap_names {
+		vals << g.c_name(c)
+	}
+	n := str(cap_names.len)
+	return 'v_fn_new(v_lam_' + str(lam_id) + ', v_clo_env((Value[' + n + ']){' + vparse.join_str(vals, ', ') + '}, ' + n + '))'
+}
 
 fn indent_text(level int) string {
 	mut text := ''
@@ -82,6 +272,29 @@ fn (mut g G) emit(line string) {
 		return
 	}
 	g.out << (indent_text(g.indent) + line)
+}
+
+fn (mut g G) insert_lines(pos int, lines []string) {
+	if lines.len == 0 {
+		return
+	}
+	mut out := []string{}
+	mut i := 0
+	for i < g.out.len {
+		if i == pos {
+			for line in lines {
+				out << line
+			}
+		}
+		out << g.out[i]
+		i = i + 1
+	}
+	if pos >= g.out.len {
+		for line in lines {
+			out << line
+		}
+	}
+	g.out = out
 }
 
 fn (mut g G) label(prefix string) string {
@@ -111,6 +324,22 @@ fn (mut g G) fail(what string) {
 }
 
 // ---------------------------------------------------------------- symbols
+
+fn copy_types(m map[string]string) map[string]string {
+	mut out := map[string]string{}
+	for k in m.keys() {
+		out[k] = m[k]
+	}
+	return out
+}
+
+fn copy_mut(m map[string]bool) map[string]bool {
+	mut out := map[string]bool{}
+	for k in m.keys() {
+		out[k] = m[k]
+	}
+	return out
+}
 
 fn (mut g G) declare(name string, mutable bool, stype string) {
 	g.var_mut[name] = mutable
@@ -309,10 +538,78 @@ fn (g G) sum_known(name string) bool {
 	return false
 }
 
+fn (g G) iface_index(name string) int {
+	mut i := 0
+	for i < g.ifaces.len {
+		if g.ifaces[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) iface_known(name string) bool {
+	return g.iface_index(name) >= 0
+}
+
+fn (g G) iface_method_index(iface string, name string) int {
+	ii := g.iface_index(iface)
+	if ii < 0 {
+		return -1
+	}
+	methods := g.ifaces[ii].methods
+	mut i := 0
+	for i < methods.len {
+		if methods[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) iface_c_name(iface string, name string) string {
+	return 'fn_iface_' + iface.replace('.', '__') + '_' + name.replace('.', '__')
+}
+
+// True when every interface method has a matching value-receiver method.
+fn (mut g G) implements_iface(sname string, iface string) bool {
+	ii := g.iface_index(iface)
+	if ii < 0 {
+		return false
+	}
+	for want in g.ifaces[ii].methods {
+		mi := g.method_index(sname, want.name)
+		if mi < 0 {
+			return false
+		}
+		m := g.methods[mi]
+		if m.mutable || m.pointer {
+			return false
+		}
+		if g.norm(want.ret) != g.norm(m.ret) {
+			return false
+		}
+		if want.ptypes.len != m.ptypes.len {
+			return false
+		}
+		mut k := 0
+		for k < want.ptypes.len {
+			if g.norm(want.ptypes[k]) != g.norm(m.ptypes[k]) {
+				return false
+			}
+			k = k + 1
+		}
+	}
+	return true
+}
+
 fn (g G) method_index(owner string, name string) int {
+	ow := g.norm(owner)
 	mut i := 0
 	for i < g.methods.len {
-		if g.methods[i].owner == owner && g.methods[i].name == name {
+		if g.methods[i].name == name && g.norm(g.methods[i].owner) == ow {
 			return i
 		}
 		i = i + 1
@@ -355,6 +652,36 @@ fn (g G) fn_ptypes(name string) []string {
 	mut out := []string{}
 	for t in g.funcs[idx].ptypes {
 		out << g.norm(t)
+	}
+	return out
+}
+
+fn (g G) mret_parts(t string) []string {
+	parts, ok := vparse.multi_return_types(t)
+	if !ok {
+		return []string{}
+	}
+	return parts
+}
+
+fn (g G) out_param_defs(ret string) []string {
+	mut out := []string{}
+	parts := g.mret_parts(g.norm(ret))
+	mut i := 0
+	for i < parts.len {
+		out << ('Value *r' + str(i))
+		i = i + 1
+	}
+	return out
+}
+
+fn (g G) out_param_types(ret string) []string {
+	mut out := []string{}
+	parts := g.mret_parts(g.norm(ret))
+	mut i := 0
+	for i < parts.len {
+		out << 'Value *'
+		i = i + 1
 	}
 	return out
 }
@@ -532,15 +859,15 @@ fn subst_body(body []vparse.Node, b vtypes.Binds) []vparse.Node {
 }
 
 // select_ctif 展开 `$if T is Type`：命中取 then，否则取 else（可嵌套）。
-fn select_ctif(body []vparse.Node, b vtypes.Binds) []vparse.Node {
+fn (mut g G) select_ctif(body []vparse.Node, b vtypes.Binds) []vparse.Node {
 	mut out := []vparse.Node{}
 	for st in body {
 		if st.tag == 'ctif' && st.kids.len >= 3 {
 			param := st.kids[0].text
-			want := vtypes.subst(st.kids[1].text, b)
-			got := b.get(param)
+			want := g.norm(vtypes.subst(st.kids[1].text, b))
+			got := g.norm(b.get(param))
 			mut chosen := []vparse.Node{}
-			if want == got {
+			if g.ctif_hit(want, got) {
 				for it in st.kids[2].kids {
 					chosen << it
 				}
@@ -554,19 +881,30 @@ fn select_ctif(body []vparse.Node, b vtypes.Binds) []vparse.Node {
 					}
 				}
 			}
-			inner := select_ctif(chosen, b)
+			inner := g.select_ctif(chosen, b)
 			for it in inner {
 				out << it
 			}
 			continue
 		}
-		out << ctif_nested(st, b)
+		out << g.ctif_nested(st, b)
 	}
 	return out
 }
 
+// ctif_hit 判断 `$if T is want` 在 got 上是否命中（接口按实现关系匹配）。
+fn (mut g G) ctif_hit(want string, got string) bool {
+	if want == got {
+		return true
+	}
+	if g.iface_known(want) && g.struct_known(got) {
+		return g.implements_iface(got, want)
+	}
+	return false
+}
+
 // ctif_nested 处理语句内部的 ctif（block/if/for/forin/matchstmt）。
-fn ctif_nested(st vparse.Node, b vtypes.Binds) vparse.Node {
+fn (mut g G) ctif_nested(st vparse.Node, b vtypes.Binds) vparse.Node {
 	if st.kids.len == 0 {
 		return st
 	}
@@ -575,17 +913,17 @@ fn ctif_nested(st vparse.Node, b vtypes.Binds) vparse.Node {
 	for i < st.kids.len {
 		k := st.kids[i]
 		if st.tag == 'block' && i == 0 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
 		} else if st.tag == 'if' && i == 1 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
 		} else if st.tag == 'if' && i == 2 && k.tag != 'nil' {
-			kids << ctif_nested(k, b)
+			kids << g.ctif_nested(k, b)
 		} else if st.tag == 'for' && i == 3 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
 		} else if st.tag == 'forin' && i == 2 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
 		} else {
-			kids << ctif_nested(k, b)
+			kids << g.ctif_nested(k, b)
 		}
 		i = i + 1
 	}
@@ -671,7 +1009,7 @@ fn (mut g G) expand_gmethods(base string, mangled string, decl vparse.GStruct, a
 				ptypes << g.norm(vtypes.subst(t, binds))
 			}
 			ret := g.norm(vtypes.subst(m.ret, binds))
-			body := select_ctif(subst_body(m.body, binds), binds)
+			body := g.select_ctif(subst_body(m.body, binds), binds)
 			g.methods << vparse.MethodDecl{
 				owner: mangled
 				name: m.name
@@ -714,7 +1052,7 @@ fn (mut g G) inst_generic_fn(name string, targs []string) string {
 		ptypes << g.inst_type(vtypes.subst(t, binds))
 	}
 	ret := g.inst_type(vtypes.subst(decl.ret, binds))
-	body := select_ctif(subst_body(decl.body, binds), binds)
+	body := g.select_ctif(subst_body(decl.body, binds), binds)
 	g.funcs << vparse.FnDecl{
 		name: mangled
 		public: true
@@ -961,6 +1299,10 @@ fn (mut g G) field_tag(ftype string) int {
 	if t.len > 3 && t[0] == 'm' && t[1] == 'a' && t[2] == 'p' {
 		return 4
 	}
+	_, _, fok := vparse.fn_type_parts(t)
+	if fok {
+		return t_fn
+	}
 	tag := type_tag(t)
 	if tag != -3 {
 		return tag
@@ -977,7 +1319,7 @@ fn (mut g G) field_tag(ftype string) int {
 
 fn (mut g G) zero_for(ftype string) string {
 	t := g.norm(ftype)
-	if g.sum_known(t) {
+	if g.sum_known(t) || g.iface_known(t) {
 		return 'v_void()'
 	}
 	if t != '' && (t[0] == '?' || t[0] == '!') {
@@ -1044,6 +1386,9 @@ fn (mut g G) type_of(node vparse.Node) string {
 	if tag == 'zeroopt' {
 		return '?' + lit_text(node.kids[0])
 	}
+	if tag == 'zeroiface' {
+		return g.norm(lit_text(node.kids[0]))
+	}
 	if tag == 'none' {
 		return 'none'
 	}
@@ -1062,9 +1407,20 @@ fn (mut g G) type_of(node vparse.Node) string {
 			return own
 		}
 		if g.fn_known(name) {
-			return 'fn'
+			return vparse.fn_type_text(g.fn_ptypes(name), g.fn_ret(name))
 		}
 		return ''
+	}
+	if tag == 'lambda' {
+		mut ps := []string{}
+		for p in node.kids[1].kids {
+			mut pt := ''
+			if p.kids.len > 0 {
+				pt = lit_text(p.kids[0])
+			}
+			ps << pt
+		}
+		return vparse.fn_type_text(ps, lit_text(node.kids[2]))
 	}
 	if tag == 'enumval' {
 		return g.norm(node.kids[0].text)
@@ -1083,6 +1439,62 @@ fn (mut g G) type_of(node vparse.Node) string {
 	}
 	if tag == 'as' {
 		return g.norm(node.kids[1].text)
+	}
+	if tag == 'call' {
+		callee := node.kids[0]
+		if callee.tag != 'lit' {
+			_, fr, ok := vparse.fn_type_parts(g.norm(g.type_of(callee)))
+			if ok {
+				return fr
+			}
+			return ''
+		}
+		name := lit_text(callee)
+		nn := g.norm(name)
+		if g.sum_known(nn) {
+			return nn
+		}
+		if type_tag(nn) != -3 {
+			// `int(x)`, `i64(p)`, `voidptr(n)`: the result is the named type.
+			return nn
+		}
+		mut mi := -1
+		if name in g.fn_methods {
+			mi = g.fn_methods[name]
+		}
+		if mi >= 0 && mi < g.methods.len {
+			return g.norm(g.methods[mi].ret)
+		}
+		_, fr2, ok2 := vparse.fn_type_parts(g.norm(g.var_type(name)))
+		if ok2 {
+			return fr2
+		}
+		if g.fn_known(name) {
+			return g.fn_ret(name)
+		}
+		if g.gfn_known(name) {
+			mangled := g.generic_target(name, []string{}, node.kids[1].kids)
+			if mangled != name && g.fn_known(mangled) {
+				return g.fn_ret(mangled)
+			}
+			return ''
+		}
+		if name == 'str' || name == 'string' {
+			return 'string'
+		}
+		if name == 'int' || name == 'len' {
+			return 'int'
+		}
+		if name == 'bool' {
+			return 'bool'
+		}
+		if name == 'float' || name == 'f64' {
+			return 'float'
+		}
+		if name == 'error' {
+			return 'error'
+		}
+		return ''
 	}
 	if tag == 'array' {
 		items := node.kids[0].kids
@@ -1121,13 +1533,33 @@ fn (mut g G) type_of(node vparse.Node) string {
 		parent := g.norm(g.type_of(node.kids[0]))
 		field := lit_text(node.kids[1])
 		if g.struct_known(parent) {
-			return g.field_type_of(parent, field)
+			path := g.field_path(parent, field)
+			if path.len > 0 {
+				return g.norm(g.field_path_type(parent, path))
+			}
 		}
 		return ''
 	}
 	if tag == 'methodcall' {
 		name := lit_text(node.kids[1])
+		if name == 'new' && node.kids[0].tag == 'var' {
+			// `Type.new()`: zero value of the named struct.
+			tn := g.norm(lit_text(node.kids[0]))
+			if g.struct_known(tn) {
+				if g.method_known(tn, 'new') {
+					return g.norm(g.methods[g.method_index(tn, 'new')].ret)
+				}
+				return tn
+			}
+		}
 		parent := g.norm(g.type_of(node.kids[0]))
+		if g.iface_known(parent) {
+			imi := g.iface_method_index(parent, name)
+			if imi >= 0 {
+				return g.norm(g.ifaces[g.iface_index(parent)].methods[imi].ret)
+			}
+			return ''
+		}
 		if g.method_known(parent, name) {
 			return g.norm(g.methods[g.method_index(parent, name)].ret)
 		}
@@ -1164,6 +1596,10 @@ fn (mut g G) type_of(node vparse.Node) string {
 			}
 			ftype := g.field_type_of(parent, name)
 			if ftype != '' {
+				_, rt, fok := vparse.fn_type_parts(g.norm(ftype))
+				if fok {
+					return rt
+				}
 				return ''
 			}
 		}
@@ -1172,6 +1608,10 @@ fn (mut g G) type_of(node vparse.Node) string {
 	if tag == 'call' {
 		callee := node.kids[0]
 		if callee.tag != 'lit' {
+			_, rt, ok := vparse.fn_type_parts(g.norm(g.type_of(callee)))
+			if ok {
+				return rt
+			}
 			return ''
 		}
 		name := callee.text
@@ -1180,6 +1620,10 @@ fn (mut g G) type_of(node vparse.Node) string {
 		}
 		if type_tag(name) != -3 || name == 'voidptr' {
 			return g.norm(name)
+		}
+		_, vrt, vok := vparse.fn_type_parts(g.norm(g.var_type(name)))
+		if vok {
+			return vrt
 		}
 		if g.gfn_known(name) {
 			mang := g.generic_target(name, []string{}, node.kids[1].kids)
@@ -1283,8 +1727,13 @@ fn (mut g G) type_of(node vparse.Node) string {
 }
 
 fn (g G) array_elem(t string) string {
-	if t.len > 1 && t[0] == '[' && t[1] == ']' {
-		return vparse.segfrom(t, 2)
+	tt := g.norm(t)
+	if tt.len > 1 && tt[0] == '[' && tt[1] == ']' {
+		return vparse.segfrom(tt, 2)
+	}
+	_, elem, ok := vparse.fixed_array_parts(tt)
+	if ok {
+		return elem
 	}
 	return ''
 }
@@ -1329,35 +1778,193 @@ fn string_method_ret(name string) string {
 	return ''
 }
 
+// ------------------------------------------------------------ embed paths
+
+// Field path from `parent` to `field`, walking embedded structs. An empty
+// result means the field does not exist (or the path was ambiguous).
+fn (mut g G) field_path_d(parent string, field string, seen []string) []string {
+	fields := g.struct_fields(parent)
+	mut i := 0
+	for i < fields.len {
+		if fields[i].name == field {
+			return [field]
+		}
+		i = i + 1
+	}
+	if vparse.name_in(seen, parent) {
+		return []string{}
+	}
+	mut seen2 := []string{}
+	for s in seen {
+		seen2 << s
+	}
+	seen2 << parent
+	mut matches := [][]string{}
+	i = 0
+	for i < fields.len {
+		f := fields[i]
+		if f.embed {
+			ft := g.norm(f.typ)
+			if g.struct_known(ft) {
+				sub := g.field_path_d(ft, field, seen2)
+				if sub.len > 0 {
+					mut p := []string{}
+					p << f.name
+					for s in sub {
+						p << s
+					}
+					matches << p
+				}
+			}
+		}
+		i = i + 1
+	}
+	if matches.len > 1 {
+		g.fail('ambiguous field ' + field + ' on ' + parent)
+	}
+	if matches.len == 1 {
+		return matches[0]
+	}
+	return []string{}
+}
+
+fn (mut g G) field_path(parent string, field string) []string {
+	return g.field_path_d(parent, field, []string{})
+}
+
+// Method index reachable through embedded fields, plus the field path to walk.
+// The subset has no multi-return methods, so the index rides in `last_method`.
+fn (mut g G) method_path_d(parent string, name string, seen []string) []string {
+	g.last_method = g.method_index(parent, name)
+	if g.last_method >= 0 {
+		return []string{}
+	}
+	if vparse.name_in(seen, parent) {
+		return []string{}
+	}
+	mut seen2 := []string{}
+	for s in seen {
+		seen2 << s
+	}
+	seen2 << parent
+	fields := g.struct_fields(parent)
+	mut matches := [][]string{}
+	mut found := -1
+	mut i := 0
+	for i < fields.len {
+		f := fields[i]
+		if f.embed {
+			ft := g.norm(f.typ)
+			if g.struct_known(ft) {
+				sub := g.method_path_d(ft, name, seen2)
+				if g.last_method >= 0 {
+					mut p := []string{}
+					p << f.name
+					for s in sub {
+						p << s
+					}
+					matches << p
+					found = g.last_method
+				}
+			}
+		}
+		i = i + 1
+	}
+	if matches.len > 1 {
+		g.fail('ambiguous method ' + name + ' on ' + parent)
+	}
+	if matches.len == 1 {
+		g.last_method = found
+		return matches[0]
+	}
+	g.last_method = -1
+	return []string{}
+}
+
+fn (mut g G) method_path(parent string, name string) []string {
+	return g.method_path_d(parent, name, []string{})
+}
+
+// Declared type at the end of a field path.
+fn (g G) field_path_type(parent string, path []string) string {
+	mut cur := parent
+	mut ftype := ''
+	for fname in path {
+		ftype = g.field_type_of(cur, fname)
+		if ftype == '' {
+			return ''
+		}
+		cur = ftype
+	}
+	return ftype
+}
+
+fn (mut g G) field_get_path(base string, parent string, path []string) string {
+	mut cur := base
+	mut cur_type := parent
+	for fname in path {
+		ftype := g.field_type_of(cur_type, fname)
+		if ftype == '' {
+			g.fail('unknown field ' + fname + ' on ' + cur_type)
+		}
+		sid := g.struct_index(cur_type)
+		cur = 'v_cast(((S_' + str(sid) + ' *)(' + cur + ').u.p)->f_' + fname + ', ' + str(g.field_tag(ftype)) + ')'
+		cur_type = ftype
+	}
+	return cur
+}
+
+fn (g G) field_lvalue_path(base string, parent string, path []string) string {
+	mut cur_type := parent
+	mut ptr := '((S_' + str(g.struct_index(parent)) + ' *)(' + base + ').u.p)'
+	mut idx := 0
+	for fname in path {
+		ftype := g.field_type_of(cur_type, fname)
+		if ftype == '' {
+			return ptr
+		}
+		if idx == path.len - 1 {
+			return ptr + '->f_' + fname
+		}
+		ptr = '((S_' + str(g.struct_index(ftype)) + ' *)(' + ptr + '->f_' + fname + ').u.p)'
+		cur_type = ftype
+		idx = idx + 1
+	}
+	return ptr
+}
+
 fn (mut g G) field_get(node vparse.Node) string {
 	parent := g.norm(g.type_of(node.kids[0]))
 	if !g.struct_known(parent) {
 		g.fail('field ' + lit_text(node.kids[1]) + ' on unknown type ' + parent)
 	}
 	field := lit_text(node.kids[1])
-	ftype := g.field_type_of(parent, field)
-	if ftype == '' {
-		m := g.method_index(parent, field)
-		if m >= 0 {
-			meth := g.methods[m]
-			if meth.mutable {
-				g.fail('method value ' + field + ' on ' + parent)
-			}
-			mut recv := g.expr(node.kids[0])
-			if !meth.pointer {
-				recv = 'v_copy_' + str(g.struct_index(parent)) + '(' + recv + ')'
-			}
-			return 'v_fn_new(' + g.c_bind(meth) + ', ' + recv + ')'
-		}
-		g.fail('unknown field ' + field + ' on ' + parent)
+	path := g.field_path(parent, field)
+	if path.len > 0 {
+		return g.field_get_path(g.expr(node.kids[0]), parent, path)
 	}
-	sid := g.struct_index(parent)
-	return 'v_cast(((S_' + str(sid) + ' *)(' + g.expr(node.kids[0]) + ').u.p)->f_' + field + ', ' + str(g.field_tag(ftype)) + ')'
+	m := g.method_index(parent, field)
+	if m >= 0 {
+		meth := g.methods[m]
+		if meth.mutable {
+			g.fail('method value ' + field + ' on ' + parent)
+		}
+		mut recv := g.expr(node.kids[0])
+		if !meth.pointer {
+			recv = 'v_copy_' + str(g.struct_index(g.norm(meth.owner))) + '(' + recv + ')'
+		}
+		return 'v_fn_new(' + g.c_bind(meth) + ', ' + recv + ')'
+	}
+	g.fail('unknown field ' + field + ' on ' + parent)
+	return ''
 }
 
-fn (g G) field_lvalue(base string, parent string, field string) string {
-	sid := g.struct_index(parent)
-	return '((S_' + str(sid) + ' *)(' + base + ').u.p)->f_' + field
+fn (mut g G) field_lvalue(base string, parent string, field string) string {
+	path := g.field_path(parent, field)
+	if path.len == 0 {
+		return ''
+	}
+	return g.field_lvalue_path(base, parent, path)
 }
 
 fn (mut g G) struct_lit(node vparse.Node) string {
@@ -1477,7 +2084,7 @@ fn (mut g G) method_call(node vparse.Node) string {
 	name := lit_text(node.kids[1])
 	args_nodes := node.kids[2].kids
 	if name == 'new' && receiver.tag == 'var' {
-		type_name := lit_text(receiver)
+		type_name := g.norm(lit_text(receiver))
 		if g.struct_known(type_name) {
 			sid := g.struct_index(type_name)
 			if g.method_known(type_name, name) {
@@ -1494,12 +2101,35 @@ fn (mut g G) method_call(node vparse.Node) string {
 		}
 	}
 	rtype := g.norm(g.type_of(receiver))
-	if g.method_known(rtype, name) {
-		m := g.methods[g.method_index(rtype, name)]
+	if g.iface_known(rtype) {
+		imi := g.iface_method_index(rtype, name)
+		if imi < 0 {
+			g.fail('interface method ' + name + ' on ' + rtype)
+		}
+		want := g.ifaces[g.iface_index(rtype)].methods[imi]
+		mut vals := []string{}
+		vals << g.expr(receiver)
+		mut k := 0
+		for k < args_nodes.len {
+			mut wt := ''
+			if k < want.ptypes.len {
+				wt = want.ptypes[k]
+			}
+			vals << g.value_for(wt, args_nodes[k])
+			k = k + 1
+		}
+		return g.iface_c_name(rtype, name) + '(' + vparse.join_str(vals, ', ') + ')'
+	}
+	mpath := g.method_path(rtype, name)
+	if g.last_method >= 0 {
+		m := g.methods[g.last_method]
 		args := g.method_args(m, args_nodes)
 		mut recv := g.expr(receiver)
+		if mpath.len > 0 {
+			recv = g.field_get_path(recv, rtype, mpath)
+		}
 		if !m.mutable && !m.pointer {
-			sid := g.struct_index(m.owner)
+			sid := g.struct_index(g.norm(m.owner))
 			recv = 'v_copy_' + str(sid) + '(' + recv + ')'
 		}
 		return g.c_method(m) + '(' + vparse.join_str(prepend(recv, args), ', ') + ')'
@@ -1553,6 +2183,30 @@ fn (mut g G) method_call(node vparse.Node) string {
 		if name == 'del' {
 			return 'v_auto_del_' + str(sid) + '(' + g.expr(receiver) + ')'
 		}
+		if name == 'new' {
+			return '(' + g.expr(receiver) + ', v_new_' + str(sid) + '())'
+		}
+		// `h.f(x)` with a function-typed field: call the stored handle.
+		ftype := g.field_type_of(rtype, name)
+		fparams, _, fok := vparse.fn_type_parts(g.norm(ftype))
+		if fok {
+			fn_value := 'v_cast(((S_' + str(sid) + ' *)(' + g.expr(receiver) + ').u.p)->f_' + name + ', ' + str(g.field_tag(ftype)) + ')'
+			mut vals := []string{}
+			mut k := 0
+			for k < args_nodes.len {
+				mut want := ''
+				if k < fparams.len {
+					want = fparams[k]
+				}
+				vals << g.value_for(want, args_nodes[k])
+				k = k + 1
+			}
+			mut fptr := '(Value *)0'
+			if vals.len > 0 {
+				fptr = '(Value[' + str(vals.len) + ']){' + vparse.join_str(vals, ', ') + '}'
+			}
+			return 'v_fn_call(' + fn_value + ', ' + fptr + ', ' + str(vals.len) + ')'
+		}
 	}
 	if g.enum_known(rtype) {
 		if name == 'str' {
@@ -1573,12 +2227,12 @@ fn prepend(head string, items []string) []string {
 }
 
 fn (g G) c_method(m vparse.MethodDecl) string {
-	sid := g.struct_index(m.owner)
+	sid := g.struct_index(g.norm(m.owner))
 	return 'fn_m_' + str(sid) + '_' + m.name
 }
 
 fn (g G) c_bind(m vparse.MethodDecl) string {
-	sid := g.struct_index(m.owner)
+	sid := g.struct_index(g.norm(m.owner))
 	return 'v_bind_' + str(sid) + '_' + m.name
 }
 
@@ -1620,13 +2274,18 @@ fn (mut g G) field_repr(ftype string, expr string) string {
 	if g.struct_known(t) {
 		fsid := g.struct_index(t)
 		m := g.method_index(t, 'str')
-		if m >= 0 {
+		if m >= 0 && t != g.current_str_type {
 			mm := g.methods[m]
 			if !mm.mutable && mm.params.len == 0 && g.norm(mm.ret) == 'string' {
 				return 'fn_m_' + str(fsid) + '_str(' + expr + ')'
 			}
 		}
 		return 'v_auto_str_' + str(fsid) + '(' + expr + ')'
+	}
+	fparams, fret, fok := vparse.fn_type_parts(t)
+	if fok {
+		// Function values print as their signature, like official V.
+		return 'v_str(' + g.c_string(vparse.fn_type_pretty(fparams, fret)) + ')'
 	}
 	return 'v_to_str(' + expr + ')'
 }
@@ -1649,7 +2308,7 @@ fn (mut g G) program() string {
 	mut si := 0
 	for si < g.structs.len {
 		g.out << ('static Value v_new_' + str(si) + '(void);')
-		g.out << ('static Value v_make_' + str(si) + '(' + g.named_values(g.structs[si].fields.len) + ');')
+		g.out << ('static Value v_make_' + str(si) + '(' + g.proto_values(g.structs[si].fields.len) + ');')
 		si = si + 1
 	}
 	g.out << 'static Value v_cast(Value v, long long tag);'
@@ -1664,8 +2323,12 @@ fn (mut g G) program() string {
 		if f.name.starts_with('C.') {
 			continue
 		}
+		if g.mret_parts(g.fn_ret(f.name)).len > 0 {
+			continue
+		}
 		g.emit('static Value ' + g.c_fnv(f.name) + '(Value, Value *, long long);')
 	}
+	g.lambda_proto_at = g.out.len
 	for m in g.methods {
 		if !m.mutable {
 			g.emit('static Value ' + g.c_bind(m) + '(Value, Value *, long long);')
@@ -1682,6 +2345,19 @@ fn (mut g G) program() string {
 		g.method_function(m)
 	}
 	g.bound_methods_code()
+	// Lambda thunks only call already-declared functions, so their prototypes
+	// are spliced in above the bound-method adapters and the bodies go after
+	// every user body, exactly like the Python generator.
+	mut lambda_protos := []string{}
+	mut li := 0
+	for li < g.lambda_seq {
+		lambda_protos << ('static Value v_lam_' + str(li) + '(Value, Value *, long long);')
+		li = li + 1
+	}
+	g.insert_lines(g.lambda_proto_at, lambda_protos)
+	for d in g.lambda_defs {
+		g.out << d
+	}
 	g.fn_wrappers_code()
 	g.emit('int main(int argc, char **argv) {')
 	g.indent = g.indent + 1
@@ -1710,6 +2386,9 @@ fn (g G) func_sig(decl vparse.FnDecl) string {
 	for p in decl.params {
 		parts << ('Value ' + g.c_name(p))
 	}
+	for s in g.out_param_defs(decl.ret) {
+		parts << s
+	}
 	if parts.len == 0 {
 		return 'void'
 	}
@@ -1721,6 +2400,9 @@ fn (g G) proto_sig(decl vparse.FnDecl) string {
 	for p in decl.params {
 		parts << 'Value'
 	}
+	for s in g.out_param_types(decl.ret) {
+		parts << s
+	}
 	if parts.len == 0 {
 		return 'void'
 	}
@@ -1728,9 +2410,6 @@ fn (g G) proto_sig(decl vparse.FnDecl) string {
 }
 
 fn (mut g G) structs_code() {
-	if g.ifaces.len > 0 {
-		g.fail('interfaces')
-	}
 	// C struct definitions
 	mut i := 0
 	for i < g.structs.len {
@@ -1810,6 +2489,7 @@ fn (mut g G) structs_code() {
 		}
 		i = i + 1
 	}
+	g.interfaces_code()
 	g.generated_methods_code()
 	g.struct_str_dispatch_code()
 	g.enum_str_dispatch_code()
@@ -1865,9 +2545,18 @@ fn (g G) named_values(n int) string {
 	return vparse.join_str(parts, ', ')
 }
 
+// Prototype form: C89-style `()` for an empty parameter list, matching Python.
+fn (g G) proto_values(n int) string {
+	if n == 0 {
+		return ''
+	}
+	return g.named_values(n)
+}
+
 fn (g G) value_struct(name string) bool {
+	nn := g.norm(name)
 	for m in g.methods {
-		if m.owner == name && !m.mutable {
+		if g.norm(m.owner) == nn && !m.mutable {
 			return true
 		}
 	}
@@ -2123,6 +2812,8 @@ fn (mut g G) const_code() {
 fn (mut g G) function(decl vparse.FnDecl) {
 	g.defers = []vparse.Node{}
 	prev_ret := g.current
+	saved_types := copy_types(g.var_types)
+	saved_mut := copy_mut(g.var_mut)
 	g.current = decl.ret
 	mut i := 0
 	for p in decl.params {
@@ -2148,12 +2839,68 @@ fn (mut g G) function(decl vparse.FnDecl) {
 	g.indent = g.indent - 1
 	g.emit('}')
 	g.current = prev_ret
+	g.var_types = saved_types
+	g.var_mut = saved_mut
+}
+
+// Tag-dispatched method tables: every interface call becomes a switch on the
+// dynamic struct tag, exactly like the Python generator.
+fn (mut g G) interfaces_code() {
+	for iface in g.ifaces {
+		for want in iface.methods {
+			mut sig := []string{}
+			sig << 'Value recv'
+			mut k := 0
+			for k < want.params.len {
+				sig << ('Value a' + str(k))
+				k = k + 1
+			}
+			fname := g.iface_c_name(iface.name, want.name)
+			g.emit('static Value ' + fname + '(' + vparse.join_str(sig, ', ') + ') {')
+			g.indent = g.indent + 1
+			g.emit('switch (recv.tag) {')
+			g.indent = g.indent + 1
+			mut si := 0
+			for si < g.structs.len {
+				sname := g.structs[si].name
+				if g.implements_iface(sname, iface.name) {
+					mut cargs := []string{}
+					mut j := 0
+					for j < want.params.len {
+						cargs << ('a' + str(j))
+						j = j + 1
+					}
+					recv := 'v_copy_' + str(si) + '(recv)'
+					cm := g.methods[g.method_index(sname, want.name)]
+					call := g.c_method(cm) + '(' + vparse.join_str(prepend(recv, cargs), ', ') + ')'
+					g.emit('case ' + str(t_obj + si) + ': return ' + call + ';')
+				}
+				si = si + 1
+			}
+			g.emit('default:')
+			g.indent = g.indent + 1
+			g.emit('v_die(VMSG_IFACE_DISPATCH);')
+			g.emit('return v_void();')
+			g.indent = g.indent - 1
+			g.indent = g.indent - 1
+			g.emit('}')
+			g.indent = g.indent - 1
+			g.emit('}')
+		}
+	}
 }
 
 fn (mut g G) method_function(m vparse.MethodDecl) {
 	g.defers = []vparse.Node{}
 	prev := g.current
+	saved_str := g.current_str_type
+	saved_types := copy_types(g.var_types)
+	saved_mut := copy_mut(g.var_mut)
 	g.current = m.ret
+	if m.name == 'str' {
+		// A `.str()` body must not call itself; fall back to the auto formatter.
+		g.current_str_type = g.norm(m.owner)
+	}
 	g.declare(m.recv, m.mutable, m.owner)
 	mut i := 0
 	for p in m.params {
@@ -2185,6 +2932,9 @@ fn (mut g G) method_function(m vparse.MethodDecl) {
 	g.indent = g.indent - 1
 	g.emit('}')
 	g.current = prev
+	g.current_str_type = saved_str
+	g.var_types = saved_types
+	g.var_mut = saved_mut
 }
 
 fn (mut g G) bound_methods_code() {
@@ -2215,6 +2965,9 @@ fn (mut g G) bound_methods_code() {
 fn (mut g G) fn_wrappers_code() {
 	for f in g.funcs {
 		if f.name.starts_with('C.') {
+			continue
+		}
+		if g.mret_parts(g.fn_ret(f.name)).len > 0 {
 			continue
 		}
 		g.emit('static Value ' + g.c_fnv(f.name) + '(Value recv, Value *args, long long argc) {')
@@ -2325,7 +3078,11 @@ fn (mut g G) ffi_function(f vparse.FnDecl) {
 		plist = 'void'
 	}
 	g.emit('extern ' + ret + ' ' + cname + '(' + plist + ');')
-	g.emit('Value ' + g.c_func(f.name) + '(' + g.named_values(f.params.len) + ') {')
+	mut fparams_sig := g.named_values(f.params.len)
+	if fparams_sig == '' {
+		fparams_sig = 'void'
+	}
+	g.emit('Value ' + g.c_func(f.name) + '(' + fparams_sig + ') {')
 	g.indent = g.indent + 1
 	mut args := []string{}
 	mut i := 0
@@ -2361,6 +3118,9 @@ fn (mut g G) ffi_function(f vparse.FnDecl) {
 // ---------------------------------------------------------------- expr
 
 fn (mut g G) expr(node vparse.Node) string {
+	if node.tag == 'lambda' {
+		return g.lambda_value(node)
+	}
 	if node.tag == 'int' {
 		return 'v_int(' + str(int_payload(node)) + ')'
 	}
@@ -2375,6 +3135,12 @@ fn (mut g G) expr(node vparse.Node) string {
 		return 'v_str(' + g.c_string(lit_text(node)) + ')'
 	}
 	if node.tag == 'voidzero' {
+		return 'v_void()'
+	}
+	if node.tag == 'fnzero' {
+		return 'v_fn_zero()'
+	}
+	if node.tag == 'zeroiface' {
 		return 'v_void()'
 	}
 	if node.tag == 'zero' {
@@ -2613,6 +3379,29 @@ fn (mut g G) expr(node vparse.Node) string {
 		}
 		g.fail('unary operator ' + op)
 	}
+	if node.tag == 'unsafe' {
+		g.uid = g.uid + 1
+		tmp := 'v_unsafe_' + str(g.uid)
+		g.emit('Value ' + tmp + ' = v_void();')
+		g.emit('{')
+		g.indent = g.indent + 1
+		g.push_scope()
+		body := node.kids[0].kids
+		mut i := 0
+		for i < body.len {
+			item := body[i]
+			if i == body.len - 1 && item.tag == 'expr' {
+				g.emit(tmp + ' = ' + g.expr(item.kids[0]) + ';')
+			} else {
+				g.stmt(item)
+			}
+			i = i + 1
+		}
+		g.pop_scope()
+		g.indent = g.indent - 1
+		g.emit('}')
+		return tmp
+	}
 	if node.tag == 'len' {
 		return 'v_len(' + g.expr(node.kids[0]) + ')'
 	}
@@ -2738,7 +3527,7 @@ fn (mut g G) call_expr(node vparse.Node) string {
 		for a in args_node.kids {
 			vals << g.expr(a)
 		}
-		mut ptr := '(Value[]){}'
+		mut ptr := '(Value *)0'
 		if vals.len > 0 {
 			ptr = '(Value[' + str(vals.len) + ']){' + vparse.join_str(vals, ', ') + '}'
 		}
@@ -2771,7 +3560,7 @@ fn (mut g G) call_expr(node vparse.Node) string {
 		for a in args_node.kids {
 			vals << g.expr(a)
 		}
-		mut fptr := '(Value[]){}'
+		mut fptr := '(Value *)0'
 		if vals.len > 0 {
 			fptr = '(Value[' + str(vals.len) + ']){' + vparse.join_str(vals, ', ') + '}'
 		}
@@ -2787,7 +3576,7 @@ fn (mut g G) call_expr(node vparse.Node) string {
 		return 'v_bool(v_truth(' + g.expr(args_node.kids[0]) + '))'
 	}
 	if name == 'str' || name == 'string' {
-		return 'v_to_str(' + g.expr(args_node.kids[0]) + ')'
+		return g.string_arg(args_node.kids[0])
 	}
 	if name == 'exit' {
 		return 'v_exit(' + g.expr(args_node.kids[0]) + ')'
@@ -2808,13 +3597,13 @@ fn (mut g G) call_expr(node vparse.Node) string {
 		return 'v_chr(' + g.expr(args_node.kids[0]) + ')'
 	}
 	if name == 'read_file' {
-		return 'v_read_file(' + g.expr(args_node.kids[0]) + ')'
+		return 'v_read_file(' + g.value_for('string', args_node.kids[0]) + ')'
 	}
 	if name == 'write_file' {
-		return 'v_write_file(' + g.expr(args_node.kids[0]) + ', ' + g.expr(args_node.kids[1]) + ', 0)'
+		return 'v_write_file(' + g.value_for('string', args_node.kids[0]) + ', ' + g.value_for('string', args_node.kids[1]) + ', 0)'
 	}
 	if name == 'append_file' {
-		return 'v_write_file(' + g.expr(args_node.kids[0]) + ', ' + g.expr(args_node.kids[1]) + ', 1)'
+		return 'v_write_file(' + g.value_for('string', args_node.kids[0]) + ', ' + g.value_for('string', args_node.kids[1]) + ', 1)'
 	}
 	if g.gfn_known(name) {
 		mang := g.generic_target(name, []string{}, args_node.kids)
@@ -2890,12 +3679,49 @@ fn (mut g G) call_args(decl vparse.FnDecl, nodes []vparse.Node) []string {
 	return args
 }
 
+fn (mut g G) mret_call(node vparse.Node, outs []string) string {
+	name := lit_text(node.kids[0])
+	mut args := []string{}
+	if g.fn_known(name) {
+		decl := g.funcs[g.fn_index(name)]
+		args = g.call_args(decl, node.kids[1].kids)
+	} else {
+		for a in node.kids[1].kids {
+			args << g.expr(a)
+		}
+	}
+	for s in outs {
+		args << ('&' + s)
+	}
+	return g.c_func(name) + '(' + vparse.join_str(args, ', ') + ')'
+}
+
 fn (mut g G) print_arg(node vparse.Node) string {
 	ftype := g.type_of(node)
-	if g.struct_known(ftype) {
+	if g.struct_known(ftype) || g.sum_known(g.norm(ftype)) {
 		return g.field_repr(ftype, g.expr(node))
 	}
+	ps, rt, ok := vparse.fn_type_parts(g.norm(ftype))
+	if ok {
+		// Function values print as their signature, like official V.
+		return 'v_str(' + g.c_string(vparse.fn_type_pretty(ps, rt)) + ')'
+	}
 	return g.expr(node)
+}
+
+// `str(x)` / implicit string conversion: structs and sum values go through the
+// same explicit-or-auto `.str()` selection as printing.
+fn (mut g G) string_arg(node vparse.Node) string {
+	ftype := g.type_of(node)
+	expr := g.expr(node)
+	if g.struct_known(ftype) || g.sum_known(g.norm(ftype)) {
+		return g.field_repr(ftype, expr)
+	}
+	ps, rt, ok := vparse.fn_type_parts(g.norm(ftype))
+	if ok {
+		return 'v_str(' + g.c_string(vparse.fn_type_pretty(ps, rt)) + ')'
+	}
+	return 'v_to_str(' + expr + ')'
 }
 
 // ---------------------------------------------------------------- stmts
@@ -2921,6 +3747,46 @@ fn (mut g G) return_value(node vparse.Node) string {
 	return 'v_opt_ok(' + g.value_for(vparse.segfrom(ret, 1), node) + ')'
 }
 
+fn (mut g G) mret_stmt(node vparse.Node) {
+	call := node.kids[1]
+	mut parts := []string{}
+	if call.tag == 'call' && call.kids[0].tag == 'lit' {
+		parts = g.mret_parts(g.fn_ret(call.kids[0].text))
+	}
+	if parts.len == 0 {
+		g.fail('statement ' + node.tag)
+	}
+	mut names := []string{}
+	for k in node.kids[0].kids {
+		names << lit_text(k)
+	}
+	if names.len != parts.len {
+		g.fail('statement ' + node.tag)
+	}
+	mut outs := []string{}
+	mut i := 0
+	for i < parts.len {
+		g.uid = g.uid + 1
+		tmp := 'v_mr_' + str(g.uid)
+		g.emit('Value ' + tmp + ' = v_void();')
+		outs << tmp
+		i = i + 1
+	}
+	g.emit(g.mret_call(call, outs) + ';')
+	i = 0
+	for i < names.len {
+		if names[i] != '_' {
+			if node.tag == 'mvardecl' {
+				g.declare(names[i], false, parts[i])
+				g.emit('Value ' + g.c_name(names[i]) + ' = ' + outs[i] + ';')
+			} else {
+				g.emit(g.c_name(names[i]) + ' = ' + outs[i] + ';')
+			}
+		}
+		i = i + 1
+	}
+}
+
 fn (mut g G) stmt(node vparse.Node) {
 	if node.tag == 'set' {
 		g.set_stmt(node.kids[0], node.kids[1])
@@ -2938,6 +3804,10 @@ fn (mut g G) stmt(node vparse.Node) {
 		g.emit(g.expr(node.kids[0]) + ';')
 		return
 	}
+	if node.tag == 'mvardecl' || node.tag == 'massign' {
+		g.mret_stmt(node)
+		return
+	}
 	if node.tag == 'vardecl' {
 		name := lit_text(node.kids[0])
 		mutable := lit_text(node.kids[2]) == 'true'
@@ -2949,6 +3819,16 @@ fn (mut g G) stmt(node vparse.Node) {
 			}
 		}
 		g.declare(name, mutable, stype)
+		// `sum := p.sum` keeps the method signature around so `sum()` can be
+		// typed exactly like the Python generator does.
+		val := node.kids[1]
+		if val.tag == 'field' {
+			owner := g.norm(g.type_of(val.kids[0]))
+			fname := lit_text(val.kids[1])
+			if g.struct_known(owner) && g.method_known(owner, fname) {
+				g.fn_methods[name] = g.method_index(owner, fname)
+			}
+		}
 		g.emit('Value ' + g.c_name(name) + ' = ' + g.value_for(stype, node.kids[1]) + ';')
 		return
 	}
@@ -2956,6 +3836,14 @@ fn (mut g G) stmt(node vparse.Node) {
 		if node.kids.len == 0 {
 			g.emit('return v_void();')
 			return
+		}
+		parts := g.mret_parts(g.norm(g.current))
+		if parts.len > 0 {
+			g.emit_mret_return(node.kids[0], parts)
+			return
+		}
+		if node.kids[0].tag == 'mtuple' {
+			g.fail('expression mtuple')
 		}
 		if node.kids[0].tag == 'nil' {
 			if g.defers.len > 0 {
@@ -3052,6 +3940,14 @@ fn (mut g G) stmt(node vparse.Node) {
 		g.emit('goto ' + g.loop_cont[g.loop_cont.len - 1] + ';')
 		return
 	}
+	if node.tag == 'unsafe' {
+		g.emit('{')
+		g.indent = g.indent + 1
+		g.block(node.kids[0].kids)
+		g.indent = g.indent - 1
+		g.emit('}')
+		return
+	}
 	if node.tag == 'block' {
 		g.emit('{')
 		g.indent = g.indent + 1
@@ -3080,13 +3976,14 @@ fn (mut g G) set_stmt(target vparse.Node, value vparse.Node) {
 	if target.tag == 'field' {
 		parent := g.norm(g.type_of(target.kids[0]))
 		field := lit_text(target.kids[1])
-		ftype := g.field_type_of(parent, field)
+		path := g.field_path(parent, field)
+		ftype := g.field_path_type(parent, path)
 		if ftype == '' {
 			g.fail('assign unknown field ' + field)
 		}
 		tag := g.field_tag(ftype)
 		val := g.value_for(ftype, value)
-		lv := g.field_lvalue(g.expr(target.kids[0]), parent, field)
+		lv := g.field_lvalue_path(g.expr(target.kids[0]), parent, path)
 		g.emit(lv + ' = v_cast(' + val + ', ' + str(tag) + ');')
 		return
 	}
@@ -3399,6 +4296,32 @@ fn (mut g G) match_expr(node vparse.Node) string {
 	return temp
 }
 
+fn (mut g G) emit_mret_return(value vparse.Node, parts []string) {
+	mut items := []vparse.Node{}
+	if value.tag == 'mtuple' && value.kids.len > 0 {
+		items = value.kids[0].kids
+	}
+	if items.len != parts.len {
+		g.fail('expression mtuple')
+	}
+	mut outs := []string{}
+	mut i := 0
+	for i < parts.len {
+		g.uid = g.uid + 1
+		tmp := 'v_rv_' + str(g.uid)
+		g.emit('Value ' + tmp + ' = ' + g.value_for(parts[i], items[i]) + ';')
+		outs << tmp
+		i = i + 1
+	}
+	g.emit_defers()
+	i = 0
+	for i < outs.len {
+		g.emit('*r' + str(i) + ' = ' + outs[i] + ';')
+		i = i + 1
+	}
+	g.emit('return v_void();')
+}
+
 fn (mut g G) emit_defers() {
 	mut i := g.defers.len
 	for i > 0 {
@@ -3586,6 +4509,7 @@ fn main() {
 		consts_n: p.consts_n
 		consts_v: p.consts_v
 		labels: map[string]string{}
+		fn_methods: map[string]int{}
 		src_path: src_path
 	}
 	vmod := os.join_path(os.dir(src_path), 'v.mod')
@@ -3594,9 +4518,6 @@ fn main() {
 		if prog.bad {
 			eprintln('codegen: ' + prog.err)
 			exit(3)
-		}
-		if prog.ifaces.len > 0 {
-			g.fail('interfaces')
 		}
 		g = G{
 			includes: prog.includes
@@ -3615,11 +4536,9 @@ fn main() {
 			consts_n: prog.consts_n
 			consts_v: prog.consts_v
 			labels: map[string]string{}
+			fn_methods: map[string]int{}
 			src_path: src_path
 		}
-	}
-	if p.ifaces.len > 0 {
-		g.fail('interfaces')
 	}
 	text := g.program()
 	os.write_file(out_path, text)

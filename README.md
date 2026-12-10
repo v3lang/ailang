@@ -459,8 +459,9 @@ Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子�
 对拍 Python 版，全仓库 393 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
 `selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 393 个文件里
 368 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
-重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，152 个文件一致、0 差异，
-未覆盖的构造（lambda、interface、多返回值）以退出码 4 显式报告（`make test-cgen`）。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
+重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，179 个文件全部一致、0 差异、
+0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
+产物完全相同，即 V 版生成器已能生成自己。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。
 限制（无 GC、模块仅 C/TCC 首版、无同名重载、接口方法仅值接收者、方法值仅支持非 `mut` 接收者、
 结构体不支持 `==` 比较需逐字段比较）和 P2 对齐见 [docs/tcc-backend.md](docs/tcc-backend.md)。

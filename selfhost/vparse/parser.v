@@ -245,6 +245,14 @@ pub fn split_map_type(t string) (string, string, bool) {
 	return '', '', false
 }
 
+pub fn fn_type_pretty(params []string, ret string) string {
+	text := 'fn (' + join_str(params, ', ') + ')'
+	if ret == '' {
+		return text
+	}
+	return text + ' ' + ret
+}
+
 pub fn fn_type_text(params []string, ret string) string {
 	return 'fn(' + join_str(params, ',') + ')' + ret
 }
@@ -304,21 +312,62 @@ pub fn is_fn_type(t string) bool {
 	return ok
 }
 
+pub fn multi_return_types(t string) ([]string, bool) {
+	if t.len < 3 {
+		return []string{}, false
+	}
+	if t[0] != '(' || t[t.len - 1] != ')' {
+		return []string{}, false
+	}
+	mut parts := []string{}
+	mut depth := 0
+	mut start := 1
+	mut last := t.len - 1
+	mut i := 1
+	for i < last {
+		ch := t[i]
+		if ch == '[' || ch == '(' {
+			depth = depth + 1
+		} else if ch == ']' || ch == ')' {
+			depth = depth - 1
+		} else if ch == ',' && depth == 0 {
+			parts << segstr(t, start, i).trim_space()
+			start = i + 1
+		}
+		i++
+	}
+	parts << segstr(t, start, last).trim_space()
+	if parts.len < 2 {
+		return []string{}, false
+	}
+	for p in parts {
+		if p == '' {
+			return []string{}, false
+		}
+	}
+	return parts, true
+}
+
 pub fn multi_return_text(parts []string) string {
 	return '(' + join_str(parts, ', ') + ')'
 }
 
 pub fn join_str(items []string, sep string) string {
-	mut out := ''
-	mut k := 0
-	for k < items.len {
-		if k > 0 {
-			out = out + sep
-		}
-		out = out + items[k]
-		k++
+	if items.len == 0 {
+		return ''
 	}
-	return out
+	return join_range(items, sep, 0, items.len)
+}
+
+// Joining is split down the middle instead of appending in a loop: the
+// runtime has no GC, so a line-at-a-time accumulation over tens of thousands
+// of items allocates quadratically and runs out of memory on codegen.v.
+fn join_range(items []string, sep string, lo int, hi int) string {
+	if hi - lo == 1 {
+		return items[lo]
+	}
+	mid := lo + (hi - lo) / 2
+	return join_range(items, sep, lo, mid) + sep + join_range(items, sep, mid, hi)
 }
 
 pub fn is_type_name_char(c string) bool {

@@ -1232,7 +1232,10 @@ class CGen:
         # Calls that fill defaults or pack a variadic list build their
         # arguments in call_args(); do not evaluate them twice here.
         adjusted = bool(self.func_defaults.get(name)) or bool(self.func_variadic.get(name))
-        args = [] if name in lazy or adjusted else [self.expr(a) for a in node[2]]
+        # Plain calls rebuild their arguments through call_args(); evaluating
+        # here as well would emit lambda thunks twice.
+        plain = name in self.funcs and name not in self.generics
+        args = [] if name in lazy or adjusted or plain else [self.expr(a) for a in node[2]]
         # Builtins whose parameters are static `string` targets format structs
         # through the same explicit-or-auto `.str()` selection.
         string_arity = {"read_file": 1, "write_file": 2, "append_file": 2}.get(name, 0)
@@ -1289,8 +1292,9 @@ class CGen:
         if fn_method is not None:
             method = self.methods[fn_method]
             args = self.args_for(method.param_types, node[2])
-            vals = ", ".join(args) if args else ""
-            return f"v_fn_call({self.c_name(name)}, (Value[]){{{vals}}}, {len(args)})"
+            vals = ", ".join(args)
+            ptr = f"(Value[{len(args)}]){{{vals}}}" if vals else "(Value *)0"
+            return f"v_fn_call({self.c_name(name)}, {ptr}, {len(args)})"
         if self.has_var(name) and fn_type_parts(
                 self.norm(self.var_types.get(name, ""))) is not None:
             vals = ", ".join(args)

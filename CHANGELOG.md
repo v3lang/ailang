@@ -123,6 +123,42 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   多返回值表达式与声明 8，以及 `fn(...)` 类型字段 2、`[3]int` 的 `sort`、
   未知字段 2、`sum`/`str`/`area` 方法各 1。
 
+- **C 代码生成对齐 F3-6：闭合最后的 unsupported**：`selfhost/codegen.v` 把剩余
+  27 个覆盖缺口逐条补齐，`python tests/run_cgen_diff_tests.py` 从
+  **152 passed / 0 failed / 27 unsupported** 推进到
+  **179 passed / 0 failed / 0 unsupported**（209 个诊断夹具仍由 Python 拒绝跳过），
+  并且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 `vtcc.py` 产物 SHA256 相同：
+
+  1. 多返回值（7 例）：`vparse.multi_return_types` 切类型串，`mret_parts`/
+     `out_param_defs`/`out_param_types`/`mret_call`/`mret_stmt` 复刻出参调用与
+     `a, b := f()` 拆分，`func_sig`/`proto_sig` 追加 `Value *rN`。
+  2. `unsafe` 语句与表达式、定长数组 `sort`、`fn(...)` 类型字段 tag（`t_fn = 20`）。
+  3. 闭包 lambda（5 例）：`G.lambda_defs`/`lambda_seq`/`lambda_proto_at`，
+     `lambda_value` 生成 `v_lam_N` 定义与捕获表，`program()` 在
+     `bound_methods_code()` 之后插原型、末尾追定义；`type_of`、`print_arg`、
+     方法值字段调用各补分支。局部序号变量不能叫 `index`（会撞运行时 `v_index`，
+     TCC 报 `function pointer expected`），改名 `lam_id`。
+  4. 方法值/方法表达式（3 例）：`type_of` 新增 `call` 分支（按 sum tag → fn_method
+     → 变量 fn → 函数返回 → 泛型 → 内建字典的顺序），新增 `G.fn_methods` 在
+     `vardecl` 时登记“值是 struct 方法值”的变量，`method_index`/`c_bind` 等对
+     `m.owner` 统一 `g.norm` 以支持别名。
+  5. 内建与字段路径（2 例）：`new`/`str`/`string`/`read_file`/`write_file`/
+     `append_file` 走 `value_for`；新增 `G.current_str_type`，生成 `str` 方法时
+     避免 `field_repr` 自递归；新增 `field_path`/`method_path`/`field_get_path`/
+     `field_lvalue_path` 承接嵌入字段与模块字段路径（V 子集方法不能多返回值，
+     方法索引经 `G.last_method` 传回）。
+  6. interface（5 例）：`G.ifaces` 表 + `iface_index`/`iface_known`/
+     `iface_method_index`/`iface_c_name`/`implements_iface`/`interfaces_code`
+     复刻 `fn_iface_<Name>_<m>` 的 switch 分派；`zeroiface` 零值走 `v_void()`；
+     `$if T is <接口>` 改由 `g.ctif_hit` 按实现关系判定（`select_ctif`/
+     `ctif_nested` 从自由函数改成 `G` 方法）；`structs_code()` 内顺序固定为
+     `interfaces_code` → `generated_methods_code` → `struct_str_dispatch_code`。
+  7. 两处 Python 侧为逐字节一致做的调整：`call` 增加 `plain` 判定避免同一个
+     lambda 被生成两次；`fn_method` 分支的 `(Value[]){}` 统一成 `(Value *)0`。
+  8. `vparse.join_str` 改二分递归：原线性累加在 codegen.v（4 万行输出）上占用
+     约 31GB 内存后 `out of memory`，改后 53 秒 → 9 秒；`function()`/
+     `method_function()` 进出快照恢复 `var_types`/`var_mut`，修掉跨函数类型污染。
+
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
   与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`

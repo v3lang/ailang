@@ -25,9 +25,9 @@
   序号，位置信息要等有稳定 span 模型之后才能进差分。
 - C 代码生成（F3）还没覆盖到的构造一律 `eprintln('codegen: unsupported ...')` 后
   以 4 退出，绝不输出“看起来能编译”的半成品；驱动把退出码 4 单列成 unsupported，
-  这样覆盖缺口始终可见。当前对拍结果：**152 passed / 0 failed / 27 unsupported**
-  （另 209 个诊断夹具由 Python 侧拒绝而跳过）；缺口集中在闭包 lambda、
-  interface 与多返回值。
+  这样覆盖缺口始终可见。当前对拍结果：**179 passed / 0 failed / 0 unsupported**
+  （另 209 个诊断夹具由 Python 侧拒绝而跳过）；F3-6 收官后语料全部对齐，
+  后续新增语料若落到未覆盖构造仍会以 unsupported 显形。
 
 `lex.v` / `parse.v` / `codegen.v` 的输入都是 `args[2]`：C 后端会把程序自身的源文件
 路径塞进 `args[1]`（为了对齐 `arg(1)` 的历史语义），所以第一个真正的命令行参数下标是 2。
