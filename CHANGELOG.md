@@ -92,6 +92,37 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   多返回值表达式与声明 8，以及 `[3]int` 的 `sort`、`fn(...)` 类型字段、
   嵌入字段路径、`sum`/`str` 方法、未知字段各 1。
 
+- **C 代码生成对齐 F3-5：泛型单态化**：新增 `selfhost/vtypes`（`types.v`），把
+  泛型所需的纯文本工具从 `front.py` 搬过来备用；`codegen.v` 接上预扫描登记与
+  实例展开，`python tests/run_cgen_diff_tests.py` 从
+  **134 passed / 0 failed / 45 unsupported** 推进到
+  **152 passed / 0 failed / 27 unsupported**（209 个诊断夹具仍由 Python 拒绝跳过）：
+
+  1. `selfhost/vtypes/types.v`：`Binds`/`Unifier`（形参↔实参绑定）、
+     `mangle_type`/`mangle_instance`（C 名装饰）、`subst`/`rewrite`（类型替换）、
+     `name_at`（从类型文本取标识符）。`mangle_type` 里下划线必须走“合并连续非词
+     字符”分支，否则 `Pair__string` 不折叠成 `Pair_string`，嵌套实例名会多一层。
+  2. `codegen.v` 预扫描：`collect_instances` 逐个函数隔离 `var_types`/`var_mut`
+     作用域后扫 `vardecl`、调用点与结构体字面量，按 `decl.params`+`ptypes` /
+     `m.recv`+`owner` 预声明参数，再交给 `generic_target` 推导实例。
+  3. 泛型结构体：`inst_struct(base, args, want_label)` 用原文实参拼 mangled 名，
+     内部递归登记内层实例，字段走 `inst_type_quiet`，并 `expand_gmethods` 克隆
+     泛型方法；`labels` 表保存 `Box__int` → `Box[int]` 的展示名，`auto_str` 与
+     结构体字面量统一走 `label_name`。只有非泛型 base 才递归展开实参，与 Python
+     `GenericStructInstances` 的 fallback 行为一致。
+  4. 泛型函数/方法：`inst_generic_fn` 的 `ptypes`/`ret` 改用 `inst_type`，`type_of`
+     的 `gcall` 分支按目标实参登记实例并回读返回类型，`$if T is` 按绑定裁剪
+     then/else 分支（`select_ctif`/`ctif_nested`）。
+  5. 修 `vtcc.py` 一个跨函数类型污染 bug：`CGen.var_types` 原为全局字典，
+     `function()`/`method_function()`/`lambda_value()` 进出时未快照恢复，编译
+     `codegen.v` 这种大程序时同名局部变量会被前一个函数的类型污染（`v_c` 被当成
+     `vparse.Node`，生成的 `v_auto_str_3(...)` 直接段错误）。三处补
+     `saved_vars = dict(self.var_types)` 后恢复。
+
+  仍未覆盖（退出码 4，27 个）：闭包 lambda 5、interface 5、
+  多返回值表达式与声明 8，以及 `fn(...)` 类型字段 2、`[3]int` 的 `sort`、
+  未知字段 2、`sum`/`str`/`area` 方法各 1。
+
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
   与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`

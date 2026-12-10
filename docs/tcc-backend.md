@@ -464,13 +464,15 @@ TinyCC 0.9.27 与 Windows w64devkit GCC 15.2 上均为 272/272（含字符串插
 Windows TCC/GCC 为 83/83，Linux TCC 0.9.28rc 与 Linux gcc 13.3 为 83/83（32 个成功用例 × 优化开关 + 19 个诊断，
 含 FFI、七个 `vlib` 用例（含文件系统、`strings.Builder`、拷贝排序、`runtime` 分配器）、跨模块 `pub fn` 作值与跨模块 `$if T is`），官方 conformance 19/19（Windows 实时差分与 Linux golden-only 一致），
 Linux AOT 25/25 与 `make test` 全绿；`selfhost/lex.v`（本子集重写的词法器）与
-Python 版逐 token 差分，全仓库 392 个 `.v` 一致；`selfhost/parse.v`（本子集重写的
-语法分析器）与 `tests/dump_ast.py` 的 AST 树逐行差分，同一批文件 367 例一致、
+Python 版逐 token 差分，全仓库 393 个 `.v` 一致；`selfhost/parse.v`（本子集重写的
+语法分析器）与 `tests/dump_ast.py` 的 AST 树逐行差分，同一批文件 368 例一致、
 25 例诊断夹具两侧同时拒绝；`selfhost/codegen.v`（本子集重写的 C 生成器）与
-`vtcc.py --no-opt` 的产物逐字节比对，134 个文件一致、0 差异，剩余 45 个构造
-（泛型 18、lambda 5、interface 5、多返回值 8、少数内建方法与嵌入字段 9）以退出码 4
+`vtcc.py --no-opt` 的产物逐字节比对，152 个文件一致、0 差异，剩余 27 个构造
+（lambda 5、interface 5、多返回值 8、少数内建方法与嵌入字段 9）以退出码 4
 显式报 `unsupported`；import 模块合并已由 `selfhost/vmodules`（`modules.v` +
-`messages.v`）承接，覆盖 `v.mod` 校验、七段模块查找、声明合并与名字限定。
+`messages.v`）承接，覆盖 `v.mod` 校验、七段模块查找、声明合并与名字限定；
+泛型单态化（泛型函数/结构体/方法、`$if T is` 分派、嵌套实例化）由
+`selfhost/vtypes`（`types.v`）承接。
 Windows 本机自举的 `bin\v001.exe` 已通过解释器 20/20
 与功能 11/11。
 **尚未完成**：Linux 上的 TinyCC 0.9.27 稳定版未单独回归；Windows 的两套工具链

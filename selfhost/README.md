@@ -11,6 +11,7 @@
 | `vparse/parser.v` | `module vparse`：`pub struct Parser`/`Node` 与全部解析函数（含 AST dump 打印） | 随 `test-ast` / `test-cgen` 一起验证 |
 | `vmodules/modules.v` | `module vmodules`：`modules.py` 的 `Loader`/`Resolver` 重写，负责 `v.mod` 校验、模块查找、声明合并与名字限定 | 随 `test-cgen` 的 import 用例验证 |
 | `vmodules/messages.v` | `module vmodules`：全部模块诊断文案（`pub const` 与 `fill`/`fill2`），不内联错误串 | 随 `test-cgen` 一起验证 |
+| `vtypes/types.v` | `module vtypes`：泛型单态化所需的纯文本工具（`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`） | 随 `test-cgen` 的泛型用例验证 |
 
 约定：
 
@@ -24,8 +25,8 @@
   序号，位置信息要等有稳定 span 模型之后才能进差分。
 - C 代码生成（F3）还没覆盖到的构造一律 `eprintln('codegen: unsupported ...')` 后
   以 4 退出，绝不输出“看起来能编译”的半成品；驱动把退出码 4 单列成 unsupported，
-  这样覆盖缺口始终可见。当前对拍结果：**134 passed / 0 failed / 45 unsupported**
-  （另 208 个诊断夹具由 Python 侧拒绝而跳过）；缺口集中在泛型、闭包 lambda、
+  这样覆盖缺口始终可见。当前对拍结果：**152 passed / 0 failed / 27 unsupported**
+  （另 209 个诊断夹具由 Python 侧拒绝而跳过）；缺口集中在闭包 lambda、
   interface 与多返回值。
 
 `lex.v` / `parse.v` / `codegen.v` 的输入都是 `args[2]`：C 后端会把程序自身的源文件
