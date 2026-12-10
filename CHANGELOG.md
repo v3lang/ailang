@@ -65,6 +65,9 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `.scratch/`（已进 `.gitignore`）；此前散落在 `D:\` 根的 68 个调试件已清理。
 - **删掉 `_wintest2/`**：`d26cdb1 initial` 误提交的 Windows 自举语料快照（58 个文件、
   含一个 `v001.exe`），与 `examples/`、`tests/` 完全重复且全仓无引用。
+- **`dist/` 只留历史 release notes**：v0.2.1 的 `vlang.linux`/`vlang.win.exe`、
+  `SHA256SUMS.txt` 以及 `dist/verify/` 里的第二份副本一并删除（当前已是 0.4.0，
+  二进制属于可再生产物）。
 - **运行时裁剪的新约束（写进 `docs/threads.md`）**：`rt_trim.py` 把非函数文本全部保留、
   并把其中标识符当根，所以运行时里不能把函数前置声明成 `static X f(...);`，也不能用
   `#if` 拆开写同一函数的签名。P3-1 两次踩线（文件级 vtable、条件编译的线程入口签名）
