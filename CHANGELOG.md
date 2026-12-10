@@ -15,7 +15,7 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
 ### Added
 
 - **C 代码生成对齐（自举前置批次 F3，进行中）**：把 Parser 抽成模块
-  `selfhost/modules/vparse`（`pub struct Parser`/`Node` 与全部解析函数），
+  `selfhost/vparse`（`pub struct Parser`/`Node` 与全部解析函数），
   `selfhost/parse.v` 退化为 30 行 CLI；新增 `selfhost/codegen.v`，用本子集重写
   `vlib/compiler/vtcc.py` 的 `CGen`：`program()` 骨架、`v_zero`/dispatch 表、
   函数原型与 `v_fnv_*` 适配器、`main` 包装器，以及标量字面量、`+ - * / %` 与
@@ -113,7 +113,7 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   `tag <转义文本>`，2 空格一级，声明按名字排序），`tests/run_ast_diff_tests.py`
   逐文件对拍同一批 388 个 `.v`：363 个逐行一致，25 个（`tests/diagnostics` 一类
   故意报错的夹具）两侧同时拒绝即算通过，新增 `make test-ast`；Windows
-  TCC/GCC 与 Linux 全绿。词法器同时抽成模块 `selfhost/modules/vlex`
+  TCC/GCC 与 Linux 全绿。词法器同时抽成模块 `selfhost/vlex`
   （`pub fn tokenize`、`pub fn escape_text`），`selfhost/lex.v` 退化成 CLI 包装。
   差分只比结构不比位置：Python 侧 span 以 `id(node)` 为键，V 侧无从复现同一序号。
   V 侧没有异常机制，`take()` 只把首个错误记进 `p.bad`，后续循环一律

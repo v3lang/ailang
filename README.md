@@ -456,9 +456,9 @@ w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优�
 7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 272/272、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
-对拍 Python 版，全仓库 389 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
-`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 389 个文件里
-364 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
+对拍 Python 版，全仓库 390 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
+`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 390 个文件里
+365 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
 重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，45 个文件一致、0 差异，
 未覆盖的构造以退出码 4 显式报告（`make test-cgen`）。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
 `vlib/compiler/front.py` 的 lexer/parser；解释器与 `vgen` 仍冻结在共享子集。

@@ -516,12 +516,12 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] F1 词法器差分：`selfhost/lex.v` 用本子集重写 `front.py` 的词法器，`tests/dump_tokens.py` 把 Python 侧 token 流打成规范行（`tok <n> kind line pos digits val`，`pos` 为字节偏移，`istr` 的段渲染成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.py` 对 `examples/`、`tests/`、`vlib/`、`selfhost/` 下全部 386 个 `.v` 逐文件对拍；Windows TCC/GCC 与 Linux TCC/gcc 全绿（`make test-lexer`）
   - Python 侧按字节解码、不做 CRLF 归一，否则 `pos` 差一列；`istr` 段里的 `;` 与 `\` 两侧用同一套转义
   - 子集限制落到写法上：`s[i]` 是 1 字符字符串而非字节、结构体字段必须放在 `mut:` 段才能赋值、方法不能多返回值（`read_interp` 因此写成自由函数）、`push` 是内建名不能作方法名
-- [x] F2 AST dump 差分：`selfhost/parse.v` 用本子集重写 `front.py` 的 Parser（含泛型声明/调用、interface、`$if`、闭包、`match`、`unsafe`），`tests/dump_ast.py` 把 Python 侧 AST 打成缩进树（`tag` 或 `tag <escaped text>`，2 空格一级），`tests/run_ast_diff_tests.py` 对同一批 388 个 `.v` 逐文件对拍：363 个逐行一致、25 个两侧同时拒绝（`tests/diagnostics` 那类故意报错的输入），Windows TCC/GCC 与 Linux 全绿（`make test-ast`）；词法器同时抽成 `selfhost/modules/vlex` 供两个工具复用
+- [x] F2 AST dump 差分：`selfhost/parse.v` 用本子集重写 `front.py` 的 Parser（含泛型声明/调用、interface、`$if`、闭包、`match`、`unsafe`），`tests/dump_ast.py` 把 Python 侧 AST 打成缩进树（`tag` 或 `tag <escaped text>`，2 空格一级），`tests/run_ast_diff_tests.py` 对同一批 388 个 `.v` 逐文件对拍：363 个逐行一致、25 个两侧同时拒绝（`tests/diagnostics` 那类故意报错的输入），Windows TCC/GCC 与 Linux 全绿（`make test-ast`）；词法器同时抽成 `selfhost/vlex` 供两个工具复用
   - 只对拍结构不对拍位置：Python 侧 span 用 `id(node)` 做键，V 侧无法复现同一序号，位置信息留待有稳定 span 模型之后再进差分（代码生成对齐归 F3）
   - V 侧没有异常：`take()` 失败把首个错误写进 `p.bad`，之后所有遍历循环写成 `for !p.bad && ...`，投机解析（泛型结构体字面量、`map[K]V{}`、`[]T{}`、`[N]T{}`、`a, b := f()`）用 `save := p.pos` + `p.restore(save)` 回滚
   - 方法不能多返回值，多值传递改走 `Parser` 的 scratch 字段（`sc_params / sc_types / sc_idx / sc_val / sc_variadic / sc_ok`），`parse_params`、`parse_type_params`、`try_multi_assign`、`generic_call` 共用这套约定
-- [ ] F3（进行中）C 代码生成对齐：Parser 抽成 `selfhost/modules/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；当前覆盖标量/算术/条件/循环/函数调用与内建 print 族，struct/enum/方法与容器仍打 `unsupported` 退出码 4，覆盖率在驱动输出里可见
-- [ ] F3 C 代码生成对齐（起步：`selfhost/modules/vparse` + `selfhost/codegen.v` 骨架，45 个文件与 `vtcc.py --no-opt` 逐字节一致）、F4 自编译跑通 241+ 用例、F5 不动点
+- [ ] F3（进行中）C 代码生成对齐：Parser 抽成 `selfhost/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；当前覆盖标量/算术/条件/循环/函数调用与内建 print 族，struct/enum/方法与容器仍打 `unsupported` 退出码 4，覆盖率在驱动输出里可见
+- [ ] F3 C 代码生成对齐（起步：`selfhost/vparse` + `selfhost/codegen.v` 骨架，45 个文件与 `vtcc.py --no-opt` 逐字节一致）、F4 自编译跑通 241+ 用例、F5 不动点
 - [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
 

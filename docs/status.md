@@ -872,8 +872,8 @@ fn main() {
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
 | `make test-c-only` | 72 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC/GCC 与 Linux TCC 0.9.28rc/gcc 13.3 均 272/272 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
-| `make test-lexer` | 389 | `selfhost/lex.v` 对拍 `front.py`：全仓库 389 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
-| `make test-ast` | 364 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 389 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，364 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
+| `make test-lexer` | 390 | `selfhost/lex.v` 对拍 `front.py`：全仓库 390 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
+| `make test-ast` | 365 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 390 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，365 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
 | `make test-cgen` | 45 + 134 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：45 个 `.v` 的 C 源码逐字节一致，134 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
 | `make test-cgen` | 45 + 134 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：45 个 `.v` 的 C 源码逐字节一致，134 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
@@ -883,9 +883,9 @@ fn main() {
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
 C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
 `make test-lexer`（F1 词法器差分）不在上面 586 项内：它把 `selfhost/lex.v` 与
-`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 389 个 `.v`，四条工具链均 389/389。
+`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 390 个 `.v`，四条工具链均 390/390。
 `make test-ast`（F2 AST dump 差分）同理不计入 586：`selfhost/parse.v` 与
-`tests/dump_ast.py` 的树形输出逐行比对同一批 389 个 `.v`，364 例一致、25 例是
+`tests/dump_ast.py` 的树形输出逐行比对同一批 390 个 `.v`，365 例一致、25 例是
 两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置，
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 586 内：`selfhost/codegen.v` 用本
@@ -893,7 +893,7 @@ C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19�
 参考 C 源码再逐字节比对，45 个文件一致；尚未覆盖的 struct/enum/方法/容器打
 `codegen: unsupported ...` 并以 4 退出，驱动把它们计成覆盖缺口而不是通过，
 Python 自己拒绝的 206 个诊断夹具直接跳过。解析器同时抽成
-`selfhost/modules/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。
+`selfhost/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.0`，并拒绝多余的版本参数。
