@@ -9,7 +9,7 @@
 # On Windows the legacy -Asm backend is unavailable; use the C backend or WSL.
 
 param(
-    [Parameter(Mandatory = $true, Position = 0)]
+    [Parameter(Position = 0)]
     [string]$Src,
     [Parameter(Position = 1)]
     [string]$Out,
@@ -18,12 +18,23 @@ param(
     [string]$Cc = 'auto',
     [switch]$Asm,
     [switch]$KeepC,
-    [switch]$ShowCommands
+    [switch]$ShowCommands,
+    [switch]$Version
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
 $Python = if ($env:PYTHON) { $env:PYTHON } else { 'python' }
+
+if ($Version) {
+    & $Python (Join-Path $Root 'vlib\compiler\vcc.py') '-v'
+    exit $LASTEXITCODE
+}
+
+if (-not $Src) {
+    Write-Error 'missing source file: .\vcc.ps1 <file.v> [-Out <exe>] [-Release] [-Cc tcc|gcc|clang] [-Version]'
+    exit 2
+}
 
 $CliArgs = @($Src)
 if ($Out) { $CliArgs += @('-o', $Out) }

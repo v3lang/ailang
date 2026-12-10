@@ -1,6 +1,6 @@
 简体中文 | [English](README.en.md)
 
-# vlang — V 语言最小实现（v0.3.0，C/TCC 默认）
+# vlang — V 语言最小实现（v0.3.1，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -8,14 +8,14 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.3.0**（批次 D 语言核心：sum type、泛型函数/结构体、`$if T is`
+当前开发版本为 **v0.3.1**（自举前置收口：多返回值、默认/可变参数、文件系统与容器辅助、分配器抽象与 `unsafe`，以及 F1/F2/F3 三条自举差分全部对齐；批次 D 语言核心的 sum type、泛型函数/结构体、`$if T is`
 编译期分派、函数值与闭包）。解释器仍是 tree-walking：读源码 → 词法 → 递归下降建 AST → 遍历执行；C 后端直接
 复用同一 AST。
 
 命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
 
 ```sh
-./vlang.sh -v          # vlang 0.3.0
+./vlang.sh -v          # vlang 0.3.1
 ./vlang.sh examples/basics/hello.v
 ```
 
@@ -578,7 +578,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 - 里程碑 3（V 写语法器）：`examples/compiler/vparse.v` 输出与汇编 `--ast` 逐字节一致，
   `tests/compare_ast.sh` 当前 31 个文件全部通过。
 - 里程碑 4/5（数组、结构体、文件 IO、Windows argv）：解释器与 Python AOT
-  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 170/170、模块 61/61。
+  都已覆盖；AOT 23/23、Windows 功能回归 11/11、C/TCC 23/23、IR 7/7、C-only 272/272、模块 83/83。
   共享前端 `front.py` 统一了 lexer/parser/AST；`vc.py` 只保留 Legacy AOT 代码生成。
 - 里程碑 6（V 写代码生成器）：`examples/compiler/vgen.v` 直接读源码生成 GAS 汇编，
   链接现有零 libc 运行时即可运行；`tests/run_vgen_tests.sh` 21 个源码用例全部
@@ -594,8 +594,12 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 + 版本 4 + 模块查找 5 = 182
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 166 项（43 个成功用例 × 优化开关 + 80 个诊断/告警用例；先检查诊断目录）
-make test-modules # 模块 49 项（16 个成功用例 × 优化开关 + 17 个加载/可见性诊断）
+make test-c-only # C-only 272 项（72 个成功用例 × 优化开关 + 128 个诊断/告警用例；先检查诊断目录）
+make test-modules # 模块 83 项（32 个成功用例 × 优化开关 + 19 个加载/可见性诊断）
+make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官方 V 的 CI）
+make test-lexer  # 词法器差分：全仓库 393 个 .v 的 token 流与 Python 侧一致
+make test-ast    # AST 差分：368 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
+make test-cgen   # C 生成器差分：180 个 .v 与 vtcc.py --no-opt 逐字节一致
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh

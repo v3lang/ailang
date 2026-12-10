@@ -2,19 +2,27 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语言核心：sum type、
-泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包；另含此前的 Windows
-自举、C-only interface、字段修饰与嵌入、版本命令、模块查找、共享前端、可选类型
-收窄）；0.2.2 是 Windows 自举 / 接口 / 字段修饰收口版本；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
+legacy 路径保持零 libc 依赖。当前发布版本为 0.3.1（自举前置收口：多返回值、
+默认/可变参数、`os` 文件系统与 `strings.Builder`/排序、分配器抽象与最小 `unsafe`、
+运行时按可达性裁剪，以及 F1/F2/F3 三条自举差分——词法器 393 个文件、AST 368 个文件、
+C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` 已能生成自己）；
+0.3.0 是批次 D 语言核心版本（sum type、泛型函数与结构体、`$if T is` 编译期类型分派、
+函数值与闭包）；0.2.2 是 Windows 自举 / 接口 / 字段修饰收口版本；0.2.0 是 P1 语言核心与模块收口版本；0.1.0 是基于里程碑 6 的审计稳定版本；0.1.1 增加 Unix/BSD/macOS 平台层；
 0.1.2 把面向用户的诊断文本集中到单一消息目录；
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.3.1] - 2026-12-10
+
+自举前置收口版本：C 后端补齐多返回值、默认/可变参数、文件系统与容器辅助、
+分配器抽象与最小 `unsafe`，并把词法器、语法分析器、C 代码生成器三件武器都用本
+子集重写一遍，用逐字节差分锁住与 Python 参考实现的一致性；C 生成器差分从
+45 个文件一路推进到 180 个文件全绿、0 个 `unsupported`，且生成的 C 与 Python
+产物哈希相同。
 
 ### Added
 
-- **C 代码生成对齐（自举前置批次 F3，进行中）**：把 Parser 抽成模块
+- **C 代码生成对齐（自举前置批次 F3，起步）**：把 Parser 抽成模块
   `selfhost/vparse`（`pub struct Parser`/`Node` 与全部解析函数），
   `selfhost/parse.v` 退化为 30 行 CLI；新增 `selfhost/codegen.v`，用本子集重写
   `vlib/compiler/vtcc.py` 的 `CGen`：`program()` 骨架、`v_zero`/dispatch 表、
@@ -268,6 +276,21 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   都整份链接 95 个运行时辅助函数。实测 `examples/basics/hello.v` 45,056 → 19,968
   字节、闭包用例 49,152 → 26,624 字节，程序输出不变；`run_c_only_tests.py` 增加
   `check_runtime_trim` 自检（可达函数保留、不可达函数丢弃、计数一致）。
+
+### Verified
+
+- Windows TCC 0.9.27 本轮实测：解释器/AOT/token/AST/功能/负例/vgen/平台/消息/版本/
+  模块查找共 182 项、`make test-tcc` 23、IR 7、C-only 272、模块 83、conformance 19
+  （合计 586）；自举差分 `make test-lexer` 393/393、`make test-ast` 368 通过 +
+  25 双侧拒绝、`make test-cgen` 180 passed / 0 failed / 0 unsupported。
+- `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 `vtcc.py` 产物 SHA256 相同
+  （V 版生成器能生成自己）。
+- 示例 `examples/multi_file/main.v`（`v.mod` 项目根 + `greet`/`shapes` 两个模块目录）
+  经 C/TCC 编译运行输出 `hello, V` / `12`。
+- 三个版本入口一致：`vlang -v`、`vlang --version`、`vcc -v`、`vcc.ps1 -v`
+  均输出 `vlang 0.3.1`（`vcc.ps1` 本轮补 `-Version` 开关，`-v` 是其唯一前缀匹配）。
+- Linux（TCC 0.9.28rc / gcc 13.3）的 C-only 与模块矩阵沿用 v0.3.0 的最后一轮复跑结论，
+  本轮 Windows 侧改动只涉及自举源码与文档，未重跑 Linux。
 
 ## [0.3.0] - 2026-12-07
 

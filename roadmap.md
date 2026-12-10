@@ -1,14 +1,14 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.3.0`（2026-12-07）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、`tests/conformance/` 官方对照 19 例（2026-12-07，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
+> 基线：vlang `v0.3.1`（2026-12-10）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、运行时按可达性裁剪、`tests/conformance/` 官方对照 19 例，以及 F1/F2/F3 自举差分（词法器 393 个 `.v`、AST 368 个 `.v`、C 代码生成 180 个 `.v`，全部与 Python 侧逐字节一致，`selfhost/codegen.v` 已能生成自己）（2026-12-10，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
-> 文档状态：执行中 + 可勾选检查清单，2026-12-07
+> 文档状态：执行中 + 可勾选检查清单，2026-12-10
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 > 当前执行口径：**只推进 C/TCC 后端；解释器、Legacy AOT、`vgen` 冻结在共享子集**。清单中的“四端一致”项在解冻前只按 C-only 验收，解冻后补跑另外三端。
 
-## 0. 当前执行计划（2026-12-07）
+## 0. 当前执行计划（2026-12-10）
 
-> 目标：批次 D 语言核心已随 v0.3.0 发布；下一步按 5.3 的顺延清单推进 `comptime` 基础、多返回值/默认参数/可变参数、共享 AST→HIR 与 1,000 行 CLI 目标。
+> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；下一步按 5.3 的顺延清单推进 `comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标，并进入自举批次 F4（`vlang` 用自身编译自身跑通语料）与 F5（不动点）。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
 ### 批次 A：v0.2.2 收口（已完成）
@@ -34,16 +34,16 @@
 - [x] 类型检查器：表达式/函数签名/赋值兼容/接口实现；新增 `?T` 的 `none` 比较、`return none` 与 `if x != none` / `if x == none` 分支收窄
 - [x] `tests/conformance/` 覆盖共享前端与类型检查：新增 `front_syntax`、`typecheck_flow`（当时合计 14 例）
 
-### 批次 D：语言核心（v0.3，已随 v0.3.0 发布主体）
+### 批次 D：语言核心（v0.3，主体随 v0.3.0、剩余项随 v0.3.1 发布）
 
 - [x] sum type：声明（`type X = A | B`，成员可为 struct/enum/内建标量）、构造 `X(V{...})`、`is`/`as`、`match` 分支收窄与穷尽检查、跨模块 `pub type` + 限定模式 `mod.V`
 - [x] 泛型函数：`fn f[T](x T) T` 声明、按实参推断与显式 `f[int](...)`、单态化（`mangle_instance`）、`?T`/`[]T`/`[N]T`/`map[K]V` 复合类型、泛型调泛型、跨模块 `pub fn`
 - [x] 泛型结构体与方法：`struct Pair[T]` 声明、`Pair[int]` 标注/字面量（含位置式与零值）、字段类型替换、泛型方法 `fn (s Stack[T]) push(v T)`、嵌套/数组/map 组合、跨模块 `pub struct`
 - [x] 泛型约束：官方 V 0.5.2 已移除 `[T: X]` 语法，改用编译期类型分派 `$if T is Type { } $else $if ... $else { }` 达成同等能力——单态化时按绑定类型裁剪分支，未选中的分支不参与类型检查（因此可在分支内写只对该类型合法的方法/运算符）；支持内建类型、`[]T` 复合类型、同名 struct/enum 与 interface 实现匹配、泛型结构体方法内使用、跨模块限定
 - [x] 闭包与函数值：函数类型 `fn (int) int` 作参数/返回值/结构体字段/数组元素/`type` 别名、具名函数作值 `f := add`、任意表达式作 callee（`fns[0](x)`、`h.op(x)`）、匿名函数 `fn (x int) int {...}`（含立即调用与 `fn ()` 无返回）、显式捕获 `fn [a, b] (...)`、按值捕获快照、跨模块 `pub fn` 作值；隐式捕获列表与 `fn` 类型零值声明属本子集超集
-- [ ] `comptime` 基础、attributes、`unsafe`（顺延 v0.3.1）
-- [ ] 多返回值、默认参数、可变参数（顺延 v0.3.1）
-- [ ] 1,000 行、10 模块、泛型容器 CLI 可编译（顺延 v0.3.1）
+- [ ] `comptime` 基础、attributes（顺延 v0.4.0；`unsafe` 已在 v0.3.1 完成）
+- [x] 多返回值、默认参数、可变参数（v0.3.1 完成）
+- [ ] 1,000 行、10 模块、泛型容器 CLI 可编译（顺延 v0.4.0）
 
 ## 1. 结论先行
 
@@ -55,7 +55,7 @@
 
 ## 2. 基线、目标与“达到”的定义
 
-### 2.1 当前基线 v0.3.0 + C/TCC
+### 2.1 当前基线 v0.3.1 + C/TCC
 
 | 层面 | 已具备 | 关键限制 |
 |---|---|---|
@@ -472,10 +472,12 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 泛型约束：以官方现行语法 `$if T is Type` 实现（`[T: X]` 已被官方 0.5.2 移除），单态化时裁剪分支、未选中分支不参与类型检查；支持内建/容器/struct/enum/interface、泛型结构体方法、跨模块限定
 - [x] 闭包与函数值：函数类型注解/字段/数组元素/类型别名、函数值调用、匿名函数、显式捕获与按值快照、跨模块 `pub fn` 作值
 
-顺延到 v0.3.1（v0.3.0 检查清单里未完成，按“没有证据不得打勾”保留未勾选）：
+顺延到 v0.4.0（v0.3.0 检查清单里未完成，按“没有证据不得打勾”保留未勾选）：
 
-- [ ] `comptime` 基础、attributes、`unsafe`
-- [x] 多返回值（v0.3.1 完成）；默认参数、可变参数仍未做
+- [ ] `comptime` 基础、attributes（`unsafe` 已在 v0.3.1 完成）
+- [x] 多返回值（v0.3.1 完成）
+- [x] 默认参数、可变参数（v0.3.1 完成）
+- [x] 自举差分：词法器 / AST / C 代码生成三件与 Python 侧逐字节对齐（v0.3.1 完成）
 - [ ] 共享 AST → HIR → IR；`vgen` 删除重复解析器
 - [ ] C 后端补齐 >3 参数、结构体按值、数组/map 嵌套
 - [ ] IR 第二版：CFG/SSA、内联、循环不变量外提
@@ -494,13 +496,27 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 文档与技能同步：README/EN、CHANGELOG、status、roadmap、platforms、tcc-backend、conformance README、`v-fullstack-dev` 2.0.63
 - [x] 创建 `v0.3.0` annotated tag（本地，未 push）
 
-### v0.3.1 增量（进行中，2026-12-07）
+### v0.3.1 增量（已发布 2026-12-10）
 
 - [x] 运行时按可达性裁剪：`rt_trim.py` 以生成 C 的标识符为根对 `funcs.c` 的函数定义做名字闭包，未被触达的辅助函数不再写出；声明/typedef/宏/静态表照旧保留并计入根。`hello.v` 45,056 → 19,968 字节、闭包用例 49,152 → 26,624 字节，输出不变；`run_c_only_tests.py` 增 `check_runtime_trim` 自检
 - [x] 多返回值：`fn f() (int, string)`、`return a, b`、`a, b := f()`、`a, b = f()`、`_` 丢弃位；C 后端用出参（`Value *r0, ...`）传递，方法/泛型函数/`main`/函数值明确拒绝（各有诊断键）
-- [x] 标准库补齐（E2）：`os` 的 `exists`/`is_dir`/`is_file`/`mkdir`/`mkdir_all`/`rmdir`/`rm`/`rename`/`ls`/`getwd` 与 `join_path`/`dir`/`base`/`ext`，`strings.Builder`，`arrays.sorted_strings`/`sorted_ints`；C 侧新增 `v_ffi_*` shim（`_mkdir`/`_findfirst` 与 `dirent`），`ls` 用换行拼接串绕过 FFI 无 `[]string` 映射；C-only 255、模块 79
+- [x] 标准库补齐（E2）：`os` 的 `exists`/`is_dir`/`is_file`/`mkdir`/`mkdir_all`/`rmdir`/`rm`/`rename`/`ls`/`getwd` 与 `join_path`/`dir`/`base`/`ext`，`strings.Builder`，`arrays.sorted_strings`/`sorted_ints`；C 侧新增 `v_ffi_*` shim（`_mkdir`/`_findfirst` 与 `dirent`），`ls` 用换行拼接串绕过 FFI 无 `[]string` 映射
+- [x] 默认参数与可变参数（E1 剩余项）：默认值尾随且可为常量表达式，`xs ...int` 打包成 `[]T`，调用侧支持 `f('a', arr...)`；不用 C varargs（TinyCC 0.9.27 在 Windows x64 的 16 字节结构体 varargs ABI 不可靠）
+- [x] 分配器抽象与最小 `unsafe`（E3）：`VAllocator` vtable（libc/arena 两套后端）、分配计数、`voidptr` 独立标签、`unsafe { }` 语句与表达式、`vlib/runtime` 的 `alloc/load_i64/store_i64/str_ptr` 等
+- [x] F1/F2/F3 自举差分：`selfhost/lex.v`（393 个 `.v` token 流一致）、`selfhost/parse.v`（368 个一致 + 25 双侧拒绝）、`selfhost/codegen.v`（180 个 C 源码逐字节一致、0 unsupported，且能生成自己的 C）
+- [x] 示例目录重整：`examples/multi_file/` 自己就是 `v.mod` 项目根，`greet/`、`shapes/`、`main.v` 同级，不再有 `modules/` 子层
+- [x] 版本：`version.py` 升到 `0.3.1`，`vlang -v` / `--version` / `vcc -v` 一致（4/4）
+- [x] 文档与技能同步：README/EN、CHANGELOG、status、roadmap、tcc-backend、v-basic、examples/README、selfhost/README、`v-fullstack-dev`
+- [x] 创建 `v0.3.1` annotated tag（本地，未 push）
 
-### 自举前置批次 E（进行中，2026-12-07）
+顺延到 v0.4.0：
+
+- [ ] F4 自编译跑通语料：用 `bin/vlang`（V 版生成器）编译 `tests/` 成功用例并逐项与 Python 侧对齐
+- [ ] F5 自举不动点：`codegen.v → codegen2 → codegen3` 生成的 C 逐字节相同
+- [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
+- [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
+
+### 自举前置批次 E（已完成 2026-12-10）
 
 - [x] E1 多返回值（见 v0.3.1 增量第二条）
 - [x] 默认参数、可变参数：`b int = 3`（默认值必须尾随、可为常量表达式）、`xs ...int`（body 内即 `[]int`）、调用侧 `f('a', 1, 2)` 与展开 `f('a', arr...)`；缺省位在调用点求值，多余实参由 `v_arr_pack` 打包成 `[]T`；方法同样支持，泛型函数/`fn C.*`/接口/函数字面量与「函数当值」明确拒绝；AOT 报 `msg_aot_params`
@@ -513,15 +529,14 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] E3 分配器抽象与最小 `unsafe`：`crt/funcs.c` 引入 `VAllocator` vtable（`alloc/zalloc/realloc/free`），默认后端是宿主 libc，现有二十余处裸 `malloc/calloc/realloc/free` 统一改走 `v_alloc/v_zalloc/v_realloc/v_free`；可切到 arena（bump 分配、8 字节块头记录大小以便 `realloc` 拷贝、`free` 为 no-op），并暴露分配次数/字节数与 arena 用量计数；`voidptr` 拿到独立运行期标签 22（原来与函数值 `T_FN=20` 撞车，指针会被打印成 `<fn>`），`v_to_str`/`v_print_value` 补十六进制分支；语言层加 `unsafe { ... }`（语句与表达式两用）与块内指针↔整数转换，块外报 `msg_unsafe_ptr`；新增 `vlib/runtime`（`alloc/free/stats/use_arena/drop_arena/arena_bytes/load_i64/store_i64/load_u8/store_u8/copy/str_ptr`）；C-only 272、模块 83
   - 不做 `&lvalue` 取址与 `*p` 解引用：标签化 `Value` 的静态类型无法在 C 侧落地，裸内存访问改由 `vlib/runtime` 的 `load_*/store_*` 提供，指针只来自 `runtime.alloc` 与 `runtime.str_ptr`
   - arena 只服务于“一次编译一趟、结束整体释放”的场景，`drop_arena` 之后先前拿到的指针即失效；`stats()` 统计的是请求字节累计，不区分 live/freed
-- [x] F1 词法器差分：`selfhost/lex.v` 用本子集重写 `front.py` 的词法器，`tests/dump_tokens.py` 把 Python 侧 token 流打成规范行（`tok <n> kind line pos digits val`，`pos` 为字节偏移，`istr` 的段渲染成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.py` 对 `examples/`、`tests/`、`vlib/`、`selfhost/` 下全部 386 个 `.v` 逐文件对拍；Windows TCC/GCC 与 Linux TCC/gcc 全绿（`make test-lexer`）
+- [x] F1 词法器差分：`selfhost/lex.v` 用本子集重写 `front.py` 的词法器，`tests/dump_tokens.py` 把 Python 侧 token 流打成规范行（`tok <n> kind line pos digits val`，`pos` 为字节偏移，`istr` 的段渲染成 `lit:`/`expr:`），`tests/run_lexer_diff_tests.py` 对 `examples/`、`tests/`、`vlib/`、`selfhost/` 下全部 393 个 `.v` 逐文件对拍；Windows TCC/GCC 与 Linux TCC/gcc 全绿（`make test-lexer`）
   - Python 侧按字节解码、不做 CRLF 归一，否则 `pos` 差一列；`istr` 段里的 `;` 与 `\` 两侧用同一套转义
   - 子集限制落到写法上：`s[i]` 是 1 字符字符串而非字节、结构体字段必须放在 `mut:` 段才能赋值、方法不能多返回值（`read_interp` 因此写成自由函数）、`push` 是内建名不能作方法名
-- [x] F2 AST dump 差分：`selfhost/parse.v` 用本子集重写 `front.py` 的 Parser（含泛型声明/调用、interface、`$if`、闭包、`match`、`unsafe`），`tests/dump_ast.py` 把 Python 侧 AST 打成缩进树（`tag` 或 `tag <escaped text>`，2 空格一级），`tests/run_ast_diff_tests.py` 对同一批 388 个 `.v` 逐文件对拍：363 个逐行一致、25 个两侧同时拒绝（`tests/diagnostics` 那类故意报错的输入），Windows TCC/GCC 与 Linux 全绿（`make test-ast`）；词法器同时抽成 `selfhost/vlex` 供两个工具复用
+- [x] F2 AST dump 差分：`selfhost/parse.v` 用本子集重写 `front.py` 的 Parser（含泛型声明/调用、interface、`$if`、闭包、`match`、`unsafe`），`tests/dump_ast.py` 把 Python 侧 AST 打成缩进树（`tag` 或 `tag <escaped text>`，2 空格一级），`tests/run_ast_diff_tests.py` 对同一批 393 个 `.v` 逐文件对拍：368 个逐行一致、25 个两侧同时拒绝（`tests/diagnostics` 那类故意报错的输入），Windows TCC/GCC 与 Linux 全绿（`make test-ast`）；词法器同时抽成 `selfhost/vlex` 供两个工具复用
   - 只对拍结构不对拍位置：Python 侧 span 用 `id(node)` 做键，V 侧无法复现同一序号，位置信息留待有稳定 span 模型之后再进差分（代码生成对齐归 F3）
   - V 侧没有异常：`take()` 失败把首个错误写进 `p.bad`，之后所有遍历循环写成 `for !p.bad && ...`，投机解析（泛型结构体字面量、`map[K]V{}`、`[]T{}`、`[N]T{}`、`a, b := f()`）用 `save := p.pos` + `p.restore(save)` 回滚
   - 方法不能多返回值，多值传递改走 `Parser` 的 scratch 字段（`sc_params / sc_types / sc_idx / sc_val / sc_variadic / sc_ok`），`parse_params`、`parse_type_params`、`try_multi_assign`、`generic_call` 共用这套约定
 - [x] F3（完成）C 代码生成对齐：Parser 抽成 `selfhost/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；已覆盖标量/算术/条件/循环/函数调用/内建 print 族、struct/enum/sum type/const/容器/方法/方法值/FFI/默认与可变参数/可选类型与收窄/match/defer/assert/for-in，F3-4 又把 `modules.py` 的 `Loader`/`Resolver` 移植成 `selfhost/vmodules`（`modules.v` + `messages.v`），import 合并与名字解析全部对齐；F3-5 再把泛型单态化补上——新增 `selfhost/vtypes`（`types.v`：`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`），`codegen.v` 预扫描登记实例（泛型函数按显式实参或按形参推导，泛型结构体递归实例化字段、克隆泛型方法，`$if T is` 按绑定裁剪 then/else）；F3-6 补齐剩余构造——多返回值（`mtuple` 展开成出参 + `a, b := f()` 拆分）、`unsafe` 语句与表达式、定长数组 `sort`、fn 类型字段与 tag、闭包 lambda（原型/定义/捕获表/`v_lam_N` 命名、局部名避开运行时符号）、方法值与方法表达式（`type_of` 的 `call` 分支 + `fn_methods` 登记）、内建 `new`/`str`/`string`/`read_file`/`write_file`/`append_file` 与别名归一、嵌入字段与模块字段路径（`field_path`/`method_path`）、interface（`ifaces` 表、`implements_iface` 实现判定、`fn_iface_*` switch 分派、`zeroiface` 零值、`$if T is <接口>` 按实现关系命中），实测 **180 passed / 0 failed / 0 unsupported**，且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 产物哈希相同（V 版生成器已能生成自己）
-- [ ] F3 C 代码生成对齐（起步：`selfhost/vparse` + `selfhost/codegen.v` 骨架，45 个文件与 `vtcc.py --no-opt` 逐字节一致）、F4 自编译跑通 241+ 用例、F5 不动点
 - [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
 

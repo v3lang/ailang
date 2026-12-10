@@ -1,6 +1,6 @@
 English | [简体中文](README.md)
 
-# vlang — Minimal V Language Implementation (v0.3.0, C/TCC by default)
+# vlang — Minimal V Language Implementation (v0.3.1, C/TCC by default)
 
 The default compilation path is **shared front end → C99 → TinyCC**: `vc.py` lexes
 and parses the source into an AST, `vtcc.py` lowers it to C, and the `vcc` driver
@@ -10,7 +10,7 @@ libc-free x86-64 runtime in GNU as (Intel syntax)** is also maintained for Linux
 static ELF, Windows PE32+, and experimental BSD / macOS targets. It serves the
 interpreter and the freestanding legacy mode.
 
-The current development version is **v0.3.0** (batch D language core: sum types,
+The current development version is **v0.3.1** (self-hosting prerequisites closed out: multiple return values, default/variadic parameters, filesystem and container helpers, allocator abstraction with `unsafe`, plus the F1/F2/F3 self-hosting diffs; batch D language core: sum types,
 generic functions and structs, `$if T is` compile-time dispatch, function values
 and closures). The interpreter is still
 tree-walking: read source → lex → recursive-descent AST → walk and evaluate.
@@ -20,7 +20,7 @@ The command-line entry point is `vlang`, and the version has a single source in
 `vlib/compiler/version.py`:
 
 ```sh
-./vlang.sh -v          # vlang 0.3.0
+./vlang.sh -v          # vlang 0.3.1
 ./vlang.sh examples/basics/hello.v
 ```
 
