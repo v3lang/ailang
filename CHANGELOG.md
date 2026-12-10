@@ -40,6 +40,15 @@ v0.4.0 开工：把自举从"源码对拍"推到"编译器真的能编出自己�
 - README / README.en / `docs/status.md` / `roadmap.md` / `selfhost/README.md`
   同步 F4、F5 与体积门禁的口径与实测数字。
 
+### Not shipped (measured, rejected)
+
+- **运行时拆多翻译单元 + 静态库缓存**：三个原型都试过，`hello` 分别得到 22,016
+  （现方案，文本裁剪保留 41/129 个 helper）、23,552（裁剪后独立 TU + 对象缓存）、
+  87,040（全量按函数拆 129+ 个对象 + `tcc -ar` 归档）字节。TCC 没有函数级 DCE、
+  PE 按对象对齐，拆得越细越大；运行时全 `static`，`g_struct_str`/`g_enum_str`
+  还与生成代码同名，跨 TU 需要 header 手术。结论与数据写进
+  `docs/tcc-backend.md`，roadmap 该项标注为实测否决。
+
 ## [0.3.1] - 2026-12-10
 
 自举前置收口版本：C 后端补齐多返回值、默认/可变参数、文件系统与容器辅助、

@@ -8,7 +8,7 @@
 
 ## 0. 当前执行计划（2026-12-10）
 
-> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；v0.4.0 已完成 F4（自编译产物跑通语料）、F5（三阶段不动点）与产物体积门禁，下一步是运行时拆多翻译单元 + 静态库缓存，并按 5.3 的顺延清单推进 `comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标。
+> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；v0.4.0 已完成 F4（自编译产物跑通语料）、F5（三阶段不动点）与产物体积门禁，运行时拆多翻译单元经实测否决（数据见 `docs/tcc-backend.md`），下一步按 5.3 的顺延清单推进编译缓存、`comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
 ### 批次 A：v0.2.2 收口（已完成）
@@ -523,6 +523,12 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   （48 KB / 64 KB）即失败；基线随提交走，等于和上一提交对比；`scripts/ci_linux.sh`
   已把体积门禁、三条差分与自举一起接进 CI
 - [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
+  —— **2026-12-10 实测否决，按原样不做**：三种原型分别得到 `hello` 22,016（现方案，
+  文本裁剪 41/129 helper）、23,552（裁剪后独立 TU + 对象缓存）、87,040（全量按函数拆
+  129+ 对象 + `tcc -ar` 归档）字节；TCC 没有函数级 DCE，PE 按对象对齐，拆得越细越大；
+  运行时全 `static`，`g_struct_str`/`g_enum_str` 还与生成代码同名，跨 TU 需要 header
+  手术。数据与结论见 `docs/tcc-backend.md` 的“运行时拆分与静态库缓存：实测结论”，
+  体积继续由 `rt_trim` + `make test-size` 兜住
 
 ### 自举前置批次 E（已完成 2026-12-10）
 
@@ -545,8 +551,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   - V 侧没有异常：`take()` 失败把首个错误写进 `p.bad`，之后所有遍历循环写成 `for !p.bad && ...`，投机解析（泛型结构体字面量、`map[K]V{}`、`[]T{}`、`[N]T{}`、`a, b := f()`）用 `save := p.pos` + `p.restore(save)` 回滚
   - 方法不能多返回值，多值传递改走 `Parser` 的 scratch 字段（`sc_params / sc_types / sc_idx / sc_val / sc_variadic / sc_ok`），`parse_params`、`parse_type_params`、`try_multi_assign`、`generic_call` 共用这套约定
 - [x] F3（完成）C 代码生成对齐：Parser 抽成 `selfhost/vparse` 供 Codegen 复用，`selfhost/codegen.v` 用本子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 用 `--no-opt` 逐字节对拍 C 源码（`make test-cgen`）；已覆盖标量/算术/条件/循环/函数调用/内建 print 族、struct/enum/sum type/const/容器/方法/方法值/FFI/默认与可变参数/可选类型与收窄/match/defer/assert/for-in，F3-4 又把 `modules.py` 的 `Loader`/`Resolver` 移植成 `selfhost/vmodules`（`modules.v` + `messages.v`），import 合并与名字解析全部对齐；F3-5 再把泛型单态化补上——新增 `selfhost/vtypes`（`types.v`：`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`），`codegen.v` 预扫描登记实例（泛型函数按显式实参或按形参推导，泛型结构体递归实例化字段、克隆泛型方法，`$if T is` 按绑定裁剪 then/else）；F3-6 补齐剩余构造——多返回值（`mtuple` 展开成出参 + `a, b := f()` 拆分）、`unsafe` 语句与表达式、定长数组 `sort`、fn 类型字段与 tag、闭包 lambda（原型/定义/捕获表/`v_lam_N` 命名、局部名避开运行时符号）、方法值与方法表达式（`type_of` 的 `call` 分支 + `fn_methods` 登记）、内建 `new`/`str`/`string`/`read_file`/`write_file`/`append_file` 与别名归一、嵌入字段与模块字段路径（`field_path`/`method_path`）、interface（`ifaces` 表、`implements_iface` 实现判定、`fn_iface_*` switch 分派、`zeroiface` 零值、`$if T is <接口>` 按实现关系命中），实测 **180 passed / 0 failed / 0 unsupported**，且 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 产物哈希相同（V 版生成器已能生成自己）
-- [ ] 产物体积进 CI 门禁（上限阈值 + 与上一提交对比）
-- [ ] 运行时拆多翻译单元 + 静态库缓存，把单二进制压到 per-function 粒度（依赖编译缓存）
+- 顺延项（F4 自编译跑语料、F5 不动点、产物体积门禁、运行时拆多翻译单元）的现状见
+  `### v0.4.0（进行中，2026-12-10 起）`：前三项已完成，第四项经实测否决
 
 ### v0.4.0 — 运行时、内存与并发（P3）
 
