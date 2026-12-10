@@ -1,3 +1,0 @@
-fn main() {
-	if 1 { println(2) }
-}
