@@ -629,6 +629,16 @@ msg_warn_unused_var: .asciz "unused variable `{name}`"
 .globl msg_warn_unused_import
 msg_warn_unused_import: .asciz "unused import `{name}`"
 
+/* ---- build cache (vcache.py) ----------------------------------------- */
+.globl msg_cache_hit
+msg_cache_hit:     .asciz "cache: hit {key}"
+.globl msg_cache_write
+msg_cache_write:   .asciz "vcache: error: cannot write cache entry: "
+.globl msg_cache_stats
+msg_cache_stats:   .asciz "cache: {entries} entries, {bytes} bytes in {path}"
+.globl msg_cache_clear
+msg_cache_clear:   .asciz "cache: removed {entries} entries ({bytes} bytes) from {path}"
+
 /* ---- command-line usage (program name differs on Windows) ------------ */
 .globl msg_usage_unix
 msg_usage_unix:    .asciz "usage: v001 <file.v> [--tokens] [--ast]"

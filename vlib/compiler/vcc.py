@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from version import VERSION
+import vcache
 
 ROOT = Path(__file__).resolve().parents[2]
 VTCC = ROOT / "vlib" / "compiler" / "vtcc.py"
@@ -131,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--asm", action="store_true", help="use legacy freestanding GAS backend")
     parser.add_argument("--keep-c", action="store_true", help="write the generated C next to the output")
     parser.add_argument("--c-out", help="explicit path for generated C (implies --keep-c)")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="bypass the build cache (also VLANG_NO_CACHE=1)")
     parser.add_argument("--verbose", action="store_true", help="print compiler commands")
     args = parser.parse_args(argv)
 
@@ -181,6 +184,33 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
 
+    mode = "release" if args.release else "debug"
+    # The executable is cached under a digest of the compiler sources, the
+    # runtime, the entry file, the flags and the resolved C compiler.  Runs
+    # that ask for the generated C (--keep-c / --c-out) or for the command
+    # lines (--verbose) always build, because a hit cannot produce either.
+    cache_on = (vcache.enabled() and not args.no_cache and not args.verbose
+                and not args.keep_c and not args.c_out)
+    cache_root = vcache.cache_root()
+    cache_key = ""
+    if cache_on:
+        try:
+            stat = Path(compiler).resolve().stat()
+            cc_ident = f"{stat.st_size}:{int(stat.st_mtime)}"
+        except OSError:
+            cc_ident = "unknown"
+        cache_key = vcache.build_key(vcache.EXE_KIND, src, {
+            "release": "1" if args.release else "0",
+            "cc": cc_name,
+            "cc_path": str(Path(compiler).resolve()),
+            "cc_ident": cc_ident,
+        })
+        entry = vcache.lookup(cache_root, vcache.EXE_KIND, cache_key)
+        if entry is not None:
+            vcache.restore(entry, out)
+            print(f"built: {out} (cc={cc_name}, mode={mode}, cached)")
+            return 0
+
     c_out: Path
     cleanup = False
     if args.c_out:
@@ -194,12 +224,23 @@ def main(argv: list[str] | None = None) -> int:
         c_out = Path(tmp_name)
         cleanup = True
 
+    deps_file: Path | None = None
     try:
         gen_cmd = [sys.executable, str(VTCC), str(src), "-o", str(c_out)]
+        if cache_on:
+            fd, deps_name = tempfile.mkstemp(prefix=f"vlang-{src.stem}-", suffix=".deps")
+            os.close(fd)
+            deps_file = Path(deps_name)
+            gen_cmd += ["--deps-out", str(deps_file)]
         if args.verbose:
             gen_cmd.append("--stats")
             print("+", " ".join(gen_cmd))
-        if run(gen_cmd) != 0:
+        generated = subprocess.run(gen_cmd, capture_output=True, text=True)
+        if generated.stdout:
+            sys.stdout.write(generated.stdout)
+        if generated.stderr:
+            sys.stderr.write(generated.stderr)
+        if generated.returncode != 0:
             return 2
 
         cc_cmd = [compiler] + compiler_flags(args.release) + ["-o", str(out), str(c_out)]
@@ -215,7 +256,18 @@ def main(argv: list[str] | None = None) -> int:
         rc = run(cc_cmd, env=cc_env)
         if rc != 0:
             return rc
+        if cache_on and deps_file is not None:
+            deps = [line.strip() for line in
+                    deps_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+            vcache.store(cache_root, vcache.EXE_KIND, cache_key,
+                         [(vcache.MAIN_ARTIFACT, out)], deps,
+                         stderr=generated.stderr or "")
     finally:
+        if deps_file is not None:
+            try:
+                deps_file.unlink()
+            except OSError:
+                pass
         if cleanup:
             for path in (c_out, c_out.with_name("funcs.c"), c_out.with_name("messages.h")):
                 try:
@@ -223,7 +275,6 @@ def main(argv: list[str] | None = None) -> int:
                 except OSError:
                     pass
 
-    mode = "release" if args.release else "debug"
     print(f"built: {out} (cc={cc_name}, mode={mode})")
     return 0
 

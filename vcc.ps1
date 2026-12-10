@@ -19,6 +19,7 @@ param(
     [switch]$Asm,
     [switch]$KeepC,
     [switch]$ShowCommands,
+    [switch]$NoCache,
     [switch]$Version
 )
 
@@ -32,7 +33,7 @@ if ($Version) {
 }
 
 if (-not $Src) {
-    Write-Error 'missing source file: .\vcc.ps1 <file.v> [-Out <exe>] [-Release] [-Cc tcc|gcc|clang] [-Version]'
+    Write-Error 'missing source file: .\vcc.ps1 <file.v> [-Out <exe>] [-Release] [-Cc tcc|gcc|clang] [-NoCache] [-Version]'
     exit 2
 }
 
@@ -43,6 +44,7 @@ if ($Cc -ne 'auto') { $CliArgs += @('--cc', $Cc) }
 if ($Asm) { $CliArgs += '--asm' }
 if ($KeepC) { $CliArgs += '--keep-c' }
 if ($ShowCommands) { $CliArgs += '--verbose' }
+if ($NoCache) { $CliArgs += '--no-cache' }
 
 & $Python (Join-Path $Root 'vlib\compiler\vcc.py') @CliArgs
 exit $LASTEXITCODE

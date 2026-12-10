@@ -61,4 +61,8 @@ TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
 echo "== product size gate =="
 TCC="$CC" python3 tests/run_size_gate.py
 
+echo "== build cache =="
+# Each case uses its own VLANG_CACHE_DIR, so the repo cache stays untouched.
+TCC="$CC" python3 tests/run_cache_tests.py
+
 echo "== CI OK: $CC_KIND =="

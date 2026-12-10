@@ -34,6 +34,7 @@ import sem
 import viropt
 import modules
 import rt_trim
+import vcache
 
 # Value tags are shared with the interpreter/AOT backend.
 T_INT = 0
@@ -2421,6 +2422,7 @@ def normalize_interfaces(interfaces: Dict[str, InterfaceDecl],
 def generate(src: str, source_path: str = "", optimize: bool = True,
              stats: Optional[viropt.Stats] = None,
              warnings: Optional[List[Tuple[Optional[Tuple[str, int]], str]]] = None,
+             deps: Optional[List[str]] = None,
              ) -> str:
     source_name = source_path or "<input>"
     if source_path and Path(source_path).is_file():
@@ -2430,6 +2432,13 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
             if not hasattr(exc, "pos"):
                 exc.pos = (source_path, 0)
             raise
+        if deps is not None:
+            # Every file the front end actually read is a dependency of the
+            # generated C; the build cache revalidates this list on a hit.
+            deps.extend(str(Path(p).resolve()) for p in loaded.sources)
+            root, has_vmod = modules.project_root(source_path)
+            if has_vmod:
+                deps.append(str((root / "v.mod").resolve()))
         funcs = loaded.funcs
         structs = loaded.structs
         func_params = loaded.func_params
@@ -2511,20 +2520,26 @@ def generate(src: str, source_path: str = "", optimize: bool = True,
 
 
 def main() -> int:
-    usage = "usage: vtcc.py <file.v> [-o out.c] [--check] [--no-opt] [--stats]"
+    usage = ("usage: vtcc.py <file.v> [-o out.c] [--check] [--no-opt] [--stats] "
+             "[--deps-out file] [--no-cache]")
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
         print(usage, file=sys.stderr)
         return 2
     src_path = args[0]
     out_path: Optional[str] = None
+    deps_path: Optional[str] = None
     check = False
     optimize = True
     show_stats = False
+    no_cache = False
     i = 1
     while i < len(args):
         if args[i] == "-o" and i + 1 < len(args):
             out_path = args[i + 1]
+            i += 2
+        elif args[i] == "--deps-out" and i + 1 < len(args):
+            deps_path = args[i + 1]
             i += 2
         elif args[i] == "--check":
             check = True
@@ -2535,25 +2550,47 @@ def main() -> int:
         elif args[i] == "--stats":
             show_stats = True
             i += 1
+        elif args[i] == "--no-cache":
+            no_cache = True
+            i += 1
         else:
             print(usage, file=sys.stderr)
             return 2
+    out = Path(out_path) if out_path else None
+    # A hit cannot replay --stats output or a warning, so those runs bypass the
+    # cache entirely (see vcache's docstring for the full rule).
+    cache_on = (out is not None and not check and not show_stats
+                and not no_cache and vcache.enabled())
+    cache_root = vcache.cache_root()
+    cache_key = ""
+    if cache_on:
+        cache_key = vcache.build_key(
+            vcache.C_KIND, Path(src_path), {"opt": "1" if optimize else "0"})
+        entry = vcache.lookup(cache_root, vcache.C_KIND, cache_key)
+        if entry is not None:
+            vcache.restore(entry, out)
+            if deps_path:
+                Path(deps_path).write_text(
+                    "\n".join(vcache.deps_of(entry)) + "\n", encoding="utf-8")
+            return 0
     try:
         with open(src_path, "r", encoding="utf-8") as f:
             src = f.read()
         stats = viropt.Stats()
         collected: List[Tuple[Optional[Tuple[str, int]], str]] = []
+        deps: List[str] = []
         code = generate(src, src_path, optimize=optimize, stats=stats,
-                        warnings=collected)
+                        warnings=collected, deps=deps)
+        warn_text = ""
         for pos, text in collected:
-            print(format_position(pos) + msg("vc_warning") + text,
-                  file=sys.stderr)
+            line = format_position(pos) + msg("vc_warning") + text + "\n"
+            warn_text += line
+            sys.stderr.write(line)
         if show_stats:
             print(f"vtcc: ir {stats}", file=sys.stderr)
         if check:
             return 0
-        if out_path:
-            out = Path(out_path)
+        if out is not None:
             out.parent.mkdir(parents=True, exist_ok=True)
             with open(out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(code)
@@ -2563,12 +2600,21 @@ def main() -> int:
             # drag the whole catalog into every binary.
             runtime = rt_trim.trim_runtime(
                 FUNCS_C.read_text(encoding="utf-8"), code)[0]
-            with open(out.with_name("funcs.c"), "w", encoding="utf-8",
-                      newline="\n") as f:
+            runtime_out = out.with_name("funcs.c")
+            messages_out = out.with_name("messages.h")
+            with open(runtime_out, "w", encoding="utf-8", newline="\n") as f:
                 f.write(runtime)
-            shutil.copyfile(MESSAGES_H, out.with_name("messages.h"))
+            shutil.copyfile(MESSAGES_H, messages_out)
+            if cache_on:
+                vcache.store(cache_root, vcache.C_KIND, cache_key,
+                             [(vcache.MAIN_ARTIFACT, out),
+                              ("funcs.c", runtime_out),
+                              ("messages.h", messages_out)],
+                             deps, stderr=warn_text)
         else:
             sys.stdout.write(code)
+        if deps_path and deps:
+            Path(deps_path).write_text("\n".join(deps) + "\n", encoding="utf-8")
     except (ValueError, OSError) as exc:
         print(format_diagnostic(exc) + msg("vc_prefix") + str(exc), file=sys.stderr)
         return 2

@@ -27,6 +27,9 @@ Thumbs.db
 __pycache__/
 *.pyc
 
+# build cache (content-addressed, see vlib/compiler/vcache.py)
+/.cache/
+
 # local third-party toolchains (not redistributed)
 /third/tcc/*
 !/third/tcc/README.md

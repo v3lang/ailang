@@ -879,9 +879,12 @@ fn main() {
 | `make test-cgen` | 180 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：180 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 208 个诊断夹具跳过 |
 | `make test-selfhost` | 180 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 180 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
+| `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
+`make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
+不计入 586。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
 C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
@@ -909,6 +912,13 @@ Python 自己拒绝的 208 个诊断夹具直接跳过。解析器同时抽成
 22,016 / 25,600 字节，v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），
 超过基线 2% 或超过硬上限（48 KB / 64 KB）即失败；Linux 没有基线时按硬上限判定，
 `--update` 才有意刷新基线。
+`make test-cache` 自检编译缓存：`vlib/compiler/vcache.py` 的内容键覆盖编译器源码、
+消息目录、C 运行时、入口文件字节与路径写法、cwd、构建标志与 C 编译器身份，条目另存
+本次读过的文件与所在目录摘要并在命中前逐个复核。实测 Windows TCC 0.9.27：`hello`
+162 → 67 ms、`selfhost/codegen.v` 879 → 97 ms（97 ms 是 Python 启动 + 前端导入的地板），
+40 个 `tests/c_only` 语料 102 → 93 ms/个；整套 `run_cgen_diff_tests.py` 基本不变
+（61.6 s → 64.8 s），因为那部分时间花在自举出的 `bin/vlang` 上。设计说明见
+`docs/build-cache.md`。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
 `vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.1`，并拒绝多余的版本参数。

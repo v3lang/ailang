@@ -100,6 +100,14 @@ w64devkit GCC 15.2。生成的 C 以 `#include "funcs.c"` 直接引入运行时�
 三地址 IR 后做常量折叠，语句层做常量传播、常量条件分支删除和不可达代码删除。
 用 `--no-opt` 关闭，用 `--stats` 查看统计；`vcc --verbose` 会自动透传 `--stats`。
 
+默认还开启 **编译缓存**（`vlib/compiler/vcache.py`）：键覆盖编译器源码、消息目录、
+C 运行时、入口文件字节与路径写法、cwd、构建标志与 C 编译器身份；条目另记本次读过的
+文件和所在目录，命中前逐个校验，所以改模块、往模块目录加文件、删模块都会失效。
+`vcc` 缓存最终可执行文件，`vtcc` 缓存生成的 C，告警文本随条目一起重放。实测
+`hello` 162 → 67 ms、`selfhost/codegen.v` 879 → 97 ms。关掉用 `--no-cache` 或
+`VLANG_NO_CACHE=1`，换目录用 `VLANG_CACHE_DIR`，细节见
+[docs/build-cache.md](docs/build-cache.md)。
+
 ```sh
 # Linux / macOS / WSL
 ./vcc.sh examples/basics/hello.v                      # 默认 TCC，输出 bin/hello

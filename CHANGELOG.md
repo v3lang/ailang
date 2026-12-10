@@ -31,12 +31,26 @@ v0.4.0 开工：把自举从"源码对拍"推到"编译器真的能编出自己�
   `tests/size_baseline.json`（Windows TCC：22,016 / 25,600 字节），超基线 2%
   或超硬上限（48 KB / 64 KB）即失败；Linux 无基线时按硬上限判定，`--update`
   才刷新基线。基线随提交走，等于跟上一提交比较。
+- **编译缓存（内容寻址）**：新增 `vlib/compiler/vcache.py`。键覆盖编译器自身源码、
+  `messages.inc`（或当前 `V001_MESSAGES` 指的目录）、`crt/` 运行时、入口文件字节
+  与路径写法、cwd、构建标志与 C 编译器身份；条目另记本次读过的文件与所在目录摘要，
+  命中前逐个校验，所以改模块、往模块目录加文件、删模块都会失效。`vcc` 缓存最终
+  可执行文件（命中时不再启动 vtcc 与 C 编译器），`vtcc` 缓存生成的 C 与
+  `funcs.c`/`messages.h`，告警文本随条目重放。新增 `--no-cache`、`vcc.ps1 -NoCache`、
+  `VLANG_CACHE_DIR`、`VLANG_NO_CACHE`。实测 Windows TCC 0.9.27：`hello` 162 → 67 ms、
+  `selfhost/codegen.v` 879 → 97 ms、40 个语料文件 102 → 93 ms/个。
+- **缓存自检**：`tests/run_cache_tests.py`（`make test-cache`）21 项，覆盖冷/热命中、
+  产物删除后命中复原、`touch` 不失效、改源/改模块/加文件/换标志/换 cwd/换路径写法
+  全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、
+  条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear`。
 
 ### Changed
 
 - `scripts/ci_linux.sh` 补上此前没进 CI 的三条自举差分（lexer/AST/cgen）与
   新增的自举不动点、语料重跑、体积门禁，`make` 侧对应新增
-  `test-selfhost` / `test-size` 目标。
+  `test-selfhost` / `test-size` 目标；本轮再把缓存自检接进 CI 并新增 `test-cache`。
+- `.gitignore` 忽略 `/.cache/`（默认缓存根）；`vcc.py` 的固定输出行在命中时追加
+  `, cached`，`vtcc.py` 新增 `--deps-out` 供驱动层记录依赖。
 - README / README.en / `docs/status.md` / `roadmap.md` / `selfhost/README.md`
   同步 F4、F5 与体积门禁的口径与实测数字。
 

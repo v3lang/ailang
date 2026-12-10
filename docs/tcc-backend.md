@@ -411,7 +411,8 @@ per-function 粒度。三种原型都试过了，结论是**在现有工具链�
 所以体积这条线由两件事兜住：`rt_trim.py` 的可达性裁剪（按函数）+ `make test-size`
 的门禁（基线 22,016 / 25,600，超 2% 或超硬上限即红）。真正还值得做的缓存是
 “源文件哈希 → 跳过重编”，那是 roadmap 里单独的一条（编译缓存/增量构建），
-与本项无关。
+与本项无关——它已在 v0.4.0 落地为 `vlib/compiler/vcache.py`，说明见
+[docs/build-cache.md](build-cache.md)（`hello` 162 → 67 ms、`codegen.v` 879 → 97 ms）。
 
 ## 验证状态
 

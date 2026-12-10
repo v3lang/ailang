@@ -109,6 +109,14 @@ def _check_vmod(root: Path) -> None:
         raise ValueError(vc.msg("msg_module_vmod_name"))
 
 
+def project_root(entry_path: str) -> Tuple[Path, bool]:
+    """Project root of an entry file and whether that root has a `v.mod`.
+
+    Public wrapper used by the build cache to track `v.mod` as a dependency.
+    """
+    return _find_project_root(Path(entry_path).resolve())
+
+
 class Loader:
     def __init__(self, entry_path: str, stdlib_root: Optional[Path] = None,
                  cwd: Optional[Path] = None) -> None:

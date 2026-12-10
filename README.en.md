@@ -134,6 +134,18 @@ constant folding, and the statement layer performs constant propagation, constan
 condition elimination, and unreachable-code removal. Disable it with `--no-opt`
 and inspect it with `--stats`; `vcc --verbose` forwards `--stats` automatically.
 
+A **build cache** is on by default as well (`vlib/compiler/vcache.py`). The key
+covers the compiler sources, the message catalog, the C runtime, the entry file
+bytes and path spelling, the working directory, the build flags and the resolved
+C compiler. Each entry also records the files the build read plus their directory
+listings, and a hit is served only when every one of them still hashes the same,
+so editing a module, adding a file to a module directory or deleting a module all
+invalidate it. `vcc` caches the executable, `vtcc` caches the generated C, and
+warnings are stored and replayed with the artifact. Measured on Windows TCC
+0.9.27: `hello` 162 → 67 ms, `selfhost/codegen.v` 879 → 97 ms. Turn it off with
+`--no-cache` or `VLANG_NO_CACHE=1`, relocate it with `VLANG_CACHE_DIR`; see
+[docs/build-cache.md](docs/build-cache.md).
+
 ```sh
 # Linux / macOS / WSL
 ./vcc.sh examples/basics/hello.v                      # default TCC, output bin/hello
@@ -704,6 +716,7 @@ vlib/compiler/vcc.py    default compilation driver (TCC/C, --release optimizatio
 vlib/compiler/vtcc.py   C99 backend (reuses vc.py's lex/Parser)
 vlib/compiler/modules.py module discovery, v.mod, recursive loading, cycle detection, qualified-name resolution and AST merging
 vlib/compiler/viropt.py expression three-address IR + statement-level constant propagation/dead branches/unreachable removal
+vlib/compiler/vcache.py content-addressed build cache (exe + generated C, import-graph revalidation)
 vlib/compiler/crt/funcs.c  C runtime (generated C includes it with `#include "funcs.c"`)
 vlib/math/os/strings/arrays  Minimal standard library (FFI, builtins, or pure V)
 vlib/README.md  Standard-library API, constraints, and module checklist
