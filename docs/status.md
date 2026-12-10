@@ -1,12 +1,13 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.3.1（2026-12-10）。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.4.0（2026-12-10）。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
 最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体、
 函数值/闭包、`$if T is` 编译期分派、多返回值、默认/可变参数、文件系统与
 `strings.Builder`/排序、分配器抽象与最小 `unsafe` 已落地；词法器/语法分析器/C
-代码生成器三件自举武器的逐字节差分全部对齐；同名重载仍留待解冻批次。
+代码生成器三件自举武器的逐字节差分全部对齐，且 F4/F5 把自举推到“自编译产物跑通
+语料 + 三阶段不动点”；产物体积有 CI 门禁，编译缓存默认开启。同名重载仍留待解冻批次。
 
 ## 能力矩阵
 
@@ -921,7 +922,7 @@ Python 自己拒绝的 208 个诊断夹具直接跳过。解析器同时抽成
 `docs/build-cache.md`。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
-`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.3.1`，并拒绝多余的版本参数。
+`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.4.0`，并拒绝多余的版本参数。
 `tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
 优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2

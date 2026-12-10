@@ -2,7 +2,11 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。当前发布版本为 0.3.1（自举前置收口：多返回值、
+legacy 路径保持零 libc 依赖。当前发布版本为 0.4.0（自举闭环 + 编译缓存：
+F4 用自编译产物跑通 180 个语料、F5 三阶段 C 逐字节相同即编译器已是自身不动点、
+产物体积进 CI 门禁、新增内容寻址编译缓存把 `hello` 从 162 ms 压到 67 ms、
+`selfhost/codegen.v` 从 879 ms 压到 97 ms；运行时拆多翻译单元一项经实测否决）；
+0.3.1 是自举前置收口版本（多返回值、
 默认/可变参数、`os` 文件系统与 `strings.Builder`/排序、分配器抽象与最小 `unsafe`、
 运行时按可达性裁剪，以及 F1/F2/F3 三条自举差分——词法器 393 个文件、AST 368 个文件、
 C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` 已能生成自己）；
@@ -12,10 +16,11 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.4.0] - 2026-12-10
 
-v0.4.0 开工：把自举从"源码对拍"推到"编译器真的能编出自己并跑语料"，并给产物
-体积上闸。
+自举闭环 + 编译缓存版本：把自举从“源码对拍”推到“编译器真的能编出自己并跑语料”，
+给产物体积上闸，并让重复编译真正变快。运行时拆多翻译单元一项做了三个原型后
+按实测否决，只留结论。
 
 ### Added
 
@@ -62,6 +67,22 @@ v0.4.0 开工：把自举从"源码对拍"推到"编译器真的能编出自己�
   PE 按对象对齐，拆得越细越大；运行时全 `static`，`g_struct_str`/`g_enum_str`
   还与生成代码同名，跨 TU 需要 header 手术。结论与数据写进
   `docs/tcc-backend.md`，roadmap 该项标注为实测否决。
+
+### Verified
+
+Windows 11 / TinyCC 0.9.27（2026-12-10 实测；Linux 侧本轮未复跑，CI 会在
+Ubuntu 22.04 上以 TCC 与 GCC 两档重跑）：
+
+- `make test-selfhost`：`stage1.c == stage2.c == stage3.c` 逐字节相同；`bin/vlang.exe`
+  4,193,280 字节；F4 语料 180 passed / 0 failed / 0 unsupported / 208 skipped；
+  smoke `hello`/`fib` 2/2 输出与退出码一致；一轮 95.1 s。
+- `make test-size`：`hello` 22,016、`fib` 25,600 字节，均与基线同值（+0.0%）。
+- `make test-cache`：21/21。冷热实测 `vcc hello.v` 162 → 67 ms、
+  `vtcc selfhost/codegen.v` 879 → 97 ms、40 个 c_only 语料 102 → 93 ms/个；
+  整套 `run_cgen_diff_tests.py` 61.6 → 64.8 s（不省，时间是自举二进制在花）。
+- 差分与回归：cgen 180/0/0/208、lexer 393/0、AST 368/0 + 25 双侧拒绝、
+  conformance 19/19、IR 7/7、c_only 272/272、modules 83/83、module-lookup 5/5、
+  version 4/4。
 
 ## [0.3.1] - 2026-12-10
 
