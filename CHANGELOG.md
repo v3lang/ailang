@@ -63,6 +63,35 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
      interface 4、多返回值 2，以及数组内建 `sort`/`arr.sort()`、嵌入字段路径、
      `[3]int` 方法、`v.mod` 模块目录各 1。诊断夹具 206 个仍跳过。
 
+- **C 代码生成对齐 F3-4：import 模块加载与名字解析**：把 `vlib/compiler/modules.py`
+  的 `Loader`/`Resolver` 移植成 `selfhost/vmodules`，`codegen.v` 在存在 `import`
+  或 `v.mod` 时改走 V 版合并，`python tests/run_cgen_diff_tests.py` 从
+  **110 passed / 0 failed / 69 unsupported** 推进到
+  **134 passed / 0 failed / 45 unsupported**（208 个诊断夹具仍由 Python 拒绝跳过）：
+
+  1. `selfhost/vmodules/modules.v`：`ModFile`/`ModUnit`/`Program`/`Loader`/
+     `Resolver`，含 `v.mod` 向上找项目根、七段候选目录顺序（`stdlib/`、cwd、
+     项目根、入口目录各自 `<rel>` 与 `<modules>/<rel>` 回退）、
+     `status` visiting/loaded 循环检测与 `stk` 栈链。
+  2. 合并按模块插入序逐文件处理 consts→aliases→sums→enums→ifaces→funcs→
+     generics→structs→generic structs→methods→generic methods，键为
+     `module.name`（`main` 不加前缀），重复声明报 `msg_dup_decl`。
+  3. `Resolver` 复刻 `type_name`/`call_name`/`expr`：别名与私有可见性
+     （函数/结构体/枚举/类型/常量/接口各自 `msg_private_*`）、`C.` 前缀直通、
+     sum 构造、`local_types` 收窄、导入常量与枚举字面量、导入函数当值。
+  4. `selfhost/vmodules/messages.v`：18 条模块诊断文案全部集中成 `pub const`，
+     用 `fill`/`fill2` 拼占位符，不在代码里内联错误串。
+  5. `codegen.v`：`main` 按 `p.imports.len > 0 || os.exists(v.mod)` 选择
+     `vmodules.load`，用 `Program` 重建 `G`；const 定义与引用统一走 `c_name`
+     （`v_math2__BASE`）；变量分支补 `v_fn_new(v_fnv_<name>, v_void())`
+     以对齐函数值。
+  6. `vparse.str_int` 支持前导 `-`（`inc` 的 `-1` 步长依赖它），此前把 `i -= 1`
+     生成成 `v_inc(v_i, 1)`。
+
+  仍未覆盖（退出码 4，45 个）：泛型 18、闭包 lambda 5、interface 5、
+  多返回值表达式与声明 8，以及 `[3]int` 的 `sort`、`fn(...)` 类型字段、
+  嵌入字段路径、`sum`/`str` 方法、未知字段各 1。
+
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
   与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`

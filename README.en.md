@@ -600,14 +600,14 @@ Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
 C-only 272/272 and modules 83/83 are green on all four toolchains;
 `make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
-the Python one token by token over all 390 `.v` files (390/390);
+the Python one token by token over all 392 `.v` files (392/392);
 `make test-ast` diffs the V rewrite of the parser (`selfhost/parse.v`) against
-`tests/dump_ast.py` over the same corpus: 365 files match line by line and the
+`tests/dump_ast.py` over the same corpus: 367 files match line by line and the
 25 diagnostic fixtures are rejected by both sides; `make test-cgen` diffs the V
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
-byte by byte: 110 files match, 0 differ, and 69 constructs are still reported as
-unsupported (exit code 4: module imports, generics, lambdas, interfaces, multiple
-return values). Official
+byte by byte: 134 files match, 0 differ, and 45 constructs are still reported as
+unsupported (exit code 4: generics, lambdas, interfaces, multiple return values).
+Official
 conformance is 19/19 (live diff on Windows, golden-only on Linux); Linux AOT is
 25/25 and base `make test` is green on both platforms. C/TCC,
 `sem`, `modules`, `viropt`, and the Legacy AOT share `vlib/compiler/front.py`; the
