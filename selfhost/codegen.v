@@ -16,6 +16,12 @@ import vparse
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
 const t_anysum = -2
+const msg_sum_as_head = 'cannot `as` cast `'
+const msg_sum_as_mid = '` to `'
+const msg_sum_as_tail = '`: value holds a different member'
+const t_str = 1
+const t_arr = 3
+const t_map = 4
 const t_obj = 100
 const t_enum_base = 200
 
@@ -30,6 +36,20 @@ mut:
 	methods    []vparse.MethodDecl
 	structs    []vparse.StructDecl
 	enums      []vparse.EnumDecl
+	sums       []string
+	sums_t     []string
+	alias_names []string
+	alias_types []string
+	ifaces     []vparse.IfaceDecl
+	consts_n   []string
+	consts_v   []vparse.Node
+	defers     []vparse.Node
+	narrow_n   []string
+	narrow_t   []string
+	narrow_x   []string
+	nres_n     string
+	nres_t     string
+	nres_x     string
 	names      map[string]int
 	var_types  map[string]string
 	var_mut    map[string]bool
@@ -64,7 +84,7 @@ fn (mut g G) label(prefix string) string {
 }
 
 fn (g G) c_name(name string) string {
-	return 'v_' + name
+	return 'v_' + name.replace('.', '__')
 }
 
 fn (g G) c_field(name string) string {
@@ -72,11 +92,11 @@ fn (g G) c_field(name string) string {
 }
 
 fn (g G) c_func(name string) string {
-	return 'fn_' + name
+	return 'fn_' + name.replace('.', '__')
 }
 
 fn (g G) c_fnv(name string) string {
-	return 'v_fnv_' + name
+	return 'v_fnv_' + name.replace('.', '__')
 }
 
 fn (mut g G) fail(what string) {
@@ -91,6 +111,13 @@ fn (mut g G) declare(name string, mutable bool, stype string) {
 	if stype != '' {
 		g.var_types[name] = stype
 	}
+}
+
+fn (g G) var_type(name string) string {
+	if name in g.var_types {
+		return g.var_types[name]
+	}
+	return ''
 }
 
 fn (g G) has_var(name string) bool {
@@ -128,28 +155,6 @@ fn (g G) c_string(text string) string {
 		i = i + 1
 	}
 	return out + '"'
-}
-
-fn (g G) zero_for(ftype string) string {
-	if ftype == 'string' {
-		return 'v_str("")'
-	}
-	if ftype == 'bool' {
-		return 'v_bool(0)'
-	}
-	if ftype == 'void' {
-		return 'v_void()'
-	}
-	if ftype == 'f32' {
-		return 'v_float_tag(0.0, 18)'
-	}
-	if ftype == 'f64' {
-		return 'v_float_tag(0.0, 19)'
-	}
-	if ftype == 'voidptr' {
-		return 'v_ptr(NULL)'
-	}
-	return 'v_int(0)'
 }
 
 fn type_tag(name string) int {
@@ -223,6 +228,839 @@ fn lit_text(node vparse.Node) string {
 	return node.kids[0].text
 }
 
+// ---------------------------------------------------------------- type tables
+
+fn (g G) struct_index(name string) int {
+	mut i := 0
+	for i < g.structs.len {
+		if g.structs[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) struct_known(name string) bool {
+	return g.struct_index(name) >= 0
+}
+
+fn (g G) struct_fields(name string) []vparse.Field {
+	idx := g.struct_index(name)
+	if idx < 0 {
+		return []vparse.Field{}
+	}
+	return g.structs[idx].fields
+}
+
+fn (g G) field_index(parent string, field string) int {
+	fields := g.struct_fields(parent)
+	mut i := 0
+	for i < fields.len {
+		if fields[i].name == field {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) field_type_of(parent string, field string) string {
+	fields := g.struct_fields(parent)
+	mut i := 0
+	for i < fields.len {
+		if fields[i].name == field {
+			return g.norm(fields[i].typ)
+		}
+		i = i + 1
+	}
+	return ''
+}
+
+fn (g G) enum_index(name string) int {
+	mut i := 0
+	for i < g.enums.len {
+		if g.enums[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) enum_known(name string) bool {
+	return g.enum_index(name) >= 0
+}
+
+fn (g G) sum_known(name string) bool {
+	mut i := 0
+	for i < g.sums.len {
+		if g.sums[i] == name {
+			return true
+		}
+		i = i + 1
+	}
+	return false
+}
+
+fn (g G) method_index(owner string, name string) int {
+	mut i := 0
+	for i < g.methods.len {
+		if g.methods[i].owner == owner && g.methods[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) method_known(owner string, name string) bool {
+	return g.method_index(owner, name) >= 0
+}
+
+fn (g G) fn_index(name string) int {
+	mut i := 0
+	for i < g.funcs.len {
+		if g.funcs[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) fn_known(name string) bool {
+	return g.fn_index(name) >= 0
+}
+
+fn (g G) fn_ret(name string) string {
+	idx := g.fn_index(name)
+	if idx < 0 {
+		return ''
+	}
+	return g.norm(g.funcs[idx].ret)
+}
+
+fn (g G) fn_ptypes(name string) []string {
+	idx := g.fn_index(name)
+	if idx < 0 {
+		return []string{}
+	}
+	mut out := []string{}
+	for t in g.funcs[idx].ptypes {
+		out << g.norm(t)
+	}
+	return out
+}
+
+fn (g G) norm(t string) string {
+	mut out := t
+	mut i := 0
+	for i < g.alias_names.len {
+		if out == g.alias_names[i] {
+			out = g.alias_types[i]
+		}
+		i = i + 1
+	}
+	return out
+}
+
+fn (g G) sum_index(name string) int {
+	mut i := 0
+	for i < g.sums.len {
+		if g.sums[i] == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) sum_variants(name string) []string {
+	mut out := []string{}
+	prefix := name + '|'
+	for item in g.sums_t {
+		if vparse.segstr(item, 0, prefix.len) == prefix {
+			out << vparse.segfrom(item, prefix.len)
+		}
+	}
+	return out
+}
+
+fn (mut g G) field_tag(ftype string) int {
+	t := g.norm(ftype)
+	if g.sum_known(t) {
+		return t_anysum
+	}
+	if t == '' {
+		return 0
+	}
+	if t[0] == '?' || t[0] == '!' {
+		return 5
+	}
+	if t.len > 1 && t[0] == '[' && t[1] == ']' {
+		return 3
+	}
+	if t.len > 1 && t[0] == '[' && t[1] != ']' {
+		return 3
+	}
+	if t.len > 3 && t[0] == 'm' && t[1] == 'a' && t[2] == 'p' {
+		return 4
+	}
+	tag := type_tag(t)
+	if tag != -3 {
+		return tag
+	}
+	if g.enum_known(t) {
+		return t_enum_base + g.enum_index(t)
+	}
+	idx := g.struct_index(t)
+	if idx < 0 {
+		g.fail('field type ' + t)
+	}
+	return t_obj + idx
+}
+
+fn (mut g G) zero_for(ftype string) string {
+	t := g.norm(ftype)
+	if g.sum_known(t) {
+		return 'v_void()'
+	}
+	if t != '' && (t[0] == '?' || t[0] == '!') {
+		return 'v_opt_err(v_str(""))'
+	}
+	if t.len > 2 && t[0] == '[' {
+		length, elem, ok := vparse.fixed_array_parts(t)
+		if ok {
+			_, _, inner_ok := vparse.fixed_array_parts(elem)
+			if inner_ok {
+				inner := g.zero_for(elem)
+				mut items := []string{}
+				mut i := 0
+				for i < length {
+					items << inner
+					i = i + 1
+				}
+				return 'v_arr_make(' + str(length) + ', ' + vparse.join_str(items, ', ') + ')'
+			}
+			return 'v_arr_fixed(' + str(length) + ', ' + str(g.field_tag(elem)) + ')'
+		}
+	}
+	_, _, fok := vparse.fn_type_parts(t)
+	if fok {
+		return 'v_fn_zero()'
+	}
+	return 'v_zero(' + str(g.field_tag(t)) + ')'
+}
+
+// fixed_parts splits `[N]T` into (N, T, ok) packed as a 3-element array of
+// strings: length text and element type. Empty means "not a fixed array".
+fn fixed_parts(t string) []string {
+	if t.len < 4 || t[0] != '[' {
+		return []string{}
+	}
+	mut i := 1
+	for i < t.len && t[i] != ']' {
+		i = i + 1
+	}
+	if i >= t.len || i == 1 {
+		return []string{}
+	}
+	digits := vparse.segstr(t, 1, i)
+	num := vparse.str_int(digits)
+	return [str(num), vparse.segfrom(t, i + 1)]
+}
+
+// ---------------------------------------------------------------- expressions
+
+fn (mut g G) type_of(node vparse.Node) string {
+	tag := node.tag
+	if tag == 'str' || tag == 'istr' {
+		return 'string'
+	}
+	if tag == 'int' {
+		return 'int'
+	}
+	if tag == 'bool' {
+		return 'bool'
+	}
+	if tag == 'float' {
+		return 'f64'
+	}
+	if tag == 'zeroopt' {
+		return '?' + lit_text(node.kids[0])
+	}
+	if tag == 'none' {
+		return 'none'
+	}
+	if tag == 'var' {
+		name := lit_text(node)
+		nt := g.narrowed_type(name)
+		if nt != '' {
+			return nt
+		}
+		ci := g.const_in(name)
+		if ci >= 0 {
+			return g.type_of(g.consts_v[ci])
+		}
+		own := g.var_type(name)
+		if own != '' {
+			return own
+		}
+		if g.fn_known(name) {
+			return 'fn'
+		}
+		return ''
+	}
+	if tag == 'enumval' {
+		return g.norm(node.kids[0].text)
+	}
+	if tag == 'structlit' || tag == 'positionalstructlit' {
+		return g.norm(node.kids[0].text)
+	}
+	if tag == 'typedarray' {
+		return g.norm(node.kids[0].text)
+	}
+	if tag == 'fixedarray' {
+		return '[' + node.kids[0].text + ']' + g.norm(node.kids[1].text)
+	}
+	if tag == 'is' {
+		return 'bool'
+	}
+	if tag == 'as' {
+		return g.norm(node.kids[1].text)
+	}
+	if tag == 'array' {
+		items := node.kids[0].kids
+		if items.len == 0 {
+			return '[]any'
+		}
+		elem := g.type_of(items[0])
+		if elem == '' {
+			return '[]any'
+		}
+		return '[]' + elem
+	}
+	if tag == 'map' {
+		pairs := node.kids[0].kids
+		if pairs.len == 0 {
+			return 'map[any]any'
+		}
+		pair := pairs[0].kids
+		mut k := g.type_of(pair[0])
+		mut v := g.type_of(pair[1])
+		if k == '' {
+			k = 'any'
+		}
+		if v == '' {
+			v = 'any'
+		}
+		return 'map[' + k + ']' + v
+	}
+	if tag == 'maptyped' {
+		return g.norm(node.kids[0].text)
+	}
+	if tag == 'slice' {
+		return g.type_of(node.kids[0])
+	}
+	if tag == 'field' {
+		parent := g.norm(g.type_of(node.kids[0]))
+		field := lit_text(node.kids[1])
+		if g.struct_known(parent) {
+			return g.field_type_of(parent, field)
+		}
+		return ''
+	}
+	if tag == 'methodcall' {
+		name := lit_text(node.kids[1])
+		parent := g.norm(g.type_of(node.kids[0]))
+		if g.method_known(parent, name) {
+			return g.norm(g.methods[g.method_index(parent, name)].ret)
+		}
+		if parent == 'string' {
+			return string_method_ret(name)
+		}
+		if g.array_elem(parent) != '' {
+			if name == 'sorted' {
+				return parent
+			}
+			return ''
+		}
+		if name == 'keys' {
+			parts := split_map(parent)
+			if parts.len == 2 {
+				return '[]' + parts[0]
+			}
+		}
+		if name == 'values' {
+			parts := split_map(parent)
+			if parts.len == 2 {
+				return '[]' + parts[1]
+			}
+		}
+		if parent == 'string' || parent == 'int' || parent == 'bool' {
+			return ''
+		}
+		if g.struct_known(parent) {
+			if name == 'str' || name == 'string' {
+				return 'string'
+			}
+			if name == 'new' {
+				return parent
+			}
+			ftype := g.field_type_of(parent, name)
+			if ftype != '' {
+				return ''
+			}
+		}
+		return ''
+	}
+	if tag == 'call' {
+		callee := node.kids[0]
+		if callee.tag != 'lit' {
+			return ''
+		}
+		name := callee.text
+		if g.sum_known(g.norm(name)) {
+			return g.norm(name)
+		}
+		if type_tag(name) != -3 || name == 'voidptr' {
+			return g.norm(name)
+		}
+		if g.fn_known(name) {
+			return g.fn_ret(name)
+		}
+		if name == 'str' || name == 'string' {
+			return 'string'
+		}
+		if name == 'int' || name == 'len' {
+			return 'int'
+		}
+		if name == 'bool' {
+			return 'bool'
+		}
+		if name == 'float' {
+			return 'float'
+		}
+		if name == 'error' {
+			return 'error'
+		}
+		if name == 'read_file' {
+			return 'string'
+		}
+		if name == 'argc' {
+			return 'int'
+		}
+		if name == 'arg' {
+			return 'string'
+		}
+		if name == 'chr' {
+			return 'string'
+		}
+		if name == 'println' || name == 'print' || name == 'eprintln' {
+			return ''
+		}
+		return ''
+	}
+	if tag == 'gcall' {
+		return ''
+	}
+	if tag == 'bin' {
+		op := lit_text(node.kids[0])
+		left := g.type_of(node.kids[1])
+		right := g.type_of(node.kids[2])
+		if op == '+' && (left == 'string' || right == 'string') {
+			return 'string'
+		}
+		return ''
+	}
+	if tag == 'index' {
+		base := g.type_of(node.kids[0])
+		elem := g.array_elem(base)
+		if elem != '' {
+			return elem
+		}
+		parts := split_map(base)
+		if parts.len == 2 {
+			return parts[1]
+		}
+		return ''
+	}
+	if tag == 'len' {
+		return 'int'
+	}
+	if tag == 'propagate' || tag == 'orblock' || tag == 'orblockx' {
+		inner := g.type_of(node.kids[0])
+		if inner != '' && (inner[0] == '?' || inner[0] == '!') {
+			return inner[1..]
+		}
+		return ''
+	}
+	if tag == 'voidzero' {
+		return ''
+	}
+	if tag == 'unsafe' {
+		return ''
+	}
+	if tag == 'match' {
+		return ''
+	}
+	return ''
+}
+
+fn (g G) array_elem(t string) string {
+	if t.len > 1 && t[0] == '[' && t[1] == ']' {
+		return vparse.segfrom(t, 2)
+	}
+	return ''
+}
+
+fn split_map(t string) []string {
+	key, value, ok := vparse.split_map_type(t)
+	if ok {
+		return [key, value]
+	}
+	return []string{}
+}
+
+fn string_method_arity(name string) int {
+	if name == 'contains' || name == 'starts_with' || name == 'ends_with' {
+		return 1
+	}
+	if name == 'to_upper' || name == 'to_lower' || name == 'trim_space' {
+		return 0
+	}
+	if name == 'replace' || name == 'substr' {
+		return 2
+	}
+	if name == 'repeat' || name == 'split' || name == 'index' {
+		return 1
+	}
+	return -1
+}
+
+fn string_method_ret(name string) string {
+	if name == 'contains' || name == 'starts_with' || name == 'ends_with' {
+		return 'bool'
+	}
+	if name == 'index' {
+		return 'int'
+	}
+	if name == 'split' {
+		return '[]string'
+	}
+	if string_method_arity(name) >= 0 {
+		return 'string'
+	}
+	return ''
+}
+
+fn (mut g G) field_get(node vparse.Node) string {
+	parent := g.norm(g.type_of(node.kids[0]))
+	if !g.struct_known(parent) {
+		g.fail('field ' + lit_text(node.kids[1]) + ' on unknown type ' + parent)
+	}
+	field := lit_text(node.kids[1])
+	ftype := g.field_type_of(parent, field)
+	if ftype == '' {
+		m := g.method_index(parent, field)
+		if m >= 0 {
+			meth := g.methods[m]
+			if meth.mutable {
+				g.fail('method value ' + field + ' on ' + parent)
+			}
+			mut recv := g.expr(node.kids[0])
+			if !meth.pointer {
+				recv = 'v_copy_' + str(g.struct_index(parent)) + '(' + recv + ')'
+			}
+			return 'v_fn_new(' + g.c_bind(meth) + ', ' + recv + ')'
+		}
+		g.fail('unknown field ' + field + ' on ' + parent)
+	}
+	sid := g.struct_index(parent)
+	return 'v_cast(((S_' + str(sid) + ' *)(' + g.expr(node.kids[0]) + ').u.p)->f_' + field + ', ' + str(g.field_tag(ftype)) + ')'
+}
+
+fn (g G) field_lvalue(base string, parent string, field string) string {
+	sid := g.struct_index(parent)
+	return '((S_' + str(sid) + ' *)(' + base + ').u.p)->f_' + field
+}
+
+fn (mut g G) struct_lit(node vparse.Node) string {
+	name := g.norm(node.kids[0].text)
+	if !g.struct_known(name) {
+		g.fail('unknown struct ' + name)
+	}
+	fields := g.struct_fields(name)
+	pairs := node.kids[1].kids
+	sid := g.struct_index(name)
+	mut args := []string{}
+	mut i := 0
+	for i < fields.len {
+		fname := fields[i].name
+		ftype := g.norm(fields[i].typ)
+		mut found := false
+		mut val := ''
+		mut p := 0
+		for p < pairs.len {
+			if pairs[p].tag == fname {
+				val = g.value_for(ftype, pairs[p].kids[0])
+				found = true
+			}
+			p = p + 1
+		}
+		if found {
+			args << val
+		} else {
+			args << g.zero_for(ftype)
+		}
+		i = i + 1
+	}
+	return 'v_make_' + str(sid) + '(' + vparse.join_str(args, ', ') + ')'
+}
+
+fn (mut g G) positional_struct_lit(node vparse.Node) string {
+	name := g.norm(node.kids[0].text)
+	if !g.struct_known(name) {
+		g.fail('unknown struct ' + name)
+	}
+	fields := g.struct_fields(name)
+	items := node.kids[1].kids
+	if items.len != fields.len {
+		g.fail('struct arity')
+	}
+	sid := g.struct_index(name)
+	mut args := []string{}
+	mut i := 0
+	for i < fields.len {
+		args << g.value_for(g.norm(fields[i].typ), items[i])
+		i = i + 1
+	}
+	return 'v_make_' + str(sid) + '(' + vparse.join_str(args, ', ') + ')'
+}
+
+fn (mut g G) array_value(elem string, items []vparse.Node) string {
+	if items.len == 0 {
+		return 'v_arr_new()'
+	}
+	mut values := []string{}
+	for item in items {
+		values << g.value_for(elem, item)
+	}
+	return 'v_arr_make(' + str(values.len) + ', ' + vparse.join_str(values, ', ') + ')'
+}
+
+fn (mut g G) method_args(m vparse.MethodDecl, nodes []vparse.Node) []string {
+	mut params := []string{}
+	for t in m.ptypes {
+		params << g.norm(t)
+	}
+	mut fixed := params.len
+	if m.variadic && fixed > 0 {
+		fixed = fixed - 1
+	}
+	mut args := []string{}
+	mut i := 0
+	for i < fixed {
+		if i < nodes.len {
+			args << g.value_for(params[i], nodes[i])
+		} else {
+			mut dv := -1
+			mut k := 0
+			for k < m.default_idx.len {
+				if m.default_idx[k] == i {
+					dv = k
+				}
+				k = k + 1
+			}
+			if dv >= 0 {
+				args << g.value_for(params[i], m.default_val[dv])
+			} else {
+				args << g.zero_for(params[i])
+			}
+		}
+		i = i + 1
+	}
+	if m.variadic && params.len > 0 {
+		elem := g.array_elem(params[params.len - 1])
+		mut elems := []string{}
+		mut j := fixed
+		for j < nodes.len {
+			elems << g.value_for(elem, nodes[j])
+			j = j + 1
+		}
+		if elems.len > 0 {
+			args << ('v_arr_pack(' + str(elems.len) + ', (Value[' + str(elems.len) + ']){' + vparse.join_str(elems, ', ') + '})')
+		} else {
+			args << 'v_arr_pack(0, (Value *)0)'
+		}
+	}
+	return args
+}
+
+fn (mut g G) method_call(node vparse.Node) string {
+	receiver := node.kids[0]
+	name := lit_text(node.kids[1])
+	args_nodes := node.kids[2].kids
+	if name == 'new' && receiver.tag == 'var' {
+		type_name := lit_text(receiver)
+		if g.struct_known(type_name) {
+			sid := g.struct_index(type_name)
+			if g.method_known(type_name, name) {
+				m := g.methods[g.method_index(type_name, name)]
+				args := g.method_args(m, args_nodes)
+				recv := 'v_new_' + str(sid) + '()'
+				mut head := recv
+				if !m.mutable && !m.pointer {
+					head = 'v_copy_' + str(sid) + '(' + recv + ')'
+				}
+				return g.c_method(m) + '(' + vparse.join_str(prepend(head, args), ', ') + ')'
+			}
+			return 'v_new_' + str(sid) + '()'
+		}
+	}
+	rtype := g.norm(g.type_of(receiver))
+	if g.method_known(rtype, name) {
+		m := g.methods[g.method_index(rtype, name)]
+		args := g.method_args(m, args_nodes)
+		mut recv := g.expr(receiver)
+		if !m.mutable && !m.pointer {
+			sid := g.struct_index(m.owner)
+			recv = 'v_copy_' + str(sid) + '(' + recv + ')'
+		}
+		return g.c_method(m) + '(' + vparse.join_str(prepend(recv, args), ', ') + ')'
+	}
+	if rtype == 'string' {
+		arity := string_method_arity(name)
+		if arity < 0 {
+			g.fail('string method ' + name)
+		}
+		if args_nodes.len != arity {
+			g.fail('string method arity ' + name)
+		}
+		mut values := []string{}
+		values << g.expr(receiver)
+		for a in args_nodes {
+			values << g.expr(a)
+		}
+		return 'v_str_' + name + '(' + vparse.join_str(values, ', ') + ')'
+	}
+	elem := g.array_elem(rtype)
+	if elem != '' {
+		if args_nodes.len != 0 {
+			g.fail('array method arity ' + name)
+		}
+		if name == 'sort' {
+			return 'v_arr_sort(' + g.expr(receiver) + ')'
+		}
+		if name == 'sorted' {
+			return 'v_arr_sorted(' + g.expr(receiver) + ')'
+		}
+		g.fail('array method ' + name)
+	}
+	parts := split_map(rtype)
+	if parts.len == 2 {
+		if name == 'delete' {
+			return 'v_map_delete(' + g.expr(receiver) + ', ' + g.value_for(parts[0], args_nodes[0]) + ')'
+		}
+		if name == 'keys' {
+			return 'v_map_keys(' + g.expr(receiver) + ')'
+		}
+		if name == 'values' {
+			return 'v_map_values(' + g.expr(receiver) + ')'
+		}
+		g.fail('map method ' + name)
+	}
+	if g.struct_known(rtype) {
+		sid := g.struct_index(rtype)
+		if name == 'str' || name == 'string' {
+			return 'v_auto_str_' + str(sid) + '(' + g.expr(receiver) + ')'
+		}
+		if name == 'del' {
+			return 'v_auto_del_' + str(sid) + '(' + g.expr(receiver) + ')'
+		}
+	}
+	if g.enum_known(rtype) {
+		if name == 'str' {
+			return 'v_to_str(' + g.expr(receiver) + ')'
+		}
+	}
+	g.fail('method ' + name + ' on ' + rtype)
+	return 'v_void()'
+}
+
+fn prepend(head string, items []string) []string {
+	mut out := []string{}
+	out << head
+	for item in items {
+		out << item
+	}
+	return out
+}
+
+fn (g G) c_method(m vparse.MethodDecl) string {
+	sid := g.struct_index(m.owner)
+	return 'fn_m_' + str(sid) + '_' + m.name
+}
+
+fn (g G) c_bind(m vparse.MethodDecl) string {
+	sid := g.struct_index(m.owner)
+	return 'v_bind_' + str(sid) + '_' + m.name
+}
+
+fn (mut g G) value_for(ftype string, node vparse.Node) string {
+	t := g.norm(ftype)
+	if t.len == 0 {
+		return g.expr(node)
+	}
+	if t[0] == '?' || t[0] == '!' {
+		actual := g.type_of(node)
+		if actual == 'error' {
+			return 'v_opt_err(' + g.expr(node) + ')'
+		}
+		if actual == 'none' {
+			return g.expr(node)
+		}
+		if actual != '' && (actual[0] == '?' || actual[0] == '!') {
+			return g.expr(node)
+		}
+		if actual == t {
+			return g.expr(node)
+		}
+		return 'v_opt_ok(' + g.value_for(vparse.segfrom(t, 1), node) + ')'
+	}
+	actual := g.type_of(node)
+	if t == 'string' {
+		if g.struct_known(actual) || g.sum_known(actual) {
+			return g.field_repr(actual, g.expr(node))
+		}
+	}
+	return g.expr(node)
+}
+
+fn (mut g G) field_repr(ftype string, expr string) string {
+	t := g.norm(ftype)
+	if g.sum_known(t) {
+		return 'v_sum_str_' + str(g.sum_index(t)) + '(' + expr + ')'
+	}
+	if g.struct_known(t) {
+		fsid := g.struct_index(t)
+		m := g.method_index(t, 'str')
+		if m >= 0 {
+			mm := g.methods[m]
+			if !mm.mutable && mm.params.len == 0 && g.norm(mm.ret) == 'string' {
+				return 'fn_m_' + str(fsid) + '_str(' + expr + ')'
+			}
+		}
+		return 'v_auto_str_' + str(fsid) + '(' + expr + ')'
+	}
+	return 'v_to_str(' + expr + ')'
+}
+
+fn (g G) array_sortable(t string) bool {
+	return g.array_elem(t) != ''
+}
+
 // ---------------------------------------------------------------- program
 
 fn (mut g G) program() string {
@@ -233,19 +1071,42 @@ fn (mut g G) program() string {
 	g.out << '#include "funcs.c"'
 	g.out << ''
 	g.out << 'static Value v_zero(long long tag);'
+	mut si := 0
+	for si < g.structs.len {
+		g.out << ('static Value v_new_' + str(si) + '(void);')
+		g.out << ('static Value v_make_' + str(si) + '(' + g.named_values(g.structs[si].fields.len) + ');')
+		si = si + 1
+	}
 	g.out << 'static Value v_cast(Value v, long long tag);'
 	g.out << 'static Value v_to_str(Value v);'
 	g.structs_code()
 	g.zero_code()
+	g.const_code()
 	for f in g.funcs {
 		g.emit('Value ' + g.c_func(f.name) + '(' + g.proto_sig(f) + ');')
 	}
 	for f in g.funcs {
+		if f.name.starts_with('C.') {
+			continue
+		}
 		g.emit('static Value ' + g.c_fnv(f.name) + '(Value, Value *, long long);')
 	}
-	for name in g.funcs {
-		g.function(name)
+	for m in g.methods {
+		if !m.mutable {
+			g.emit('static Value ' + g.c_bind(m) + '(Value, Value *, long long);')
+		}
 	}
+	for f in g.funcs {
+		if f.name.starts_with('C.') {
+			g.ffi_function(f)
+		} else {
+			g.function(f)
+		}
+	}
+	for m in g.methods {
+		g.method_function(m)
+	}
+	g.bound_methods_code()
 	g.fn_wrappers_code()
 	g.emit('int main(int argc, char **argv) {')
 	g.indent = g.indent + 1
@@ -259,6 +1120,9 @@ fn (mut g G) program() string {
 	g.emit('g_argv[g_argc] = 0;')
 	g.emit('g_struct_str = v_struct_str_dispatch;')
 	g.emit('g_enum_str = v_enum_str_dispatch;')
+	if g.consts_n.len > 0 {
+		g.emit('init_consts();')
+	}
 	g.emit('Value r = fn_main();')
 	g.emit('return (int)v_to_i(r);')
 	g.indent = g.indent - 1
@@ -289,22 +1153,248 @@ fn (g G) proto_sig(decl vparse.FnDecl) string {
 }
 
 fn (mut g G) structs_code() {
-	if g.structs.len > 0 {
-		g.fail('struct definitions')
+	if g.ifaces.len > 0 {
+		g.fail('interfaces')
 	}
+	// C struct definitions
+	mut i := 0
+	for i < g.structs.len {
+		s := g.structs[i]
+		g.emit('typedef struct S_' + str(i) + ' {')
+		g.indent = g.indent + 1
+		if s.fields.len == 0 {
+			g.emit('char _pad;')
+		}
+		for f in s.fields {
+			g.emit('Value f_' + f.name + ';')
+		}
+		g.indent = g.indent - 1
+		g.emit('} S_' + str(i) + ';')
+		i = i + 1
+	}
+	// Method and generated-helper prototypes. They only use `Value`, so they
+	// can precede the struct constructors.
+	for m in g.methods {
+		g.emit('Value ' + g.c_method(m) + '(' + g.n_values(m.params.len + 1) + ');')
+	}
+	i = 0
+	for i < g.structs.len {
+		g.emit('Value v_auto_str_' + str(i) + '(Value v);')
+		i = i + 1
+	}
+	i = 0
+	for i < g.structs.len {
+		if !g.method_known(g.structs[i].name, 'del') {
+			g.emit('Value v_auto_del_' + str(i) + '(Value v);')
+		}
+		i = i + 1
+	}
+	i = 0
+	for i < g.sums.len {
+		g.emit('Value v_sum_str_' + str(i) + '(Value v);')
+		i = i + 1
+	}
+	// constructors
+	i = 0
+	for i < g.structs.len {
+		s := g.structs[i]
+		sid := i
+		st := 'S_' + str(sid)
+		g.emit('Value v_new_' + str(sid) + '(void) {')
+		g.indent = g.indent + 1
+		g.emit(st + ' *p = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+		g.emit('if (!p) v_die(VMSG_OOM);')
+		for f in s.fields {
+			g.emit('p->f_' + f.name + ' = ' + g.zero_for(f.typ) + ';')
+		}
+		g.emit('return v_obj(' + str(t_obj + sid) + ', p);')
+		g.indent = g.indent - 1
+		g.emit('}')
+		g.emit('Value v_make_' + str(sid) + '(' + g.named_values(s.fields.len) + ') {')
+		g.indent = g.indent + 1
+		g.emit(st + ' *p = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+		g.emit('if (!p) v_die(VMSG_OOM);')
+		mut j := 0
+		for f in s.fields {
+			g.emit('p->f_' + f.name + ' = v_cast(a' + str(j) + ', ' + str(g.field_tag(f.typ)) + ');')
+			j = j + 1
+		}
+		g.emit('return v_obj(' + str(t_obj + sid) + ', p);')
+		g.indent = g.indent - 1
+		g.emit('}')
+		if g.value_struct(s.name) {
+			g.emit('Value v_copy_' + str(sid) + '(Value v) {')
+			g.indent = g.indent + 1
+			g.emit(st + ' *src = (' + st + ' *)v.u.p;')
+			g.emit(st + ' *dst = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+			g.emit('if (!dst) v_die(VMSG_OOM);')
+			g.emit('if (src) *dst = *src;')
+			g.emit('return v_obj(' + str(t_obj + sid) + ', dst);')
+			g.indent = g.indent - 1
+			g.emit('}')
+		}
+		i = i + 1
+	}
+	g.generated_methods_code()
+	g.struct_str_dispatch_code()
+	g.enum_str_dispatch_code()
+	g.sum_str_code()
+}
+
+fn (mut g G) sum_str_code() {
+	mut i := 0
+	for i < g.sums.len {
+		name := g.sums[i]
+		g.emit('Value v_sum_str_' + str(i) + '(Value v) {')
+		g.indent = g.indent + 1
+		g.emit('Value out = v_str(' + g.c_string(name + '(') + ');')
+		g.emit('switch (v.tag) {')
+		g.indent = g.indent + 1
+		for variant in g.sum_variants(name) {
+			tag := g.field_tag(variant)
+			g.emit('case ' + str(tag) + ': out = v_add(out, ' + g.field_repr(variant, 'v') + '); break;')
+		}
+		g.emit('default: out = v_add(out, v_to_str(v)); break;')
+		g.indent = g.indent - 1
+		g.emit('}')
+		g.emit('return v_add(out, v_str(")"));')
+		g.indent = g.indent - 1
+		g.emit('}')
+		i = i + 1
+	}
+}
+
+fn (g G) n_values(n int) string {
+	if n == 0 {
+		return 'void'
+	}
+	mut parts := []string{}
+	mut k := 0
+	for k < n {
+		parts << 'Value'
+		k = k + 1
+	}
+	return vparse.join_str(parts, ', ')
+}
+
+fn (g G) named_values(n int) string {
+	if n == 0 {
+		return 'void'
+	}
+	mut parts := []string{}
+	mut k := 0
+	for k < n {
+		parts << ('Value a' + str(k))
+		k = k + 1
+	}
+	return vparse.join_str(parts, ', ')
+}
+
+fn (g G) value_struct(name string) bool {
+	for m in g.methods {
+		if m.owner == name && !m.mutable {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut g G) generated_methods_code() {
+	// Every struct gets an internal `.str()` helper.
+	mut i := 0
+	for i < g.structs.len {
+		s := g.structs[i]
+		sid := i
+		st := 'S_' + str(sid)
+		empty := s.name + '{}'
+		g.emit('Value v_auto_str_' + str(sid) + '(Value v) {')
+		g.indent = g.indent + 1
+		g.emit(st + ' *p = (' + st + ' *)v.u.p;')
+		g.emit('if (!p) return v_str(' + g.c_string(empty) + ');')
+		if s.fields.len > 0 {
+			g.emit('Value out = v_str(' + g.c_string(s.name + '{') + ');')
+			mut j := 0
+			for f in s.fields {
+				if j > 0 {
+					g.emit('out = v_add(out, v_str(", "));')
+				}
+				g.emit('out = v_add(out, v_str(' + g.c_string(f.name + ': ') + '));')
+				g.emit('out = v_add(out, ' + g.field_repr(f.typ, 'p->f_' + f.name) + ');')
+				j = j + 1
+			}
+			g.emit('return v_add(out, v_str("}"));')
+		} else {
+			g.emit('return v_str(' + g.c_string(empty) + ');')
+		}
+		g.indent = g.indent - 1
+		g.emit('}')
+		i = i + 1
+	}
+	// Default `.del()`: reset every field to its type's zero value.
+	i = 0
+	for i < g.structs.len {
+		s := g.structs[i]
+		sid := i
+		if g.method_known(s.name, 'del') {
+			i = i + 1
+			continue
+		}
+		st := 'S_' + str(sid)
+		g.emit('Value v_auto_del_' + str(sid) + '(Value v) {')
+		g.indent = g.indent + 1
+		g.emit(st + ' *p = (' + st + ' *)v.u.p;')
+		g.emit('if (!p) return v_void();')
+		for f in s.fields {
+			g.emit('p->f_' + f.name + ' = ' + g.zero_for(f.typ) + ';')
+		}
+		g.emit('return v_void();')
+		g.indent = g.indent - 1
+		g.emit('}')
+		i = i + 1
+	}
+}
+
+fn (mut g G) struct_str_dispatch_code() {
 	g.emit('static Value v_struct_str_dispatch(long long sid, Value v) {')
 	g.indent = g.indent + 1
 	g.emit('switch (sid) {')
 	g.indent = g.indent + 1
+	mut i := 0
+	for i < g.structs.len {
+		g.emit('case ' + str(i) + ': return ' + g.field_repr(g.structs[i].name, 'v') + ';')
+		i = i + 1
+	}
 	g.emit('default: return v_str("<struct>");')
 	g.indent = g.indent - 1
 	g.emit('}')
 	g.indent = g.indent - 1
 	g.emit('}')
+}
+
+fn (mut g G) enum_str_dispatch_code() {
 	g.emit('static Value v_enum_str_dispatch(long long eid, Value v) {')
 	g.indent = g.indent + 1
 	g.emit('switch (eid) {')
 	g.indent = g.indent + 1
+	mut i := 0
+	for i < g.enums.len {
+		e := g.enums[i]
+		g.emit('case ' + str(i) + ':')
+		g.indent = g.indent + 1
+		g.emit('switch (v_to_i(v)) {')
+		g.indent = g.indent + 1
+		mut j := 0
+		for j < e.members.len {
+			g.emit('case ' + str(e.values[j]) + ': return v_str(' + g.c_string(e.members[j]) + ');')
+			j = j + 1
+		}
+		g.emit('default: break;')
+		g.indent = g.indent - 1
+		g.emit('}')
+		g.emit('break;')
+		g.indent = g.indent - 1
+		i = i + 1
+	}
 	g.emit('default: return v_str("<enum>");')
 	g.indent = g.indent - 1
 	g.emit('}')
@@ -333,6 +1423,21 @@ fn (mut g G) zero_code() {
 	g.emit('case 18: return v_float_tag(0.0, 18);')
 	g.emit('case 19: return v_float_tag(0.0, 19);')
 	g.emit('case 22: return v_ptr(NULL);')
+	mut i := 0
+	for i < g.structs.len {
+		g.emit('case ' + str(t_obj + i) + ': return v_new_' + str(i) + '();')
+		i = i + 1
+	}
+	i = 0
+	for i < g.enums.len {
+		e := g.enums[i]
+		mut first := 0
+		if e.values.len > 0 {
+			first = e.values[0]
+		}
+		g.emit('case ' + str(t_enum_base + i) + ': return v_enum(' + str(t_enum_base + i) + ', ' + str(first) + ');')
+		i = i + 1
+	}
 	g.emit('default: return v_int(0);')
 	g.indent = g.indent - 1
 	g.emit('}')
@@ -340,10 +1445,118 @@ fn (mut g G) zero_code() {
 	g.emit('}')
 }
 
+fn (g G) const_in(name string) int {
+	mut i := 0
+	for i < g.consts_n.len {
+		if g.consts_n[i] == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) const_refs_of(node vparse.Node) []string {
+	mut out := []string{}
+	if node.tag == 'var' && node.kids.len > 0 {
+		if g.const_in(node.kids[0].text) >= 0 {
+			out << node.kids[0].text
+		}
+	}
+	for k in node.kids {
+		for r in g.const_refs_of(k) {
+			out << r
+		}
+	}
+	return out
+}
+
+fn (g G) deps_ready(deps []string, done []bool, idx int) bool {
+	blob := ' ' + deps[idx] + ' '
+	mut i := 0
+	for i < g.consts_n.len {
+		if !done[i] && i != idx {
+			if blob.index(' ' + g.consts_n[i] + ' ') >= 0 {
+				return false
+			}
+		}
+		i = i + 1
+	}
+	return true
+}
+
+fn (g G) const_order() []string {
+	mut deps := []string{}
+	mut i := 0
+	for i < g.consts_n.len {
+		mut keep := []string{}
+		for r in g.const_refs_of(g.consts_v[i]) {
+			if g.const_in(r) >= 0 && r != g.consts_n[i] {
+				keep << r
+			}
+		}
+		deps << vparse.join_str(keep, ' ')
+		i = i + 1
+	}
+	mut done := []bool{}
+	i = 0
+	for i < g.consts_n.len {
+		done << false
+		i = i + 1
+	}
+	mut order := []string{}
+	mut progress := true
+	for progress {
+		progress = false
+		mut best := -1
+		mut b := 0
+		for b < g.consts_n.len {
+			if !done[b] && g.deps_ready(deps, done, b) {
+				if best < 0 || g.consts_n[b] < g.consts_n[best] {
+					best = b
+				}
+			}
+			b = b + 1
+		}
+		if best >= 0 {
+			done[best] = true
+			order << g.consts_n[best]
+			progress = true
+		}
+	}
+	return order
+}
+
+fn (mut g G) const_code() {
+	if g.consts_n.len == 0 {
+		return
+	}
+	order := g.const_order()
+	for name in order {
+		g.emit('static Value v_' + name + ';')
+	}
+	g.emit('static void init_consts(void) {')
+	g.indent = g.indent + 1
+	for name in order {
+		idx := g.const_in(name)
+		g.emit('v_' + name + ' = ' + g.expr(g.consts_v[idx]) + ';')
+	}
+	g.indent = g.indent - 1
+	g.emit('}')
+}
+
 fn (mut g G) function(decl vparse.FnDecl) {
+	g.defers = []vparse.Node{}
+	prev_ret := g.current
 	g.current = decl.ret
+	mut i := 0
 	for p in decl.params {
-		g.declare(p, false, '')
+		mut pt := ''
+		if i < decl.ptypes.len {
+			pt = g.norm(decl.ptypes[i])
+		}
+		g.declare(p, false, pt)
+		i = i + 1
 	}
 	g.emit('Value ' + g.c_func(decl.name) + '(' + g.func_sig(decl) + ') {')
 	g.indent = g.indent + 1
@@ -351,17 +1564,84 @@ fn (mut g G) function(decl vparse.FnDecl) {
 	for st in body {
 		g.stmt(st)
 	}
-	if decl.ret == '' || decl.ret == 'void' {
-		g.emit('return v_void();')
+	g.emit_defers()
+	if decl.ret.len > 0 && (decl.ret[0] == '?' || decl.ret[0] == '!') {
+		g.emit('return v_opt_err(v_error(v_str(VMSG_OPT_MISSING_RETURN)));')
 	} else {
 		g.emit('return v_void();')
 	}
 	g.indent = g.indent - 1
 	g.emit('}')
+	g.current = prev_ret
+}
+
+fn (mut g G) method_function(m vparse.MethodDecl) {
+	g.defers = []vparse.Node{}
+	prev := g.current
+	g.current = m.ret
+	g.declare(m.recv, m.mutable, m.owner)
+	mut i := 0
+	for p in m.params {
+		mut pt := ''
+		if i < m.ptypes.len {
+			pt = g.norm(m.ptypes[i])
+		}
+		if p != m.recv {
+			g.declare(p, false, pt)
+		}
+		i = i + 1
+	}
+	mut decl := []string{}
+	decl << ('Value ' + g.c_name(m.recv))
+	for p in m.params {
+		decl << ('Value ' + g.c_name(p))
+	}
+	g.emit('Value ' + g.c_method(m) + '(' + vparse.join_str(decl, ', ') + ') {')
+	g.indent = g.indent + 1
+	for st in m.body {
+		g.stmt(st)
+	}
+	g.emit_defers()
+	if m.ret.len > 0 && (m.ret[0] == '?' || m.ret[0] == '!') {
+		g.emit('return v_opt_err(v_error(v_str(VMSG_OPT_MISSING_RETURN)));')
+	} else {
+		g.emit('return v_void();')
+	}
+	g.indent = g.indent - 1
+	g.emit('}')
+	g.current = prev
+}
+
+fn (mut g G) bound_methods_code() {
+	for m in g.methods {
+		if m.mutable {
+			continue
+		}
+		arity := m.params.len
+		g.emit('static Value ' + g.c_bind(m) + '(Value recv, Value *args, long long argc) {')
+		g.indent = g.indent + 1
+		g.emit('if (argc != ' + str(arity) + ') return v_void();')
+		if arity == 0 {
+			g.emit('(void)args;')
+		}
+		mut values := []string{}
+		values << 'recv'
+		mut i := 0
+		for i < arity {
+			values << ('args[' + str(i) + ']')
+			i = i + 1
+		}
+		g.emit('return ' + g.c_method(m) + '(' + vparse.join_str(values, ', ') + ');')
+		g.indent = g.indent - 1
+		g.emit('}')
+	}
 }
 
 fn (mut g G) fn_wrappers_code() {
 	for f in g.funcs {
+		if f.name.starts_with('C.') {
+			continue
+		}
 		g.emit('static Value ' + g.c_fnv(f.name) + '(Value recv, Value *args, long long argc) {')
 		g.indent = g.indent + 1
 		g.emit('(void)recv;')
@@ -376,6 +1656,131 @@ fn (mut g G) fn_wrappers_code() {
 		g.indent = g.indent - 1
 		g.emit('}')
 	}
+}
+
+fn (mut g G) ffi_ctype(t string) string {
+	n := g.norm(t)
+	if n == 'int' {
+		return 'int'
+	}
+	if n == 'i8' {
+		return 'signed char'
+	}
+	if n == 'i16' {
+		return 'short'
+	}
+	if n == 'i32' {
+		return 'int'
+	}
+	if n == 'i64' {
+		return 'long long'
+	}
+	if n == 'u8' {
+		return 'unsigned char'
+	}
+	if n == 'u16' {
+		return 'unsigned short'
+	}
+	if n == 'u32' {
+		return 'unsigned int'
+	}
+	if n == 'u64' {
+		return 'unsigned long long'
+	}
+	if n == 'byte' {
+		return 'unsigned char'
+	}
+	if n == 'rune' {
+		return 'int'
+	}
+	if n == 'f32' {
+		return 'float'
+	}
+	if n == 'f64' {
+		return 'double'
+	}
+	if n == 'bool' {
+		return 'int'
+	}
+	if n == 'string' {
+		return 'const char*'
+	}
+	if n == 'voidptr' {
+		return 'void*'
+	}
+	if n == 'void' || n == '' {
+		return 'void'
+	}
+	g.fail('ffi type ' + n)
+	return 'void'
+}
+
+fn (mut g G) ffi_arg(value string, t string) string {
+	n := g.norm(t)
+	ctype := g.ffi_ctype(n)
+	if n == 'string' {
+		return '(const char*)(' + value + ').u.p'
+	}
+	if n == 'voidptr' {
+		return '(void*)(' + value + ').u.p'
+	}
+	if n == 'bool' {
+		return '(int)v_truth(' + value + ')'
+	}
+	if n == 'f32' || n == 'f64' {
+		return '(' + ctype + ')v_to_d(' + value + ')'
+	}
+	return '(' + ctype + ')v_to_i(' + value + ')'
+}
+
+fn (mut g G) ffi_function(f vparse.FnDecl) {
+	cname := vparse.segfrom(f.name, 2)
+	types := g.fn_ptypes(f.name)
+	mut cparams := []string{}
+	for t in types {
+		cparams << g.ffi_ctype(t)
+	}
+	cret := g.ffi_ctype(g.fn_ret(f.name))
+	mut ret := cret
+	if g.fn_ret(f.name) == 'string' {
+		ret = 'char*'
+	}
+	mut plist := vparse.join_str(cparams, ', ')
+	if plist == '' {
+		plist = 'void'
+	}
+	g.emit('extern ' + ret + ' ' + cname + '(' + plist + ');')
+	g.emit('Value ' + g.c_func(f.name) + '(' + g.named_values(f.params.len) + ') {')
+	g.indent = g.indent + 1
+	mut args := []string{}
+	mut i := 0
+	for t in types {
+		args << g.ffi_arg('a' + str(i), t)
+		i = i + 1
+	}
+	call := cname + '(' + vparse.join_str(args, ', ') + ')'
+	rtype := g.fn_ret(f.name)
+	if cret == 'void' {
+		g.emit(call + ';')
+		g.emit('return v_void();')
+	} else if rtype == 'string' {
+		g.emit('const char* r = ' + call + ';')
+		g.emit('return v_str(r ? (char*)r : (char*)"");')
+	} else if rtype == 'voidptr' {
+		g.emit('void* r = ' + call + ';')
+		g.emit('return v_obj(22, r);')
+	} else if rtype == 'bool' {
+		g.emit('int r = ' + call + ';')
+		g.emit('return v_bool(r);')
+	} else if rtype == 'f32' || rtype == 'f64' {
+		g.emit('double r = (double)' + call + ';')
+		g.emit('return v_float(r);')
+	} else {
+		g.emit('long long r = (long long)' + call + ';')
+		g.emit('return v_int(r);')
+	}
+	g.indent = g.indent - 1
+	g.emit('}')
 }
 
 // ---------------------------------------------------------------- expr
@@ -402,10 +1807,219 @@ fn (mut g G) expr(node vparse.Node) string {
 	}
 	if node.tag == 'var' {
 		name := lit_text(node)
-		if g.has_var(name) {
-			return g.c_name(name)
+		nnx := g.narrowed_expr(name)
+		if nnx != '' {
+			return nnx
+		}
+		if g.const_in(name) >= 0 {
+			return 'v_' + name
 		}
 		return g.c_name(name)
+	}
+	if node.tag == 'is' {
+		operand := g.expr(node.kids[0])
+		tag := g.field_tag(g.norm(lit_text(node.kids[1])))
+		return 'v_bool((' + operand + ').tag == ' + str(tag) + ')'
+	}
+	if node.tag == 'as' {
+		operand := node.kids[0]
+		stype := g.norm(g.type_of(operand))
+		variant := g.norm(lit_text(node.kids[1]))
+		text := msg_sum_as_head + stype + msg_sum_as_mid + variant + msg_sum_as_tail
+		return 'v_sum_check(' + g.expr(operand) + ', ' + str(g.field_tag(variant)) + ', ' + g.c_string(text) + ')'
+	}
+	if node.tag == 'float' {
+		ip := int_payload(node.kids[0])
+		frac := int_payload(node.kids[1])
+		digits := int_payload(node.kids[2])
+		fs := str(frac)
+		mut text := str(ip) + '.' + fs
+		if digits > 0 {
+			mut pad := ''
+			mut k := fs.len
+			for k < digits {
+				pad = pad + '0'
+				k = k + 1
+			}
+			text = str(ip) + '.' + pad + fs
+		}
+		return 'v_float(' + text + ')'
+	}
+	if node.tag == 'zeroopt' {
+		return 'v_opt_err(v_str(""))'
+	}
+	if node.tag == 'none' {
+		return 'v_opt_err(v_str(""))'
+	}
+	if node.tag == 'is' {
+		return 'v_bool((' + g.expr(node.kids[0]) + ').tag == ' + str(g.field_tag(lit_text(node.kids[1]))) + ')'
+	}
+	if node.tag == 'enumval' {
+		en := g.norm(lit_text(node.kids[0]))
+		ei := g.enum_index(en)
+		if ei < 0 {
+			g.fail('unknown enum ' + en)
+		}
+		member := lit_text(node.kids[1])
+		mut val := 0
+		mut j := 0
+		e := g.enums[ei]
+		for j < e.members.len {
+			if e.members[j] == member {
+				val = e.values[j]
+			}
+			j = j + 1
+		}
+		return 'v_enum(' + str(t_enum_base + ei) + ', ' + str(val) + ')'
+	}
+	if node.tag == 'array' {
+		return g.array_value(g.array_elem(g.type_of(node)), node.kids[0].kids)
+	}
+	if node.tag == 'typedarray' {
+		elem := g.array_elem(g.norm(lit_text(node.kids[0])))
+		return g.array_value(elem, node.kids[1].kids)
+	}
+	if node.tag == 'fixedarray' {
+		count := int_payload(node.kids[0])
+		elem := g.norm(lit_text(node.kids[1]))
+		if node.kids[2].kids.len == 0 {
+			return g.zero_for('[' + str(count) + ']' + elem)
+		}
+		return g.array_value(elem, node.kids[2].kids)
+	}
+	if node.tag == 'map' {
+		pairs := node.kids[0].kids
+		if pairs.len == 0 {
+			return 'v_map_make(0)'
+		}
+		mut items := []string{}
+		for pair in pairs {
+			items << g.expr(pair.kids[0])
+			items << g.expr(pair.kids[1])
+		}
+		return 'v_map_make(' + str(pairs.len) + ', ' + vparse.join_str(items, ', ') + ')'
+	}
+	if node.tag == 'maptyped' {
+		ptype := g.norm(lit_text(node.kids[0]))
+		pairs := node.kids[1].kids
+		kt, vt, ok := vparse.split_map_type(ptype)
+		if pairs.len == 0 {
+			return 'v_map_make(0)'
+		}
+		mut items := []string{}
+		for pair in pairs {
+			items << g.value_for(kt, pair.kids[0])
+			items << g.value_for(vt, pair.kids[1])
+		}
+		return 'v_map_make(' + str(pairs.len) + ', ' + vparse.join_str(items, ', ') + ')'
+	}
+	if node.tag == 'slice' {
+		return 'v_slice(' + g.expr(node.kids[0]) + ', ' + g.expr(node.kids[1]) + ', ' + g.expr(node.kids[2]) + ')'
+	}
+	if node.tag == 'in' {
+		ct := g.norm(g.type_of(node.kids[1]))
+		parts := split_map(ct)
+		if parts.len == 2 {
+			return 'v_in(' + g.value_for(parts[0], node.kids[0]) + ', ' + g.expr(node.kids[1]) + ')'
+		}
+		return 'v_in(' + g.expr(node.kids[0]) + ', ' + g.expr(node.kids[1]) + ')'
+	}
+	if node.tag == 'index' {
+		bt := g.norm(g.type_of(node.kids[0]))
+		parts := split_map(bt)
+		if parts.len == 2 {
+			return 'v_index(' + g.expr(node.kids[0]) + ', ' + g.value_for(parts[0], node.kids[1]) + ')'
+		}
+		return 'v_index(' + g.expr(node.kids[0]) + ', ' + g.expr(node.kids[1]) + ')'
+	}
+	if node.tag == 'field' {
+		return g.field_get(node)
+	}
+	if node.tag == 'push' {
+		bt := g.norm(g.type_of(node.kids[0]))
+		if g.struct_known(bt) && g.method_known(bt, 'push') {
+			m := g.methods[g.method_index(bt, 'push')]
+			sid := g.struct_index(bt)
+			mut recv := g.expr(node.kids[0])
+			if !m.mutable && !m.pointer {
+				recv = 'v_copy_' + str(sid) + '(' + recv + ')'
+			}
+			return g.c_method(m) + '(' + recv + ', ' + g.expr(node.kids[1]) + ')'
+		}
+		elem := g.array_elem(bt)
+		return 'v_arr_pushv(' + g.expr(node.kids[0]) + ', ' + g.value_for(elem, node.kids[1]) + ')'
+	}
+	if node.tag == 'methodcall' {
+		return g.method_call(node)
+	}
+	if node.tag == 'propagate' {
+		opt := g.expr(node.kids[0])
+		temp := g.label('opt_val')
+		g.emit('Value ' + temp + ' = ' + opt + ';')
+		g.emit('if (!((Opt *)(' + temp + ').u.p)->ok) return ' + temp + ';')
+		value := g.label('opt_item')
+		g.emit('Value ' + value + ' = ((Opt *)(' + temp + ').u.p)->val;')
+		return value
+	}
+	if node.tag == 'orblock' {
+		opt := g.expr(node.kids[0])
+		temp := g.label('opt_val')
+		value := g.label('opt_item')
+		g.emit('Value ' + temp + ' = ' + opt + ';')
+		g.emit('Value ' + value + ' = v_void();')
+		g.emit('if (((Opt *)(' + temp + ').u.p)->ok) {')
+		g.indent = g.indent + 1
+		g.emit(value + ' = ((Opt *)(' + temp + ').u.p)->val;')
+		g.indent = g.indent - 1
+		g.emit('} else {')
+		g.indent = g.indent + 1
+		g.emit(value + ' = ' + g.expr(node.kids[1]) + ';')
+		g.indent = g.indent - 1
+		g.emit('}')
+		return value
+	}
+	if node.tag == 'orblockx' {
+		opt := g.expr(node.kids[0])
+		temp := g.label('opt_val')
+		value := g.label('opt_item')
+		g.emit('Value ' + temp + ' = ' + opt + ';')
+		g.emit('Value ' + value + ' = v_void();')
+		g.emit('if (((Opt *)(' + temp + ').u.p)->ok) {')
+		g.indent = g.indent + 1
+		g.emit(value + ' = ((Opt *)(' + temp + ').u.p)->val;')
+		g.indent = g.indent - 1
+		g.emit('} else {')
+		g.indent = g.indent + 1
+		g.push_scope()
+		g.declare('err', false, 'string')
+		g.emit('Value ' + g.c_name('err') + ' = v_str((char *)((Opt *)(' + temp + ').u.p)->err);')
+		stmts := node.kids[1].kids
+		mut i := 0
+		for i + 1 < stmts.len {
+			g.stmt(stmts[i])
+			i = i + 1
+		}
+		if stmts.len > 0 {
+			last := stmts[stmts.len - 1]
+			if last.tag == 'expr' {
+				g.emit(value + ' = ' + g.expr(last.kids[0]) + ';')
+			} else {
+				g.stmt(last)
+			}
+		}
+		g.pop_scope()
+		g.indent = g.indent - 1
+		g.emit('}')
+		return value
+	}
+	if node.tag == 'match' {
+		return g.match_expr(node)
+	}
+	if node.tag == 'structlit' {
+		return g.struct_lit(node)
+	}
+	if node.tag == 'positionalstructlit' {
+		return g.positional_struct_lit(node)
 	}
 	if node.tag == 'bin' {
 		return g.bin_expr(node)
@@ -446,10 +2060,42 @@ fn (mut g G) expr(node vparse.Node) string {
 
 fn (mut g G) bin_expr(node vparse.Node) string {
 	op := lit_text(node.kids[0])
+	if op == '==' || op == '!=' {
+		if node.kids[1].tag == 'none' || node.kids[2].tag == 'none' {
+			mut other := node.kids[1]
+			if node.kids[1].tag == 'none' {
+				other = node.kids[2]
+			}
+			mut checker := 'v_opt_is_none'
+			if op == '!=' {
+				checker = 'v_opt_is_some'
+			}
+			return checker + '(' + g.expr(other) + ')'
+		}
+	}
 	left := g.expr(node.kids[1])
 	right := g.expr(node.kids[2])
+	if op == '<<' {
+		elem := g.array_elem(g.type_of(node.kids[1]))
+		if elem != '' {
+			return 'v_arr_pushv(' + left + ', ' + g.value_for(elem, node.kids[2]) + ')'
+		}
+		return 'v_shl(' + left + ', ' + right + ')'
+	}
+	if op == '>>' {
+		return 'v_shr(' + left + ', ' + right + ')'
+	}
 	if op == '+' {
-		return 'v_add(' + left + ', ' + right + ')'
+		ltype := g.norm(g.type_of(node.kids[1]))
+		rtype := g.norm(g.type_of(node.kids[2]))
+		mut lv := left
+		mut rv := right
+		if ltype == 'string' && g.struct_known(rtype) {
+			rv = g.field_repr(rtype, right)
+		} else if rtype == 'string' && g.struct_known(ltype) {
+			lv = g.field_repr(ltype, left)
+		}
+		return 'v_add(' + lv + ', ' + rv + ')'
 	}
 	if op == '-' {
 		return 'v_sub(' + left + ', ' + right + ')'
@@ -495,7 +2141,16 @@ fn (mut g G) call_expr(node vparse.Node) string {
 	callee := node.kids[0]
 	args_node := node.kids[1]
 	if callee.tag != 'lit' {
-		g.fail('call on expression')
+		cexpr := g.expr(callee)
+		mut vals := []string{}
+		for a in args_node.kids {
+			vals << g.expr(a)
+		}
+		mut ptr := '(Value[]){}'
+		if vals.len > 0 {
+			ptr = '(Value[' + str(vals.len) + ']){' + vparse.join_str(vals, ', ') + '}'
+		}
+		return 'v_fn_call(' + cexpr + ', ' + ptr + ', ' + str(vals.len) + ')'
 	}
 	name := callee.text
 	if name == 'println' || name == 'print' || name == 'eprintln' {
@@ -515,6 +2170,23 @@ fn (mut g G) call_expr(node vparse.Node) string {
 		}
 		call := fn_name + '(' + str(args.len) + ', (Value[' + str(args.len) + ']){' + vparse.join_str(args, ', ') + '})'
 		return '(' + call + ', v_void())'
+	}
+	if g.sum_known(g.norm(name)) {
+		return g.expr(args_node.kids[0])
+	}
+	if !g.fn_known(name) && g.has_var(name) {
+		mut vals := []string{}
+		for a in args_node.kids {
+			vals << g.expr(a)
+		}
+		mut fptr := '(Value[]){}'
+		if vals.len > 0 {
+			fptr = '(Value[' + str(vals.len) + ']){' + vparse.join_str(vals, ', ') + '}'
+		}
+		return 'v_fn_call(' + g.c_name(name) + ', ' + fptr + ', ' + str(vals.len) + ')'
+	}
+	if name == 'error' {
+		return 'v_error(' + g.value_for('string', args_node.kids[0]) + ')'
 	}
 	if name == 'int' {
 		return 'v_int(v_to_i(' + g.expr(args_node.kids[0]) + '))'
@@ -552,6 +2224,10 @@ fn (mut g G) call_expr(node vparse.Node) string {
 	if name == 'append_file' {
 		return 'v_write_file(' + g.expr(args_node.kids[0]) + ', ' + g.expr(args_node.kids[1]) + ', 1)'
 	}
+	if g.fn_known(name) {
+		decl := g.funcs[g.fn_index(name)]
+		return g.c_func(name) + '(' + vparse.join_str(g.call_args(decl, args_node.kids), ', ') + ')'
+	}
 	mut args := []string{}
 	for a in args_node.kids {
 		args << g.expr(a)
@@ -559,11 +2235,92 @@ fn (mut g G) call_expr(node vparse.Node) string {
 	return g.c_func(name) + '(' + vparse.join_str(args, ', ') + ')'
 }
 
+fn (mut g G) call_args(decl vparse.FnDecl, nodes []vparse.Node) []string {
+	params := g.fn_ptypes(decl.name)
+	mut fixed := params.len
+	if decl.variadic && fixed > 0 {
+		fixed = fixed - 1
+	}
+	mut items := nodes
+	mut spread := -1
+	if items.len > 0 && items[items.len - 1].tag == 'spread' {
+		spread = items.len - 1
+		items = items[..items.len - 1]
+	}
+	mut args := []string{}
+	mut i := 0
+	for i < fixed {
+		if i < items.len {
+			args << g.value_for(params[i], items[i])
+		} else {
+			mut dv := -1
+			mut k := 0
+			for k < decl.default_idx.len {
+				if decl.default_idx[k] == i {
+					dv = k
+				}
+				k = k + 1
+			}
+			if dv >= 0 {
+				args << g.value_for(params[i], decl.default_val[dv])
+			} else {
+				args << g.zero_for(params[i])
+			}
+		}
+		i = i + 1
+	}
+	if decl.variadic && params.len > 0 {
+		ptype := params[params.len - 1]
+		elem := g.array_elem(ptype)
+		if spread >= 0 {
+			args << g.expr(nodes[spread].kids[0])
+		} else {
+			mut elems := []string{}
+			mut j := fixed
+			for j < items.len {
+				elems << g.value_for(elem, items[j])
+				j = j + 1
+			}
+			if elems.len > 0 {
+				args << ('v_arr_pack(' + str(elems.len) + ', (Value[' + str(elems.len) + ']){' + vparse.join_str(elems, ', ') + '})')
+			} else {
+				args << 'v_arr_pack(0, (Value *)0)'
+			}
+		}
+	}
+	return args
+}
+
 fn (mut g G) print_arg(node vparse.Node) string {
+	ftype := g.type_of(node)
+	if g.struct_known(ftype) {
+		return g.field_repr(ftype, g.expr(node))
+	}
 	return g.expr(node)
 }
 
 // ---------------------------------------------------------------- stmts
+
+fn (mut g G) return_value(node vparse.Node) string {
+	ret := g.current
+	mut prefix := ''
+	if ret.len > 0 {
+		if ret[0] == '?' || ret[0] == '!' {
+			prefix = ret[0]
+		}
+	}
+	if prefix == '' {
+		return g.value_for(ret, node)
+	}
+	t := g.type_of(node)
+	if t == 'none' {
+		return 'v_opt_err(v_str(""))'
+	}
+	if t == 'error' {
+		return 'v_opt_err(' + g.expr(node) + ')'
+	}
+	return 'v_opt_ok(' + g.value_for(vparse.segfrom(ret, 1), node) + ')'
+}
 
 fn (mut g G) stmt(node vparse.Node) {
 	if node.tag == 'set' {
@@ -585,13 +2342,15 @@ fn (mut g G) stmt(node vparse.Node) {
 	if node.tag == 'vardecl' {
 		name := lit_text(node.kids[0])
 		mutable := lit_text(node.kids[2]) == 'true'
-		mut idx := 3
-		for idx < node.kids.len {
-			idx = idx + 1
+		mut stype := g.type_of(node.kids[1])
+		if node.kids.len > 3 {
+			ptext := lit_text(node.kids[3])
+			if ptext != '' {
+				stype = ptext
+			}
 		}
-		value := g.expr(node.kids[1])
-		g.declare(name, mutable, '')
-		g.emit('Value ' + g.c_name(name) + ' = ' + value + ';')
+		g.declare(name, mutable, stype)
+		g.emit('Value ' + g.c_name(name) + ' = ' + g.value_for(stype, node.kids[1]) + ';')
 		return
 	}
 	if node.tag == 'return' {
@@ -600,16 +2359,48 @@ fn (mut g G) stmt(node vparse.Node) {
 			return
 		}
 		if node.kids[0].tag == 'nil' {
+			if g.defers.len > 0 {
+				g.emit_defers()
+			}
 			g.emit('return v_void();')
 			return
 		}
-		g.emit('return ' + g.expr(node.kids[0]) + ';')
+		if g.defers.len > 0 {
+			g.uid = g.uid + 1
+			ret := 'v_ret_' + str(g.uid)
+			g.emit('Value ' + ret + ' = ' + g.return_value(node.kids[0]) + ';')
+			g.emit_defers()
+			g.emit('return ' + ret + ';')
+			return
+		}
+		g.emit('return ' + g.return_value(node.kids[0]) + ';')
 		return
 	}
 	if node.tag == 'if' {
+		nn, nt, is_ne, is_eq, usable := optional_narrowing(g, node.kids[0])
+		mut tn_name := ''
+		mut tn_type := ''
+		mut tn_x := ''
+		if usable && is_ne {
+			tn_name = nn
+			tn_type = nt
+		}
+		mut fn_name := ''
+		mut fn_type := ''
+		mut fn_x := ''
+		if usable && is_eq {
+			fn_name = nn
+			fn_type = nt
+		}
+		if !usable {
+			g.is_narrowing(node.kids[0])
+			tn_name = g.nres_n
+			tn_type = g.nres_t
+			tn_x = g.nres_x
+		}
 		g.emit('if (v_truth(' + g.expr(node.kids[0]) + ')) {')
 		g.indent = g.indent + 1
-		g.block(node.kids[1].kids)
+		g.block_narrow(node.kids[1].kids, tn_name, tn_type, tn_x)
 		g.indent = g.indent - 1
 		g.emit('}')
 		if node.kids.len > 2 && node.kids[2].tag != 'nil' {
@@ -617,7 +2408,7 @@ fn (mut g G) stmt(node vparse.Node) {
 			g.indent = g.indent + 1
 			tail := node.kids[2]
 			if tail.tag == 'block' {
-				g.block(tail.kids[0].kids)
+				g.block_narrow(tail.kids[0].kids, fn_name, fn_type, fn_x)
 			} else {
 				g.stmt(tail)
 			}
@@ -628,6 +2419,27 @@ fn (mut g G) stmt(node vparse.Node) {
 	}
 	if node.tag == 'for' {
 		g.for_stmt(node)
+		return
+	}
+	if node.tag == 'forin' {
+		g.for_in_stmt(node)
+		return
+	}
+	if node.tag == 'defer' {
+		g.defers << node.kids[0]
+		return
+	}
+	if node.tag == 'matchstmt' {
+		g.match_stmt(node)
+		return
+	}
+	if node.tag == 'assert' {
+		cond := g.expr(node.kids[0])
+		mut amsg := 'v_str("")'
+		if node.kids[1].tag != 'nil' {
+			amsg = g.value_for('string', node.kids[1])
+		}
+		g.emit('if (!v_truth(' + cond + ')) v_assert_fail((const char *)(' + amsg + ').u.p);')
 		return
 	}
 	if node.tag == 'break' {
@@ -659,18 +2471,149 @@ fn (mut g G) set_stmt(target vparse.Node, value vparse.Node) {
 			if !g.var_mut[name] {
 				g.fail('assign to immutable ' + name)
 			}
-			g.emit(g.c_name(name) + ' = ' + g.value_for(g.var_types[name], value) + ';')
+			g.emit(g.c_name(name) + ' = ' + g.value_for(g.var_type(name), value) + ';')
 			return
 		}
 		g.declare(name, false, '')
 		g.emit('Value ' + g.c_name(name) + ' = ' + g.expr(value) + ';')
 		return
 	}
+	if target.tag == 'field' {
+		parent := g.norm(g.type_of(target.kids[0]))
+		field := lit_text(target.kids[1])
+		ftype := g.field_type_of(parent, field)
+		if ftype == '' {
+			g.fail('assign unknown field ' + field)
+		}
+		tag := g.field_tag(ftype)
+		val := g.value_for(ftype, value)
+		lv := g.field_lvalue(g.expr(target.kids[0]), parent, field)
+		g.emit(lv + ' = v_cast(' + val + ', ' + str(tag) + ');')
+		return
+	}
+	if target.tag == 'index' {
+		bt := g.norm(g.type_of(target.kids[0]))
+		base := g.expr(target.kids[0])
+		mut ttype := ''
+		mut idx := ''
+		if bt.starts_with('[]') {
+			ttype = vparse.segfrom(bt, 2)
+			idx = g.expr(target.kids[1])
+		} else {
+			kt, vt, ok := vparse.split_map_type(bt)
+			ttype = vt
+			idx = g.value_for(kt, target.kids[1])
+		}
+		val := g.value_for(ttype, value)
+		g.emit('v_set_index(' + base + ', ' + idx + ', ' + val + ');')
+		return
+	}
 	g.fail('assignment target ' + target.tag)
 }
 
-fn (mut g G) value_for(ftype string, node vparse.Node) string {
-	return g.expr(node)
+fn (g G) narrowed_type(name string) string {
+	mut i := g.narrow_n.len
+	for i > 0 {
+		i = i - 1
+		if g.narrow_n[i] == name {
+			return g.narrow_t[i]
+		}
+	}
+	return ''
+}
+
+fn (g G) narrowed_expr(name string) string {
+	mut i := g.narrow_n.len
+	for i > 0 {
+		i = i - 1
+		if g.narrow_n[i] == name {
+			if g.narrow_x[i] != '' {
+				return g.narrow_x[i]
+			}
+			return '((Opt *)(' + g.c_name(name) + ').u.p)->val'
+		}
+	}
+	return ''
+}
+
+fn (mut g G) push_narrow(nn string, nt string, nx string) {
+	if nn == '' {
+		return
+	}
+	g.narrow_n << nn
+	g.narrow_t << nt
+	g.narrow_x << nx
+}
+
+fn (mut g G) pop_narrow(nn string) {
+	if nn == '' {
+		return
+	}
+	g.narrow_n = g.narrow_n[..g.narrow_n.len - 1]
+	g.narrow_t = g.narrow_t[..g.narrow_t.len - 1]
+	g.narrow_x = g.narrow_x[..g.narrow_x.len - 1]
+}
+
+fn (mut g G) is_narrowing(cond vparse.Node) {
+	g.nres_n = ''
+	g.nres_t = ''
+	g.nres_x = ''
+	if cond.tag != 'is' {
+		return
+	}
+	target := cond.kids[0]
+	if target.tag != 'var' {
+		return
+	}
+	name := lit_text(target)
+	stype := g.norm(g.var_type(name))
+	variant := g.norm(lit_text(cond.kids[1]))
+	if !g.sum_known(stype) {
+		return
+	}
+	if !g.sum_member(stype, variant) {
+		return
+	}
+	g.nres_n = name
+	g.nres_t = variant
+	g.nres_x = g.c_name(name)
+}
+
+fn (mut g G) block_narrow(stmts []vparse.Node, nn string, nt string, nx string) {
+	g.push_narrow(nn, nt, nx)
+	g.push_scope()
+	for st in stmts {
+		g.stmt(st)
+	}
+	g.pop_scope()
+	g.pop_narrow(nn)
+}
+
+fn optional_narrowing(g G, cond vparse.Node) (string, string, bool, bool, bool) {
+	if cond.tag != 'bin' {
+		return '', '', false, false, false
+	}
+	op := lit_text(cond.kids[0])
+	if op != '==' && op != '!=' {
+		return '', '', false, false, false
+	}
+	mut target := cond.kids[1]
+	if cond.kids[2].tag == 'none' {
+		target = cond.kids[1]
+	} else if cond.kids[1].tag == 'none' {
+		target = cond.kids[2]
+	} else {
+		return '', '', false, false, false
+	}
+	if target.tag != 'var' {
+		return '', '', false, false, false
+	}
+	name := lit_text(target)
+	stype := g.norm(g.var_type(name))
+	if stype.len == 0 || stype[0] != '?' {
+		return '', '', false, false, false
+	}
+	return name, vparse.segfrom(stype, 1), op == '!=', op == '==', true
 }
 
 fn (mut g G) block(stmts []vparse.Node) {
@@ -679,6 +2622,305 @@ fn (mut g G) block(stmts []vparse.Node) {
 		g.stmt(st)
 	}
 	g.pop_scope()
+}
+
+fn (g G) has_dot(s string) bool {
+	mut i := 0
+	for i < s.len {
+		if s[i] == '.' {
+			return true
+		}
+		i = i + 1
+	}
+	return false
+}
+
+fn (g G) dot_index(s string) int {
+	mut i := 0
+	for i < s.len {
+		if s[i] == '.' {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) sum_member(stype string, variant string) bool {
+	for v in g.sum_variants(stype) {
+		if v == variant {
+			return true
+		}
+	}
+	return false
+}
+
+fn (g G) qualify_variant(stype string, name string) string {
+	n := g.norm(name)
+	if n == '' {
+		return n
+	}
+	if g.has_dot(n) {
+		return n
+	}
+	if type_tag(n) != -3 {
+		return n
+	}
+	pos := g.dot_index(stype)
+	if pos >= 0 {
+		return vparse.segstr(stype, 0, pos) + '.' + n
+	}
+	return n
+}
+
+fn (g G) pattern_variant(stype string, pattern vparse.Node) string {
+	if pattern.tag == 'var' {
+		return g.qualify_variant(stype, lit_text(pattern))
+	}
+	if pattern.tag == 'field' && pattern.kids[0].tag == 'var' {
+		return g.norm(lit_text(pattern.kids[0]) + '.' + lit_text(pattern.kids[1]))
+	}
+	return ''
+}
+
+fn (mut g G) match_pattern_cond(value string, pattern vparse.Node, stype string) string {
+	if pattern.tag == 'range' {
+		low := g.expr(pattern.kids[0])
+		high := g.expr(pattern.kids[1])
+		return 'v_bool(v_truth(v_ge(' + value + ', ' + low + ')) && v_truth(v_le(' + value + ', ' + high + ')))'
+	}
+	if g.sum_known(stype) && (pattern.tag == 'var' || pattern.tag == 'field') {
+		variant := g.pattern_variant(stype, pattern)
+		return 'v_bool((' + value + ').tag == ' + str(g.field_tag(variant)) + ')'
+	}
+	return 'v_eq(' + value + ', ' + g.expr(pattern) + ')'
+}
+
+fn (mut g G) match_condition(value string, patterns []vparse.Node, stype string) string {
+	mut parts := []string{}
+	for p in patterns {
+		parts << g.match_pattern_cond(value, p, stype)
+	}
+	mut out := parts[0]
+	mut i := 1
+	for i < parts.len {
+		out = 'v_bool(v_truth(' + out + ') || v_truth(' + parts[i] + '))'
+		i = i + 1
+	}
+	return out
+}
+
+fn (mut g G) match_stmt(node vparse.Node) {
+	value := g.label('match_subj')
+	stype := g.norm(g.type_of(node.kids[0]))
+	g.push_scope()
+	g.emit('Value ' + value + ' = ' + g.expr(node.kids[0]) + ';')
+	mut first := true
+	for branch in node.kids[1].kids {
+		patterns := branch.kids[0]
+		if patterns.tag == 'nil' {
+			g.emit('else {')
+		} else {
+			cond := g.match_condition(value, patterns.kids, stype)
+			mut kw := 'if'
+			if !first {
+				kw = 'else if'
+			}
+			g.emit(kw + ' (v_truth(' + cond + ')) {')
+			first = false
+		}
+		g.indent = g.indent + 1
+		g.sum_narrowing(node, patterns, value)
+		nn := g.nres_n
+		g.push_narrow(nn, g.nres_t, g.nres_x)
+		g.block(branch.kids[1].kids)
+		g.pop_narrow(nn)
+		g.indent = g.indent - 1
+		g.emit('}')
+	}
+	g.pop_scope()
+}
+
+fn (mut g G) sum_narrowing(node vparse.Node, patterns vparse.Node, value string) {
+	g.nres_n = ''
+	g.nres_t = ''
+	g.nres_x = ''
+	stype := g.norm(g.type_of(node.kids[0]))
+	if !g.sum_known(stype) {
+		return
+	}
+	if node.kids[0].tag != 'var' {
+		return
+	}
+	if patterns.tag != 'list' || patterns.kids.len != 1 {
+		return
+	}
+	variant := g.pattern_variant(stype, patterns.kids[0])
+	if !g.sum_member(stype, variant) {
+		return
+	}
+	g.nres_n = lit_text(node.kids[0])
+	g.nres_t = variant
+	g.nres_x = value
+}
+
+fn (mut g G) match_expr(node vparse.Node) string {
+	subject_expr := g.expr(node.kids[0])
+	stype := g.norm(g.type_of(node.kids[0]))
+	temp := g.label('match_val')
+	g.emit('Value ' + temp + ' = v_void();')
+	mut first := true
+	for branch in node.kids[1].kids {
+		patterns := branch.kids[0]
+		if patterns.tag == 'nil' {
+			g.emit('else {')
+		} else {
+			cond := g.match_condition(subject_expr, patterns.kids, stype)
+			mut kw := 'if'
+			if !first {
+				kw = 'else if'
+			}
+			g.emit(kw + ' (v_truth(' + cond + ')) {')
+			first = false
+		}
+		g.indent = g.indent + 1
+		g.sum_narrowing(node, patterns, subject_expr)
+		nn := g.nres_n
+		g.push_narrow(nn, g.nres_t, g.nres_x)
+		g.push_scope()
+		body := branch.kids[1].kids
+		if body.len > 0 {
+			g.emit(temp + ' = ' + g.expr(body[0].kids[0]) + ';')
+		}
+		g.pop_scope()
+		g.pop_narrow(nn)
+		g.indent = g.indent - 1
+		g.emit('}')
+	}
+	return temp
+}
+
+fn (mut g G) emit_defers() {
+	mut i := g.defers.len
+	for i > 0 {
+		i = i - 1
+		g.emit('{')
+		g.indent = g.indent + 1
+		g.block(g.defers[i].kids)
+		g.indent = g.indent - 1
+		g.emit('}')
+	}
+}
+
+fn (mut g G) for_in_stmt(node vparse.Node) {
+	names := node.kids[0].kids
+	iterable := node.kids[1]
+	body := node.kids[2].kids
+	iter_type := g.type_of(iterable)
+	elem_type := g.array_elem(iter_type)
+	g.emit('{')
+	g.indent = g.indent + 1
+	g.push_scope()
+	g.uid = g.uid + 1
+	uid := g.uid
+	it := 'v_it_' + str(uid)
+	raw := 'v_i_' + str(uid)
+	arr := 'v_a_' + str(uid)
+	mp := 'v_m_' + str(uid)
+	mi := 'v_mi_' + str(uid)
+	mn := 'v_mn_' + str(uid)
+	g.emit('Value ' + it + ' = ' + g.expr(iterable) + ';')
+	g.emit('MapKeyItem *' + mi + ' = NULL;')
+	g.emit('long long ' + mn + ' = 0;')
+	g.emit('if (' + it + '.tag == ' + str(t_arr) + ' && ' + it + '.u.p) {')
+	g.indent = g.indent + 1
+	g.emit('Arr *' + arr + ' = (Arr *)' + it + '.u.p;')
+	g.push_scope()
+	if names.len == 1 {
+		g.declare(lit_text(names[0]), false, elem_type)
+	} else {
+		g.declare(lit_text(names[0]), false, 'int')
+		g.declare(lit_text(names[1]), false, elem_type)
+	}
+	cont1 := g.label('forin_arr_cont')
+	g.loop_cont << cont1
+	g.emit('for (long long ' + raw + ' = 0; ' + raw + ' < ' + arr + '->len; ' + raw + '++) {')
+	g.indent = g.indent + 1
+	if names.len == 1 {
+		g.emit('Value ' + g.c_name(lit_text(names[0])) + ' = ' + arr + '->data[' + raw + '];')
+	} else {
+		g.emit('Value ' + g.c_name(lit_text(names[0])) + ' = v_int(' + raw + ');')
+		g.emit('Value ' + g.c_name(lit_text(names[1])) + ' = ' + arr + '->data[' + raw + '];')
+	}
+	for st in body {
+		g.stmt(st)
+	}
+	g.emit(cont1 + ': ;')
+	g.indent = g.indent - 1
+	g.emit('}')
+	g.loop_cont = g.loop_cont[..g.loop_cont.len - 1]
+	g.pop_scope()
+	g.indent = g.indent - 1
+	g.emit('} else if (' + it + '.tag == ' + str(t_map) + ' && ' + it + '.u.p) {')
+	g.indent = g.indent + 1
+	g.emit('Map *' + mp + ' = (Map *)' + it + '.u.p;')
+	g.emit(mi + ' = v_map_order(' + mp + ', &' + mn + ');')
+	g.push_scope()
+	for nm in names {
+		g.declare(lit_text(nm), false, '')
+	}
+	cont2 := g.label('forin_map_cont')
+	g.loop_cont << cont2
+	g.emit('for (long long ' + raw + ' = 0; ' + raw + ' < ' + mn + '; ' + raw + '++) {')
+	g.indent = g.indent + 1
+	g.emit('Value ' + g.c_name(lit_text(names[0])) + ' = ' + mi + '[' + raw + '].entry->key;')
+	if names.len > 1 {
+		g.emit('Value ' + g.c_name(lit_text(names[1])) + ' = ' + mi + '[' + raw + '].entry->val;')
+	}
+	for st in body {
+		g.stmt(st)
+	}
+	g.emit(cont2 + ': ;')
+	g.indent = g.indent - 1
+	g.emit('}')
+	g.loop_cont = g.loop_cont[..g.loop_cont.len - 1]
+	g.pop_scope()
+	g.indent = g.indent - 1
+	g.emit('} else if (' + it + '.tag == ' + str(t_str) + ' && ' + it + '.u.p) {')
+	g.indent = g.indent + 1
+	g.emit('const char *v_s_' + str(g.uid) + ' = (const char *)' + it + '.u.p;')
+	g.push_scope()
+	for nm in names {
+		g.declare(lit_text(nm), false, '')
+	}
+	cont3 := g.label('forin_str_cont')
+	g.loop_cont << cont3
+	g.emit('for (long long ' + raw + ' = 0; v_s_' + str(g.uid) + '[' + raw + ']; ' + raw + '++) {')
+	g.indent = g.indent + 1
+	if names.len == 1 {
+		g.emit('Value ' + g.c_name(lit_text(names[0])) + ' = v_str(v_strdup_len(v_s_' + str(g.uid) + ' + ' + raw + ', 1));')
+	} else {
+		g.emit('Value ' + g.c_name(lit_text(names[0])) + ' = v_int(' + raw + ');')
+		g.emit('Value ' + g.c_name(lit_text(names[1])) + ' = v_str(v_strdup_len(v_s_' + str(g.uid) + ' + ' + raw + ', 1));')
+	}
+	for st in body {
+		g.stmt(st)
+	}
+	g.emit(cont3 + ': ;')
+	g.indent = g.indent - 1
+	g.emit('}')
+	g.loop_cont = g.loop_cont[..g.loop_cont.len - 1]
+	g.pop_scope()
+	g.indent = g.indent - 1
+	g.emit('} else {')
+	g.indent = g.indent + 1
+	g.emit('v_die(VMSG_FORIN_UNSUPPORTED);')
+	g.indent = g.indent - 1
+	g.emit('}')
+	g.emit('if (' + mi + ') free(' + mi + ');')
+	g.pop_scope()
+	g.indent = g.indent - 1
+	g.emit('}')
 }
 
 fn (mut g G) for_stmt(node vparse.Node) {
@@ -734,6 +2976,13 @@ fn main() {
 		methods: p.methods
 		structs: p.structs
 		enums: p.enums
+		sums: p.sums_n
+		sums_t: p.sums_v
+		alias_names: p.aliases_n
+		alias_types: p.aliases_t
+		ifaces: p.ifaces
+		consts_n: p.consts_n
+		consts_v: p.consts_v
 		src_path: src_path
 	}
 	if p.imports.len > 0 {
@@ -742,12 +2991,6 @@ fn main() {
 	vmod := os.join_path(os.dir(src_path), 'v.mod')
 	if os.exists(vmod) {
 		g.fail('v.mod module directory')
-	}
-	if p.consts_n.len > 0 {
-		g.fail('constants')
-	}
-	if p.sums_n.len > 0 {
-		g.fail('sum types')
 	}
 	if p.ifaces.len > 0 {
 		g.fail('interfaces')

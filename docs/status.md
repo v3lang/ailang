@@ -874,8 +874,8 @@ fn main() {
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
 | `make test-lexer` | 390 | `selfhost/lex.v` 对拍 `front.py`：全仓库 390 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
 | `make test-ast` | 365 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 390 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，365 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 45 + 134 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：45 个 `.v` 的 C 源码逐字节一致，134 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
-| `make test-cgen` | 45 + 134 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：45 个 `.v` 的 C 源码逐字节一致，134 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
+| `make test-cgen` | 110 + 69 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：110 个 `.v` 的 C 源码逐字节一致，69 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
+| `make test-cgen` | 110 + 69 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：110 个 `.v` 的 C 源码逐字节一致，69 个仍打 `unsupported`（退出码 4）计入覆盖缺口，Python 拒绝的 206 个诊断夹具跳过 |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 272 + 83 + 19 = 586` 项；`tests/` 下共 357 个 `.v` 文件。
@@ -890,7 +890,8 @@ C-only 272/272、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19�
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 586 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
-参考 C 源码再逐字节比对，45 个文件一致；尚未覆盖的 struct/enum/方法/容器打
+参考 C 源码再逐字节比对，110 个文件一致；尚未覆盖的 import 合并、泛型、lambda、
+interface 与多返回值打
 `codegen: unsupported ...` 并以 4 退出，驱动把它们计成覆盖缺口而不是通过，
 Python 自己拒绝的 206 个诊断夹具直接跳过。解析器同时抽成
 `selfhost/vparse`，`selfhost/parse.v` 退化成 30 行 CLI。

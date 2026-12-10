@@ -100,7 +100,9 @@ class CGen:
             name: [self.norm(variant) for variant in variants]
             for name, variants in (sum_types or {}).items()
         }
-        self.sum_ids = {name: i for i, name in enumerate(sorted(self.sum_types))}
+        # Declaration order, not sorted order: the emitted C must be
+        # byte-stable and the self-hosted generator walks its own list.
+        self.sum_ids = {name: i for i, name in enumerate(self.sum_types)}
         self.const_exprs = const_exprs or {}
         self.const_types = {name: self.norm(t)
                             for name, t in (const_types or {}).items()}
@@ -115,8 +117,9 @@ class CGen:
             for name, params in (param_types or {}).items()
         }
         self.func_returns = {name: self.norm(t) for name, t in (ret_types or {}).items()}
-        self.auto_str = {name for name in structs}
-        self.auto_del = {name for name in structs if (name, "del") not in self.methods}
+        # Declaration order, not set order: the emitted C must be byte-stable.
+        self.auto_str = [name for name in structs]
+        self.auto_del = [name for name in structs if (name, "del") not in self.methods]
         self.struct_ids = {name: i for i, name in enumerate(structs)}
         self.out: List[str] = []
         self.indent = 0

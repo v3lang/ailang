@@ -28,6 +28,41 @@ legacy 路径保持零 libc 依赖。当前发布版本为 0.3.0（批次 D 语�
   退出码 4 报告，驱动把它们单列为 unsupported（134 个）而不是混成通过，
   Python 拒绝的 206 个诊断夹具跳过。`make test-cgen` 接入 Makefile。
 
+- **C 代码生成对齐 F3-3：结构体/枚举/常量/容器/方法/FFI/可选/匹配/求和类型**：
+  `selfhost/codegen.v` 一次补齐上一段之外的全部生成能力，逐项用
+  `python tests/run_cgen_diff_tests.py` 对拍到全绿（45 → **110 passed / 0 failed /
+  69 unsupported**）：
+
+  1. struct 全套：`typedef S_<sid>`、方法原型、两轮分离的 `v_auto_str_*`/
+     `v_auto_del_*` 原型、`v_new_*`/`v_make_*`/条件性 `v_copy_*`、
+     `generated_methods_code()`（逐字段 `v_add` 拼接与置零）、
+     `struct_str_dispatch_code()`、`enum_str_dispatch_code()`。
+  2. `zero_code` 补 struct（`v_new_<sid>()`）与 enum（`v_enum(tag, first)`）。
+  3. const 全套：`const_in`/`const_refs_of`/`deps_ready`/`const_order` 复刻 Python
+     “每轮取名字最小者”的拓扑贪心，生成 `static Value v_<NAME>` 与 `init_consts()`。
+  4. 表达式：`float`、`zeroopt`/`none`、`is`/`as`、`enumval`、数组/定长数组/map/
+     `slice`/`in`/`index`/`field`/`push`/`methodcall`/`structlit`/位置式字面量、
+     `match`（含 `v_match_val_*` 表达式形式）、`propagate`/`orblock`/`orblockx`。
+  5. 方法体与 bound-method 适配器 `v_bind_<sid>_<name>`；`field_get` 支持方法值
+     （`v_fn_new(v_bind_..., v_copy_<sid>(recv))`），`f()` 形式走 `v_fn_call`。
+  6. FFI 全套：`extern <cret> cname(...)` + boxed `Value` 包装器，`C.` 前缀不进
+     `v_fnv_*`，命名统一 `.`→`__`。
+  7. 语句：`forin`（array/map/string 三分派 + `v_map_order` + `free`）、`defer`
+     （函数级逆序展开，`return` 前先落 `v_ret_*`）、`assert`、`matchstmt`。
+  8. 可选类型：`return_value` 按 `?T`/`!T` 包 `v_opt_ok`/`v_opt_err`，缺失返回
+     走 `VMSG_OPT_MISSING_RETURN`；`x != none`/`== none` → `v_opt_is_some/_none`；
+     `if a != none` 的真分支把 `a` 收窄为 `((Opt *)(v_a).u.p)->val`。
+  9. sum type：`v_sum_str_<sid>` 逐成员 `field_repr` 拼 `Name(Member{...})`、
+     `is`/`as`（`v_sum_check`）、构造即成员值、`match` 分支按成员名判 tag 并收窄
+     为成员 struct；`if x is Member` 同样收窄。
+ 10. Python 侧两处顺序改为“声明序”以保证逐字节稳定：`CGen.auto_str`/`auto_del`
+     由 set 改为 list，`sum_ids` 由 `sorted(sum_types)` 改为声明序（此前 sum 全
+     unsupported，无既有 golden 受影响），均加注释说明原因。
+
+     仍未覆盖（退出码 4，69 个）：`import` 模块合并 35、泛型 15、闭包 lambda 5、
+     interface 4、多返回值 2，以及数组内建 `sort`/`arr.sort()`、嵌入字段路径、
+     `[3]int` 方法、`v.mod` 模块目录各 1。诊断夹具 206 个仍跳过。
+
 - **多返回值（自举前置批次 E1）**：`fn f() (int, string)` 声明、`return a, b`、
   `a, b := f()`、`a, b = f()` 与 `_` 丢弃位。语法层新增 `parse_multi_return`
   与 `try_multi_assign`，类型文本统一为 `(int, string)`；`front.multi_return_types`
