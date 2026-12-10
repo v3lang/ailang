@@ -13,6 +13,7 @@ import os
 import vlex
 import vparse
 import vmodules
+import vtypes
 
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
@@ -42,6 +43,9 @@ mut:
 	alias_names []string
 	alias_types []string
 	ifaces     []vparse.IfaceDecl
+	gfns       []vparse.MethodDecl
+	gmethods   []vparse.MethodDecl
+	gstructs   []vparse.GStruct
 	consts_n   []string
 	consts_v   []vparse.Node
 	defers     []vparse.Node
@@ -54,6 +58,7 @@ mut:
 	names      map[string]int
 	var_types  map[string]string
 	var_mut    map[string]bool
+	labels     map[string]string
 	loop_cont  []string
 	current    string
 	src_path   string
@@ -355,15 +360,70 @@ fn (g G) fn_ptypes(name string) []string {
 }
 
 fn (g G) norm(t string) string {
-	mut out := t
+	return g.norm_depth(t, 0)
+}
+
+// norm_depth 递归展开 `type` 别名、`?!`/`[]T`/`[N]T`/`map[K]V` 与泛型实参，
+// 与 vtcc.py 的 `struct_instances.resolve(resolve_type(...))` 等价。
+fn (g G) norm_depth(t string, depth int) string {
+	if t == '' || depth > 10 {
+		return t
+	}
 	mut i := 0
-	for i < g.alias_names.len {
-		if out == g.alias_names[i] {
-			out = g.alias_types[i]
-		}
+	mut prefix := ''
+	for i < t.len && (t[i] == '?' || t[i] == '!') {
+		prefix = prefix + t[i]
 		i = i + 1
 	}
-	return out
+	rest := vparse.segfrom(t, i)
+	if vparse.segstr(rest, 0, 2) == '[]' {
+		return prefix + '[]' + g.norm_depth(vparse.segfrom(rest, 2), depth + 1)
+	}
+	if rest.len > 0 && rest[0] == '[' {
+		mut k := 1
+		mut digits := ''
+		for k < rest.len && vtypes.is_digit(rest[k]) {
+			digits = digits + rest[k]
+			k = k + 1
+		}
+		if digits != '' && k < rest.len && rest[k] == ']' {
+			return prefix + '[' + digits + ']' + g.norm_depth(vparse.segfrom(rest, k + 1), depth + 1)
+		}
+	}
+	if vparse.segstr(rest, 0, 4) == 'map[' {
+		key, val, ok := vparse.split_map_type(rest)
+		if ok {
+			return prefix + 'map[' + g.norm_depth(key, depth + 1) + ']' + g.norm_depth(val, depth + 1)
+		}
+	}
+	mut alias := ''
+	mut ai := 0
+	for ai < g.alias_names.len {
+		if rest == g.alias_names[ai] {
+			alias = g.alias_types[ai]
+		}
+		ai = ai + 1
+	}
+	if alias != '' {
+		return prefix + g.norm_depth(alias, depth + 1)
+	}
+	base, end := vtypes.name_at(rest, 0)
+	if base == '' {
+		return t
+	}
+	args, after, got := vparse.type_args_at(rest, end)
+	if got {
+		mut rargs := []string{}
+		for a in args {
+			rargs << g.norm_depth(a, depth + 1)
+		}
+		tail := g.norm_depth(vparse.segfrom(rest, after), depth + 1)
+		if g.gstruct_known(base) {
+			return prefix + vtypes.mangle_instance(base, rargs) + tail
+		}
+		return prefix + base + '[' + vparse.join_str(rargs, ',') + ']' + tail
+	}
+	return prefix + base + g.norm_depth(vparse.segfrom(rest, end), depth + 1)
 }
 
 fn (g G) sum_index(name string) int {
@@ -375,6 +435,499 @@ fn (g G) sum_index(name string) int {
 		i = i + 1
 	}
 	return -1
+}
+
+// ------------------------------------------------------------- generics (F3-5)
+
+fn (g G) gfn_index(name string) int {
+	mut i := 0
+	for i < g.gfns.len {
+		if g.gfns[i].name == name {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) gfn_known(name string) bool {
+	return g.gfn_index(name) >= 0
+}
+
+fn (g G) gstruct_index(base string) int {
+	mut i := 0
+	for i < g.gstructs.len {
+		if g.gstructs[i].name == base {
+			return i
+		}
+		i = i + 1
+	}
+	return -1
+}
+
+fn (g G) gstruct_known(base string) bool {
+	return g.gstruct_index(base) >= 0
+}
+
+// type_slot 返回需要替换类型参数的 kid 下标，与 front.py 的 TYPE_SLOTS 对应。
+fn type_slot(tag string) int {
+	if tag == 'zeroopt' || tag == 'typedarray' || tag == 'structlit' || tag == 'positionalstructlit' {
+		return 0
+	}
+	if tag == 'zeroiface' || tag == 'maptyped' {
+		return 0
+	}
+	if tag == 'fixedarray' {
+		return 1
+	}
+	if tag == 'vardecl' {
+		return 2
+	}
+	if tag == 'is' || tag == 'as' || tag == 'gcall' {
+		return 1
+	}
+	return -1
+}
+
+// subst_slot 替换单个类型槽：lit 文本、list 里的逐个 lit，或继续递归。
+fn subst_slot(n vparse.Node, b vtypes.Binds) vparse.Node {
+	if n.tag == 'lit' || n.tag == 'int' {
+		return vparse.Node{tag: n.tag, text: vtypes.subst(n.text, b), has: n.has, kids: n.kids}
+	}
+	if n.tag == 'list' {
+		mut kids := []vparse.Node{}
+		for k in n.kids {
+			kids << subst_slot(k, b)
+		}
+		return vparse.Node{tag: 'list', text: n.text, has: n.has, kids: kids}
+	}
+	return subst_node(n, b)
+}
+
+// subst_node 深拷贝 AST 并替换类型参数（front.py 的 subst_node）。
+fn subst_node(n vparse.Node, b vtypes.Binds) vparse.Node {
+	if n.kids.len == 0 {
+		return n
+	}
+	slot := type_slot(n.tag)
+	mut kids := []vparse.Node{}
+	mut i := 0
+	for i < n.kids.len {
+		if i == slot {
+			kids << subst_slot(n.kids[i], b)
+		} else {
+			kids << subst_node(n.kids[i], b)
+		}
+		i = i + 1
+	}
+	return vparse.Node{tag: n.tag, text: n.text, has: n.has, kids: kids}
+}
+
+fn subst_body(body []vparse.Node, b vtypes.Binds) []vparse.Node {
+	mut out := []vparse.Node{}
+	for st in body {
+		out << subst_node(st, b)
+	}
+	return out
+}
+
+// select_ctif 展开 `$if T is Type`：命中取 then，否则取 else（可嵌套）。
+fn select_ctif(body []vparse.Node, b vtypes.Binds) []vparse.Node {
+	mut out := []vparse.Node{}
+	for st in body {
+		if st.tag == 'ctif' && st.kids.len >= 3 {
+			param := st.kids[0].text
+			want := vtypes.subst(st.kids[1].text, b)
+			got := b.get(param)
+			mut chosen := []vparse.Node{}
+			if want == got {
+				for it in st.kids[2].kids {
+					chosen << it
+				}
+			} else if st.kids.len > 3 {
+				other := st.kids[3]
+				if other.tag == 'ctif' {
+					chosen << other
+				} else {
+					for it in other.kids {
+						chosen << it
+					}
+				}
+			}
+			inner := select_ctif(chosen, b)
+			for it in inner {
+				out << it
+			}
+			continue
+		}
+		out << ctif_nested(st, b)
+	}
+	return out
+}
+
+// ctif_nested 处理语句内部的 ctif（block/if/for/forin/matchstmt）。
+fn ctif_nested(st vparse.Node, b vtypes.Binds) vparse.Node {
+	if st.kids.len == 0 {
+		return st
+	}
+	mut kids := []vparse.Node{}
+	mut i := 0
+	for i < st.kids.len {
+		k := st.kids[i]
+		if st.tag == 'block' && i == 0 {
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+		} else if st.tag == 'if' && i == 1 {
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+		} else if st.tag == 'if' && i == 2 && k.tag != 'nil' {
+			kids << ctif_nested(k, b)
+		} else if st.tag == 'for' && i == 3 {
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+		} else if st.tag == 'forin' && i == 2 {
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: select_ctif(k.kids, b)}
+		} else {
+			kids << ctif_nested(k, b)
+		}
+		i = i + 1
+	}
+	return vparse.Node{tag: st.tag, text: st.text, has: st.has, kids: kids}
+}
+
+// owner_base 取 `Name[T]` 的 `Name` 部分。
+fn owner_base(owner string) string {
+	mut i := 0
+	for i < owner.len && owner[i] != '[' {
+		i = i + 1
+	}
+	return vparse.segstr(owner, 0, i)
+}
+
+// inst_struct 把一个 `struct Name[T]` 实例化成普通 struct（字段递归解析）。
+// want_label 为 true 时登记显示名（只对源码里写出来的实参登记，与 Python 的 display 一致）。
+fn (mut g G) inst_struct(base string, args []string, want_label bool) string {
+	name := vtypes.mangle_instance(base, args)
+	if g.struct_known(name) {
+		return name
+	}
+	gi := g.gstruct_index(base)
+	if gi < 0 {
+		return name
+	}
+	decl := g.gstructs[gi]
+	if decl.tparams.len != args.len {
+		g.fail('generics')
+	}
+	// 先登记空结构，避免自引用实例无限递归。
+	own := g.structs.len
+	g.structs << vparse.StructDecl{
+		name: name
+		public: false
+		fields: []vparse.Field{}
+	}
+	mut rargs := []string{}
+	for a in args {
+		rargs << g.inst_type(a)
+	}
+	if want_label {
+		g.labels[name] = base + '[' + vparse.join_str(rargs, ', ') + ']'
+	}
+	b := vtypes.new_binds(decl.tparams, rargs)
+	mut fields := []vparse.Field{}
+	for f in decl.fields {
+		fields << vparse.Field{
+			name: f.name
+			typ: g.inst_type_quiet(vtypes.subst(f.typ, b))
+			public: f.public
+			mutable: f.mutable
+			embed: f.embed
+		}
+	}
+	g.structs[own] = vparse.StructDecl{
+		name: name
+		public: false
+		fields: fields
+	}
+	g.expand_gmethods(base, name, decl, rargs)
+	return name
+}
+
+// label_name 返回结构体的显示名（实例化结构体用 `Base[a, b]`）。
+fn (g G) label_name(name string) string {
+	if name in g.labels {
+		return g.labels[name]
+	}
+	return name
+}
+
+// expand_gmethods 克隆 `fn (s Name[T]) ...` 方法到具体实例（front.py expand_methods）。
+fn (mut g G) expand_gmethods(base string, mangled string, decl vparse.GStruct, args []string) {
+	mut i := 0
+	for i < g.gmethods.len {
+		m := g.gmethods[i]
+		head := owner_base(m.owner)
+		if head == base {
+			binds := vtypes.new_binds(m.tparams, args)
+			mut ptypes := []string{}
+			for t in m.ptypes {
+				ptypes << g.norm(vtypes.subst(t, binds))
+			}
+			ret := g.norm(vtypes.subst(m.ret, binds))
+			body := select_ctif(subst_body(m.body, binds), binds)
+			g.methods << vparse.MethodDecl{
+				owner: mangled
+				name: m.name
+				recv: m.recv
+				mutable: m.mutable
+				pointer: m.pointer
+				params: m.params
+				ptypes: ptypes
+				ret: ret
+				default_idx: m.default_idx
+				default_val: m.default_val
+				variadic: m.variadic
+				body: body
+				generic: false
+				tparams: []string{}
+			}
+		}
+		i = i + 1
+	}
+}
+
+// inst_generic_fn 生成一个泛型函数的实例（subst + ctif 裁剪后追加到 funcs）。
+fn (mut g G) inst_generic_fn(name string, targs []string) string {
+	gi := g.gfn_index(name)
+	if gi < 0 {
+		return name
+	}
+	decl := g.gfns[gi]
+	mut rargs := []string{}
+	for a in targs {
+		rargs << g.norm(a)
+	}
+	mangled := vtypes.mangle_instance(name, rargs)
+	if g.fn_known(mangled) {
+		return mangled
+	}
+	binds := vtypes.new_binds(decl.tparams, rargs)
+	mut ptypes := []string{}
+	for t in decl.ptypes {
+		ptypes << g.inst_type(vtypes.subst(t, binds))
+	}
+	ret := g.inst_type(vtypes.subst(decl.ret, binds))
+	body := select_ctif(subst_body(decl.body, binds), binds)
+	g.funcs << vparse.FnDecl{
+		name: mangled
+		public: true
+		params: decl.params
+		ptypes: ptypes
+		ret: ret
+		default_idx: decl.default_idx
+		default_val: decl.default_val
+		variadic: decl.variadic
+		body: body
+	}
+	return mangled
+}
+
+// generic_target 复刻 vtcc.py 的 generic_target：显式实参优先，否则按形参推导。
+fn (mut g G) generic_target(name string, targs []string, args []vparse.Node) string {
+	gi := g.gfn_index(name)
+	if gi < 0 {
+		return name
+	}
+	decl := g.gfns[gi]
+	mut u := vtypes.new_unifier([]string{}, []string{})
+	if targs.len > 0 {
+		mut normed := []string{}
+		for t in targs {
+			normed << g.norm(t)
+		}
+		u.bind_all(decl.tparams, normed)
+	} else if args.len == decl.ptypes.len {
+		mut i := 0
+		for i < args.len {
+			u.run(g.norm(decl.ptypes[i]), g.norm(g.type_of(args[i])), decl.tparams)
+			i = i + 1
+		}
+	}
+	mut rargs := []string{}
+	for tp in decl.tparams {
+		rargs << u.get(tp)
+	}
+	return g.inst_generic_fn(name, rargs)
+}
+
+// inst_type 与 norm_depth 同构，但遇到泛型结构体实参会真正登记实例。
+fn (mut g G) inst_type(t string) string {
+	return g.inst_type_depth(t, 0, true)
+}
+
+// inst_type_quiet 与 inst_type 相同，但不登记显示名（字段替换路径）。
+fn (mut g G) inst_type_quiet(t string) string {
+	return g.inst_type_depth(t, 0, false)
+}
+
+fn (mut g G) inst_type_depth(t string, depth int, want_label bool) string {
+	if t == '' || depth > 10 {
+		return t
+	}
+	mut i := 0
+	mut prefix := ''
+	for i < t.len && (t[i] == '?' || t[i] == '!') {
+		prefix = prefix + t[i]
+		i = i + 1
+	}
+	rest := vparse.segfrom(t, i)
+	if vparse.segstr(rest, 0, 2) == '[]' {
+		return prefix + '[]' + g.inst_type_depth(vparse.segfrom(rest, 2), depth + 1, want_label)
+	}
+	if rest.len > 0 && rest[0] == '[' {
+		mut k := 1
+		mut digits := ''
+		for k < rest.len && vtypes.is_digit(rest[k]) {
+			digits = digits + rest[k]
+			k = k + 1
+		}
+		if digits != '' && k < rest.len && rest[k] == ']' {
+			return prefix + '[' + digits + ']' + g.inst_type_depth(vparse.segfrom(rest, k + 1), depth + 1, want_label)
+		}
+	}
+	if vparse.segstr(rest, 0, 4) == 'map[' {
+		key, val, ok := vparse.split_map_type(rest)
+		if ok {
+			return prefix + 'map[' + g.inst_type_depth(key, depth + 1, want_label) + ']' + g.inst_type_depth(val, depth + 1, want_label)
+		}
+	}
+	mut alias := ''
+	mut ai := 0
+	for ai < g.alias_names.len {
+		if rest == g.alias_names[ai] {
+			alias = g.alias_types[ai]
+		}
+		ai = ai + 1
+	}
+	if alias != '' {
+		return prefix + g.inst_type_depth(alias, depth + 1, want_label)
+	}
+	base, end := vtypes.name_at(rest, 0)
+	if base == '' {
+		return t
+	}
+	args, after, got := vparse.type_args_at(rest, end)
+	if got {
+		tail := g.inst_type_depth(vparse.segfrom(rest, after), depth + 1, want_label)
+		if g.gstruct_known(base) {
+			return prefix + g.inst_struct(base, args, want_label) + tail
+		}
+		mut rargs := []string{}
+		for a in args {
+			rargs << g.inst_type_depth(a, depth + 1, want_label)
+		}
+		return prefix + base + '[' + vparse.join_str(rargs, ',') + ']' + tail
+	}
+	return prefix + base + g.inst_type_depth(vparse.segfrom(rest, end), depth + 1, want_label)
+}
+
+// touch 递归跳过类型槽，把其中的类型文本交给 inst_type。
+fn (mut g G) touch(n vparse.Node) {
+	if n.tag == 'lit' || n.tag == 'int' {
+		g.inst_type(n.text)
+		return
+	}
+	if n.tag == 'list' {
+		for k in n.kids {
+			g.touch(k)
+		}
+		return
+	}
+	g.scan_node(n)
+}
+
+// scan_node 走一遍语句树：实例化泛型调用与类型标注（sem 的 worklist 等价物）。
+fn (mut g G) scan_node(n vparse.Node) {
+	if n.tag == 'vardecl' && n.kids.len >= 3 {
+		name := n.kids[0].text
+		mutable := n.kids[2].text == 'true'
+		mut stype := g.type_of(n.kids[1])
+		if n.kids.len > 3 && n.kids[3].text != '' {
+			stype = n.kids[3].text
+		}
+		g.declare(name, mutable, stype)
+	}
+	if n.tag == 'gcall' && n.kids.len >= 3 {
+		name := n.kids[0].text
+		mut targs := []string{}
+		for k in n.kids[1].kids {
+			targs << k.text
+		}
+		if g.gfn_known(name) {
+			g.inst_generic_fn(name, targs)
+		}
+	}
+	if n.tag == 'call' && n.kids.len >= 2 && n.kids[0].tag == 'lit' {
+		name := n.kids[0].text
+		if g.gfn_known(name) {
+			g.generic_target(name, []string{}, n.kids[1].kids)
+		}
+	}
+	slot := type_slot(n.tag)
+	if slot >= 0 && slot < n.kids.len {
+		g.touch(n.kids[slot])
+	}
+	for k in n.kids {
+		g.scan_node(k)
+	}
+}
+
+fn (mut g G) scan_body(body []vparse.Node) {
+	for st in body {
+		g.scan_node(st)
+	}
+}
+
+// collect_instances 在生成前把泛型实例补齐，顺序尽量贴近 sem 的检查顺序。
+fn (mut g G) collect_instances() {
+	mut si := 0
+	for si < g.structs.len {
+		for f in g.structs[si].fields {
+			g.inst_type(f.typ)
+		}
+		si = si + 1
+	}
+	saved_types := g.var_types
+	saved_mut := g.var_mut
+	mut fi := 0
+	for fi < g.funcs.len {
+		decl := g.funcs[fi]
+		g.var_types = map[string]string{}
+		g.var_mut = map[string]bool{}
+		mut pi := 0
+		for pi < decl.params.len && pi < decl.ptypes.len {
+			g.declare(decl.params[pi], false, decl.ptypes[pi])
+			pi = pi + 1
+		}
+		g.scan_body(decl.body)
+		fi = fi + 1
+	}
+	mut mi := 0
+	for mi < g.methods.len {
+		m := g.methods[mi]
+		g.var_types = map[string]string{}
+		g.var_mut = map[string]bool{}
+		g.declare(m.recv, m.mutable, m.owner)
+		mut pj := 0
+		for pj < m.params.len && pj < m.ptypes.len {
+			g.declare(m.params[pj], false, m.ptypes[pj])
+			pj = pj + 1
+		}
+		g.scan_body(m.body)
+		mi = mi + 1
+	}
+	g.var_types = saved_types
+	g.var_mut = saved_mut
+	for c in g.consts_v {
+		g.scan_node(c)
+	}
 }
 
 fn (g G) sum_variants(name string) []string {
@@ -628,6 +1181,13 @@ fn (mut g G) type_of(node vparse.Node) string {
 		if type_tag(name) != -3 || name == 'voidptr' {
 			return g.norm(name)
 		}
+		if g.gfn_known(name) {
+			mang := g.generic_target(name, []string{}, node.kids[1].kids)
+			if mang != name && g.fn_known(mang) {
+				return g.fn_ret(mang)
+			}
+			return g.norm(g.gfns[g.gfn_index(name)].ret)
+		}
 		if g.fn_known(name) {
 			return g.fn_ret(name)
 		}
@@ -664,6 +1224,19 @@ fn (mut g G) type_of(node vparse.Node) string {
 		return ''
 	}
 	if tag == 'gcall' {
+		if node.kids.len >= 3 {
+			name := node.kids[0].text
+			mut targs := []string{}
+			for k in node.kids[1].kids {
+				targs << k.text
+			}
+			if g.gfn_known(name) {
+				mang := g.inst_generic_fn(name, targs)
+				if mang != name && g.fn_known(mang) {
+					return g.fn_ret(mang)
+				}
+			}
+		}
 		return ''
 	}
 	if tag == 'bin' {
@@ -1066,6 +1639,7 @@ fn (g G) array_sortable(t string) bool {
 
 fn (mut g G) program() string {
 	g.out = []string{}
+	g.collect_instances()
 	for inc in g.includes {
 		g.out << ('#include ' + inc)
 	}
@@ -1307,13 +1881,13 @@ fn (mut g G) generated_methods_code() {
 		s := g.structs[i]
 		sid := i
 		st := 'S_' + str(sid)
-		empty := s.name + '{}'
+		empty := g.label_name(s.name) + '{}'
 		g.emit('Value v_auto_str_' + str(sid) + '(Value v) {')
 		g.indent = g.indent + 1
 		g.emit(st + ' *p = (' + st + ' *)v.u.p;')
 		g.emit('if (!p) return v_str(' + g.c_string(empty) + ');')
 		if s.fields.len > 0 {
-			g.emit('Value out = v_str(' + g.c_string(s.name + '{') + ');')
+			g.emit('Value out = v_str(' + g.c_string(g.label_name(s.name) + '{') + ');')
 			mut j := 0
 			for f in s.fields {
 				if j > 0 {
@@ -2055,6 +2629,20 @@ fn (mut g G) expr(node vparse.Node) string {
 		}
 		return out
 	}
+	if node.tag == 'gcall' {
+		name := node.kids[0].text
+		mut targs := []string{}
+		for k in node.kids[1].kids {
+			targs << k.text
+		}
+		mang := g.generic_target(name, targs, node.kids[2].kids)
+		if g.fn_known(mang) {
+			decl := g.funcs[g.fn_index(mang)]
+			return g.c_func(mang) + '(' + vparse.join_str(g.call_args(decl, node.kids[2].kids), ', ') + ')'
+		}
+		g.fail('generics')
+		return 'v_void()'
+	}
 	if node.tag == 'call' {
 		return g.call_expr(node)
 	}
@@ -2227,6 +2815,13 @@ fn (mut g G) call_expr(node vparse.Node) string {
 	}
 	if name == 'append_file' {
 		return 'v_write_file(' + g.expr(args_node.kids[0]) + ', ' + g.expr(args_node.kids[1]) + ', 1)'
+	}
+	if g.gfn_known(name) {
+		mang := g.generic_target(name, []string{}, args_node.kids)
+		if mang != name && g.fn_known(mang) {
+			decl := g.funcs[g.fn_index(mang)]
+			return g.c_func(mang) + '(' + vparse.join_str(g.call_args(decl, args_node.kids), ', ') + ')'
+		}
 	}
 	if g.fn_known(name) {
 		decl := g.funcs[g.fn_index(name)]
@@ -2985,8 +3580,12 @@ fn main() {
 		alias_names: p.aliases_n
 		alias_types: p.aliases_t
 		ifaces: p.ifaces
+		gfns: p.gfns
+		gmethods: p.gmethods
+		gstructs: p.gstructs
 		consts_n: p.consts_n
 		consts_v: p.consts_v
+		labels: map[string]string{}
 		src_path: src_path
 	}
 	vmod := os.join_path(os.dir(src_path), 'v.mod')
@@ -2999,9 +3598,6 @@ fn main() {
 		if prog.ifaces.len > 0 {
 			g.fail('interfaces')
 		}
-		if prog.gfns.len > 0 || prog.gmethods.len > 0 || prog.gstructs.len > 0 {
-			g.fail('generics')
-		}
 		g = G{
 			includes: prog.includes
 			funcs: prog.funcs
@@ -3013,16 +3609,17 @@ fn main() {
 			alias_names: prog.alias_n
 			alias_types: prog.alias_t
 			ifaces: prog.ifaces
+			gfns: prog.gfns
+			gmethods: prog.gmethods
+			gstructs: prog.gstructs
 			consts_n: prog.consts_n
 			consts_v: prog.consts_v
+			labels: map[string]string{}
 			src_path: src_path
 		}
 	}
 	if p.ifaces.len > 0 {
 		g.fail('interfaces')
-	}
-	if p.gfns.len > 0 || p.gmethods.len > 0 || p.gstructs.len > 0 {
-		g.fail('generics')
 	}
 	text := g.program()
 	os.write_file(out_path, text)

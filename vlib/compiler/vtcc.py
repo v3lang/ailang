@@ -617,6 +617,7 @@ class CGen:
         saved_ret = self.current_ret
         saved_defers = self.func_defers
         saved_loops = self.loop_stack
+        saved_vars = dict(self.var_types)
         self.out = []
         self.indent = 1
         self.current_ret = str(node[3])
@@ -638,6 +639,7 @@ class CGen:
         self.current_ret = saved_ret
         self.func_defers = saved_defers
         self.loop_stack = saved_loops
+        self.var_types = saved_vars
         lines = [f"static Value v_lam_{index}(Value env, Value *args, long long argc) {{",
                  "    (void)argc;"]
         if captures:
@@ -1790,6 +1792,7 @@ class CGen:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
         previous_defers = self.func_defers
+        saved_vars = dict(self.var_types)
         self.func_defers = []
         self.current_ret = self.func_returns.get(name, "")
         self.current_str_type = ""
@@ -1816,11 +1819,13 @@ class CGen:
         self.current_ret = previous_ret
         self.current_str_type = previous_str
         self.func_defers = previous_defers
+        self.var_types = saved_vars
 
     def method_function(self, method: MethodDecl) -> None:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
         previous_defers = self.func_defers
+        saved_vars = dict(self.var_types)
         self.func_defers = []
         self.current_ret = method.ret
         self.current_str_type = (
@@ -1853,6 +1858,7 @@ class CGen:
         self.current_ret = previous_ret
         self.current_str_type = previous_str
         self.func_defers = previous_defers
+        self.var_types = saved_vars
 
     def structs_code(self) -> None:
         # C struct definitions
