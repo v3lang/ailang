@@ -239,10 +239,15 @@ landed:
 - Bundled `vlib`: `math` (`pi/abs/min/max/sqrt/pow/floor/ceil`), `os`
   (`args/getenv/exit/temp_dir/read_file/write_file`, `exists/is_dir/is_file/
   mkdir/mkdir_all/rmdir/rm/rename/ls/getwd`, `join_path/dir/base/ext`), `strings`
-  (`repeat/join/contains/trim_space/split/replace`, and more, plus `Builder`), and
+  (`repeat/join/contains/trim_space/split/replace`, and more, plus `Builder`),
   `arrays` (`sum/min/max/contains/index_of/reverse`, `[]int`; `sorted_strings/
-  sorted_ints` return sorted copies). `vlib/<module>` wins over
+  sorted_ints` return sorted copies), `runtime` (`alloc/use_arena/
+  use_threadsafe_alloc` and friends), `sync` (`Mutex/Cond/WaitGroup/Counter`) and
+  `thread` (`spawn(fn ())/join/id/sleep`). `vlib/<module>` wins over
   the current directory, so a local module with the same name must be renamed.
+  Concurrency semantics and the platform caveats live in `docs/threads.md`:
+  `Counter` is mutex-backed, `Cond.wait` may wake spuriously, and
+  `runtime.use_threadsafe_alloc()` must run before the first `spawn`.
 - Declarations: `const NAME = expr` / `const ( A = 1 B = 2 )` creates read-only
   global constants whose type is inferred from the expression. Literals,
   arrays/maps, struct literals, enum members, and other constants may participate
@@ -723,6 +728,7 @@ vlib/compiler/viropt.py expression three-address IR + statement-level constant p
 vlib/compiler/vcache.py content-addressed build cache (exe + generated C, import-graph revalidation)
 vlib/compiler/crt/funcs.c  C runtime (generated C includes it with `#include "funcs.c"`)
 vlib/math/os/strings/arrays  Minimal standard library (FFI, builtins, or pure V)
+vlib/runtime/sync/thread  Allocator hooks (arena, thread-safe), locks, threads
 vlib/README.md  Standard-library API, constraints, and module checklist
 vcc.sh          default POSIX entry, delegates to vlib/compiler/vcc.py
 vcc.ps1         default PowerShell entry (-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands)

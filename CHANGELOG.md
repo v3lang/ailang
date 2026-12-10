@@ -19,10 +19,26 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 ## [Unreleased]
 
 自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
-到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。
+到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。此后补上 P3 的线程与
+同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器。
 
 ### Added
 
+- **线程与同步（P3-1）**：`crt/funcs.c` 新增 `v_thread_start_bits`/`v_thread_join`/
+  `v_thread_id`/`v_thread_sleep`、`v_mutex_*`、`v_cond_*`、`v_wg_*`、`v_counter_*`，
+  以及 `v_use_threadsafe_alloc`/`v_threadsafe_alloc_on`。Windows 只用 TCC 能导入的
+  kernel32 原语（`CRITICAL_SECTION` + 事件对象），POSIX 走 pthread；详细取舍与实测
+  见 `docs/threads.md`。
+- **`vlib/thread`**：`spawn(fn ())` → `Thread`，`join`/`id`/`sleep(ms)`。函数值以位模式
+  交给运行时（`i64(f)` → C 侧重建 tag 20 的 `Value`），因为本编译器的 FFI 只搬标量。
+- **`vlib/sync`**：`Mutex`、`Cond`、`WaitGroup`、`Counter`，每个只包一个 `voidptr` 句柄，
+  结构体按值拷贝即共享状态；`Counter.add` 返回旧值。
+- **`vlib/runtime`**：`use_threadsafe_alloc()`、`threadsafe_alloc_on()`——起线程前把
+  `v_alloc` 一族切到一把锁后面（arena 分配器不变）。
+- **测试**：`tests/c_only/threads/` 三个用例（`sync_basics`、`thread_spawn` 4 线程×5,000、
+  `cond_var` 生产者/消费者），成功用例从 72 增至 75、C-only 总数 272 → 278。
+- **消息目录**：`VMSG_THREAD_FAILED`、`VMSG_MUTEX_FAILED`、`VMSG_COND_FAILED` 三条
+  进入 `crt/messages.h`，C 侧只引用常量。
 - **一步编译到可执行文件**：`bin/vlang hello.v` 直接出 `hello.exe`（Windows）/
   `hello`（POSIX），中间 C 与裁剪后的 `funcs.c`/`messages.h` 写在产物旁边、默认
   编译完即清理。参数：`-o <path>`、`-c`（只出 C，与 `vtcc.py --no-opt` 逐字节
@@ -43,6 +59,13 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Changed
 
+- **POSIX 链接补 `-lpthread`**：`vcc.py`、`selfhost/vdriver` 的 `build_cmd`、
+  `tests/run_module_tests.py` 一起加；Windows 路径不变。
+- **运行时裁剪的新约束（写进 `docs/threads.md`）**：`rt_trim.py` 把非函数文本全部保留、
+  并把其中标识符当根，所以运行时里不能把函数前置声明成 `static X f(...);`，也不能用
+  `#if` 拆开写同一函数的签名。P3-1 两次踩线（文件级 vtable、条件编译的线程入口签名）
+  分别让 `hello` 涨到 24,064 与 22,528 字节，改法已落到代码：vtable 挪进函数内
+  `static`、线程入口签名收成 `V_THREAD_RET` 宏。修完 `hello` 22,016、`fib` 25,088。
 - **编译产物的 `argv` 语义修正（对既有程序可见）**：此前后端把程序自身的源文件
   路径硬塞进 `argv[1]`，于是 `os.args()` 是 `[exe, 源文件, 真参数...]`；现在与 V
   一致，`argv[1]` 就是第一个真参数，`os.args()` 是 `[exe, 真参数...]`。

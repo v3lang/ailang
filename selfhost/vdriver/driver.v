@@ -194,11 +194,12 @@ pub fn system_cmd(cmd string) int {
 	return os.system(cmd)
 }
 
-// build_cmd 拼 C 编译器命令行；Unix 下补 -lm（`fn C.sqrt` 之类落在 libm）。
+// build_cmd 拼 C 编译器命令行；Unix 下补 -lm（`fn C.sqrt` 之类落在 libm）
+// 与 -lpthread（vlib/sync、vlib/thread 在 POSIX 上用 pthread）。
 pub fn build_cmd(cc string, c_path string, out string) string {
 	mut cmd := quote(cc) + ' -o ' + quote(out) + ' ' + quote(c_path)
 	if !looks_windows() {
-		cmd = cmd + ' -lm'
+		cmd = cmd + ' -lm -lpthread'
 	}
 	return cmd
 }

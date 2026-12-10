@@ -1542,3 +1542,447 @@ char *v_ffi_ls(const char *path) {
 #endif
     return out;
 }
+
+/* -*- mode: c -*-
+ * ------------------------------------------------- threads & synchronisation
+ * P3 foundation. A `Mutex` in V is a struct holding one voidptr, so copying the
+ * struct shares the state and nothing needs a reference count; the runtime owns
+ * the block and frees it in `free`.
+ *
+ * TCC constraints (all verified by probes, not assumed): no __sync/__atomic
+ * builtins, only a pre-Vista kernel32 import library -- CreateEventW and the
+ * CRITICAL_SECTION family resolve, but InitializeConditionVariable,
+ * AcquireSRWLock* and even InterlockedExchange/InterlockedExchangeAdd all fail
+ * to load with 0xC0000139 STATUS_ENTRYPOINT_NOT_FOUND. `__declspec(dllimport)`
+ * also makes TCC emit an import stub for every declaration even when unused,
+ * so declarations here stay plain extern. Everything therefore builds on
+ * critical sections and event objects, and the "atomic" counter is lock-based.
+ */
+#if defined(_WIN32)
+typedef unsigned long (__stdcall *VThreadProc)(void *);
+void *__stdcall CreateThread(void *, unsigned long, VThreadProc, void *, unsigned long, unsigned long *);
+unsigned long __stdcall WaitForSingleObject(void *, unsigned long);
+int __stdcall CloseHandle(void *);
+void __stdcall InitializeCriticalSection(void *);
+void __stdcall EnterCriticalSection(void *);
+int __stdcall TryEnterCriticalSection(void *);
+void __stdcall LeaveCriticalSection(void *);
+void __stdcall DeleteCriticalSection(void *);
+void *__stdcall CreateEventW(void *, int, int, void *);
+int __stdcall SetEvent(void *);
+void __stdcall Sleep(unsigned long);
+unsigned long __stdcall GetCurrentThreadId(void);
+#define V_WAIT_FOREVER 0xFFFFFFFFUL
+#else
+#include <pthread.h>
+#include <unistd.h>
+#include <time.h>
+#endif
+
+/* Opaque box for platform locks: CRITICAL_SECTION is 40 bytes on x64,
+ * pthread_mutex_t 40. 128 leaves room to grow without touching callers. */
+#define V_SYNC_BOX 128
+
+static void *v_sync_block(long long size) {
+    void *p = v_zalloc(size);
+    memset(p, 0, (size_t)size);
+    return p;
+}
+
+/* ---- mutex ---- */
+static void *v_mutex_new(void) {
+    void *m = v_sync_block(V_SYNC_BOX);
+#if defined(_WIN32)
+    InitializeCriticalSection(m);
+#else
+    if (pthread_mutex_init((pthread_mutex_t *)m, NULL) != 0) v_die(VMSG_MUTEX_FAILED);
+#endif
+    return m;
+}
+
+static void v_mutex_lock(void *m) {
+#if defined(_WIN32)
+    EnterCriticalSection(m);
+#else
+    pthread_mutex_lock((pthread_mutex_t *)m);
+#endif
+}
+
+static long long v_mutex_try_lock(void *m) {
+#if defined(_WIN32)
+    return TryEnterCriticalSection(m) ? 1 : 0;
+#else
+    return pthread_mutex_trylock((pthread_mutex_t *)m) == 0 ? 1 : 0;
+#endif
+}
+
+static void v_mutex_unlock(void *m) {
+#if defined(_WIN32)
+    LeaveCriticalSection(m);
+#else
+    pthread_mutex_unlock((pthread_mutex_t *)m);
+#endif
+}
+
+static void v_mutex_free(void *m) {
+    if (!m) return;
+#if defined(_WIN32)
+    DeleteCriticalSection(m);
+#else
+    pthread_mutex_destroy((pthread_mutex_t *)m);
+#endif
+    v_free(m);
+}
+
+/* ---- condition variable ----
+ * Windows has no condition variable in TCC's import library, so this is an
+ * auto-reset event plus an explicit waiter count: broadcast sets the event once
+ * per waiter, which is exactly what an auto-reset event can express. Spurious
+ * wake-ups are possible (a token left over from a signal issued before the wait
+ * started), so callers must re-check their predicate in a loop -- plain condvar
+ * hygiene, and the wait-group loop below does exactly that. */
+typedef struct VCond {
+    void *event;
+    void *lock;
+    long long waiters;
+} VCond;
+
+#if defined(_WIN32)
+static void *v_cond_new(void) {
+    VCond *c = (VCond *)v_sync_block(sizeof(VCond));
+    c->event = CreateEventW(NULL, 0, 0, NULL);
+    if (!c->event) v_die(VMSG_COND_FAILED);
+    c->lock = v_mutex_new();
+    return c;
+}
+
+static void v_cond_wait(void *h, void *m) {
+    VCond *c = (VCond *)h;
+    v_mutex_lock(c->lock);
+    c->waiters++;
+    v_mutex_unlock(c->lock);
+    v_mutex_unlock(m);
+    WaitForSingleObject(c->event, V_WAIT_FOREVER);
+    v_mutex_lock(c->lock);
+    c->waiters--;
+    v_mutex_unlock(c->lock);
+    v_mutex_lock(m);
+}
+
+static void v_cond_signal(void *h) {
+    SetEvent(((VCond *)h)->event);
+}
+
+static void v_cond_broadcast(void *h) {
+    VCond *c = (VCond *)h;
+    long long n;
+    v_mutex_lock(c->lock);
+    n = c->waiters;
+    v_mutex_unlock(c->lock);
+    while (n-- > 0) SetEvent(c->event);
+}
+
+static void v_cond_free(void *h) {
+    VCond *c = (VCond *)h;
+    if (!c) return;
+    CloseHandle(c->event);
+    v_mutex_free(c->lock);
+    v_free(c);
+}
+#else
+typedef struct VCond {
+    pthread_cond_t cond;
+    long long waiters;
+} VCond;
+
+static void *v_cond_new(void) {
+    VCond *c = (VCond *)v_sync_block(sizeof(VCond));
+    if (pthread_cond_init(&c->cond, NULL) != 0) v_die(VMSG_COND_FAILED);
+    return c;
+}
+
+static void v_cond_wait(void *h, void *m) {
+    pthread_cond_wait(&((VCond *)h)->cond, (pthread_mutex_t *)m);
+}
+
+static void v_cond_signal(void *h) {
+    pthread_cond_signal(&((VCond *)h)->cond);
+}
+
+static void v_cond_broadcast(void *h) {
+    pthread_cond_broadcast(&((VCond *)h)->cond);
+}
+
+static void v_cond_free(void *h) {
+    if (!h) return;
+    pthread_cond_destroy(&((VCond *)h)->cond);
+    v_free(h);
+}
+#endif
+
+/* ---- wait group ---- */
+typedef struct VWaitGroup {
+    void *mutex;
+    void *cond;
+    long long count;
+} VWaitGroup;
+
+static void *v_wg_new(void) {
+    VWaitGroup *wg = (VWaitGroup *)v_sync_block(sizeof(VWaitGroup));
+    wg->mutex = v_mutex_new();
+    wg->cond = v_cond_new();
+    return wg;
+}
+
+static void v_wg_add(void *h, long long n) {
+    VWaitGroup *wg = (VWaitGroup *)h;
+    v_mutex_lock(wg->mutex);
+    wg->count += n;
+    if (wg->count < 0) wg->count = 0;
+    if (wg->count == 0) v_cond_broadcast(wg->cond);
+    v_mutex_unlock(wg->mutex);
+}
+
+static void v_wg_done(void *h) {
+    v_wg_add(h, -1);
+}
+
+static void v_wg_wait(void *h) {
+    VWaitGroup *wg = (VWaitGroup *)h;
+    v_mutex_lock(wg->mutex);
+    while (wg->count > 0) v_cond_wait(wg->cond, wg->mutex);
+    v_mutex_unlock(wg->mutex);
+}
+
+static void v_wg_free(void *h) {
+    VWaitGroup *wg = (VWaitGroup *)h;
+    if (!wg) return;
+    v_mutex_free(wg->mutex);
+    v_cond_free(wg->cond);
+    v_free(wg);
+}
+
+/* ---- counter ----
+ * No hardware atomics available (see the note at the top), so this is a mutex
+ * plus a long long. Still linearisable, still shareable by copying the handle,
+ * just not lock-free -- documented as such in vlib/sync. */
+typedef struct VCounter {
+    void *mutex;
+    long long value;
+} VCounter;
+
+static void *v_counter_new(long long initial) {
+    VCounter *c = (VCounter *)v_sync_block(sizeof(VCounter));
+    c->mutex = v_mutex_new();
+    c->value = initial;
+    return c;
+}
+
+static long long v_counter_add(void *h, long long delta) {
+    VCounter *c = (VCounter *)h;
+    long long old;
+    v_mutex_lock(c->mutex);
+    old = c->value;
+    c->value = old + delta;
+    v_mutex_unlock(c->mutex);
+    return old;
+}
+
+static long long v_counter_load(void *h) {
+    VCounter *c = (VCounter *)h;
+    long long v;
+    v_mutex_lock(c->mutex);
+    v = c->value;
+    v_mutex_unlock(c->mutex);
+    return v;
+}
+
+static void v_counter_store(void *h, long long value) {
+    VCounter *c = (VCounter *)h;
+    v_mutex_lock(c->mutex);
+    c->value = value;
+    v_mutex_unlock(c->mutex);
+}
+
+static void v_counter_free(void *h) {
+    VCounter *c = (VCounter *)h;
+    if (!c) return;
+    v_mutex_free(c->mutex);
+    v_free(c);
+}
+
+/* ---- threads ---- */
+typedef struct VThreadTask {
+    Value fn;
+} VThreadTask;
+
+typedef struct VThreadHandle {
+#if defined(_WIN32)
+    void *handle;
+#else
+    pthread_t tid;
+#endif
+    VThreadTask *task;
+} VThreadHandle;
+
+/* One definition, not two under #if: the reachability pass in rt_trim.py only
+ * recognises a definition whose signature is a single line, and anything it
+ * cannot parse is kept unconditionally. */
+#if defined(_WIN32)
+#define V_THREAD_RET unsigned long __stdcall
+#else
+#define V_THREAD_RET void *
+#endif
+
+static V_THREAD_RET v_thread_tramp(void *arg) {
+    VThreadTask *t = (VThreadTask *)arg;
+    v_fn_call(t->fn, NULL, 0);
+    v_free(t);
+    return 0;
+}
+
+/* Takes the callable as a raw bit pattern: the FFI layer of this compiler only
+ * marshals scalar types, and a function value is a tagged Value whose payload
+ * is the VFn pointer. Rebuilding the Value here keeps the bridge one function
+ * wide instead of teaching the FFI about function types. */
+static void *v_thread_start_bits(long long bits) {
+    VThreadHandle *h = (VThreadHandle *)v_sync_block(sizeof(VThreadHandle));
+    VThreadTask *t = (VThreadTask *)v_sync_block(sizeof(VThreadTask));
+    Value fn;
+    fn.tag = 20;
+    memset(&fn.u, 0, sizeof(fn.u));
+    fn.u.p = (void *)(size_t)bits;
+    t->fn = fn;
+    h->task = t;
+#if defined(_WIN32)
+    h->handle = CreateThread(NULL, 0, v_thread_tramp, t, 0, NULL);
+    if (!h->handle) v_die(VMSG_THREAD_FAILED);
+#else
+    if (pthread_create(&h->tid, NULL, v_thread_tramp, t) != 0) v_die(VMSG_THREAD_FAILED);
+#endif
+    return h;
+}
+
+static long long v_thread_join(void *p) {
+    VThreadHandle *h = (VThreadHandle *)p;
+    if (!h) return 0;
+#if defined(_WIN32)
+    if (h->handle) {
+        WaitForSingleObject(h->handle, V_WAIT_FOREVER);
+        CloseHandle(h->handle);
+    }
+#else
+    pthread_join(h->tid, NULL);
+#endif
+    /* the task block is released by the trampoline once the callable returns */
+    v_free(h);
+    return 1;
+}
+
+static long long v_thread_id(void) {
+#if defined(_WIN32)
+    return (long long)GetCurrentThreadId();
+#else
+    return (long long)(size_t)pthread_self();
+#endif
+}
+
+static void v_thread_sleep(long long ms) {
+    if (ms <= 0) return;
+#if defined(_WIN32)
+    Sleep((unsigned long)ms);
+#else
+    {
+        struct timespec ts;
+        ts.tv_sec = (time_t)(ms / 1000);
+        ts.tv_nsec = (long)((ms % 1000) * 1000000);
+        nanosleep(&ts, NULL);
+    }
+#endif
+}
+
+/* ---- thread-safe allocator ----
+ * malloc/free behind the default backend are not guaranteed reentrant, so a
+ * program that spawns threads has to switch to a locked allocator first, on the
+ * main thread and before the first spawn. The arena backend is left alone on
+ * purpose: it is single-thread only and its whole point is being lock-free.
+ *
+ * The vtable is a function-local static on purpose: the reachability pass treats
+ * every file-scope declaration as a root, so a table up here would drag all four
+ * helpers into `hello`. */
+static long long g_ts_on;
+
+#if defined(_WIN32)
+/* The lock block is allocated on first use: 128 bytes of file-scope storage
+ * would show up in every binary, even one that never starts a thread. */
+static void *g_ts_lock;
+static void v_ts_lock(void) {
+    EnterCriticalSection(g_ts_lock);
+}
+static void v_ts_unlock(void) {
+    LeaveCriticalSection(g_ts_lock);
+}
+#else
+static pthread_mutex_t g_ts_mutex = PTHREAD_MUTEX_INITIALIZER;
+static void v_ts_lock(void) {
+    pthread_mutex_lock(&g_ts_mutex);
+}
+static void v_ts_unlock(void) {
+    pthread_mutex_unlock(&g_ts_mutex);
+}
+#endif
+
+static void *v_ts_alloc(long long size) {
+    void *p;
+    v_ts_lock();
+    p = malloc((size_t)(size > 0 ? size : 1));
+    v_ts_unlock();
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void *v_ts_zalloc(long long size) {
+    void *p;
+    v_ts_lock();
+    p = malloc((size_t)(size > 0 ? size : 1));
+    if (p) memset(p, 0, (size_t)(size > 0 ? size : 1));
+    v_ts_unlock();
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void *v_ts_realloc(void *ptr, long long size) {
+    void *p;
+    v_ts_lock();
+    p = realloc(ptr, (size_t)(size > 0 ? size : 1));
+    v_ts_unlock();
+    if (!p) v_die(VMSG_OOM);
+    return p;
+}
+
+static void v_ts_free(void *ptr) {
+    if (!ptr) return;
+    v_ts_lock();
+    free(ptr);
+    v_ts_unlock();
+}
+
+static void v_use_threadsafe_alloc(void) {
+    static VAllocator table;
+#if defined(_WIN32)
+    if (!g_ts_on) {
+        g_ts_lock = v_zalloc(V_SYNC_BOX);
+        InitializeCriticalSection(g_ts_lock);
+    }
+#endif
+    table.alloc = v_ts_alloc;
+    table.zalloc = v_ts_zalloc;
+    table.realloc = v_ts_realloc;
+    table.free = v_ts_free;
+    g_ts_on = 1;
+    g_alloc = &table;
+}
+
+static long long v_threadsafe_alloc_on(void) {
+    return g_ts_on;
+}

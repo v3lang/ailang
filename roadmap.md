@@ -596,9 +596,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [ ] 请求级 arena：HTTP 请求结束整体释放
 - [ ] GC v1：精确 mark-sweep、stop-the-world、栈/全局/线程根
 - [ ] 或 ownership/autofree RFC + 最小实现（与 GC 二选一）
-- [ ] `spawn`、`chan`、`select`
-- [ ] `sync.Mutex` / `WaitGroup` / 原子操作
-- [ ] 线程安全分配器
+- [ ] `spawn`、`chan`、`select`（要改语法与代码生成；当前用 `thread.spawn(fn () { ... })` + 闭包捕获代替）
+- [x] `sync.Mutex` / `WaitGroup` / 原子操作：`vlib/sync` 提供 `Mutex`（`CRITICAL_SECTION`/pthread）、`Cond`（事件对象/pthread）、`WaitGroup`、`Counter`。**原子操作是锁实现的**，不是无锁：TCC 在 Windows 上既没有 `__sync_*`/`__atomic_*` 内建，`InterlockedExchange*` 也导入不了（加载即 `0xC0000139`），详见 `docs/threads.md`
+- [x] 线程安全分配器：`runtime.use_threadsafe_alloc()` 把 `v_alloc` 一族切到一把锁后面（arena 分配器不变，它本来就是单线程快速路径）
 - [ ] OS 层：文件/目录、进程、环境变量、时间、信号、socket、DNS
 - [ ] C FFI：`#include`、`fn C`、静态/动态库、回调、C 结构体 ABI
 - [ ] hosted 运行时：libc 初始化、动态链接、跨平台启动、单二进制

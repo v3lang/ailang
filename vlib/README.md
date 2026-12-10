@@ -13,7 +13,9 @@
 | `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)`；`exists/is_dir/is_file`、`mkdir/mkdir_all/rmdir/rm/rename`、`ls(path)`、`getwd()`；路径 `join_path/dir/base/ext` | 内建 `argc/arg` + `fn C.*` + C shim（`_mkdir`/`_findfirst` 与 `dirent`） |
 | `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace`；`Builder`（`new_builder`/`write_string`/`writeln`/`str`/`total`） | 组合现有字符串方法 |
 | `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`）、`sorted_strings`/`sorted_ints`（拷贝排序） | 纯 V；就地排序走内建 `sort()` |
-| `runtime` | `alloc(size)`、`free(p)`、`stats() (int, int)`、`use_arena(block)`、`drop_arena()`、`arena_bytes()`、`load_i64/store_i64`、`load_u8/store_u8`、`copy(dst, src, n)`、`str_ptr(s)` | `fn C.v_alloc` 等运行时钩子（`VAllocator` vtable + arena） |
+| `runtime` | `alloc(size)`、`free(p)`、`stats() (int, int)`、`use_arena(block)`、`drop_arena()`、`arena_bytes()`、`use_threadsafe_alloc()`、`threadsafe_alloc_on()`、`load_i64/store_i64`、`load_u8/store_u8`、`copy(dst, src, n)`、`str_ptr(s)` | `fn C.v_alloc` 等运行时钩子（`VAllocator` vtable + arena + 加锁分配器） |
+| `sync` | `Mutex`（`lock/try_lock/unlock/free`）、`Cond`（`wait(m)/signal/broadcast/free`）、`WaitGroup`（`add/done/wait/free`）、`Counter`（`add/load/store/free`） | `fn C.v_mutex_* / v_cond_* / v_wg_* / v_counter_*`；Windows 用 `CRITICAL_SECTION` + 事件对象，POSIX 用 pthread |
+| `thread` | `spawn(fn ()) Thread`、`join()`、`id()`、`sleep(ms)` | `fn C.v_thread_*`，函数值以 `i64` 位模式过桥 |
 
 约束：
 
@@ -32,6 +34,9 @@
   指针只来自 `runtime.alloc` 与 `runtime.str_ptr`，`drop_arena()` 之后先前取到的指针失效。
 - 新增模块必须同时补 `tests/modules/<case>/main.v` 与 `expect.out`，并在
   `docs/status.md`、`roadmap.md`、`CHANGELOG.md` 登记。
+- `sync`/`thread` 的句柄类型按值拷贝即共享状态；起线程前必须先调
+  `runtime.use_threadsafe_alloc()`，`Counter` 是锁实现（不是无锁），`Cond.wait`
+  可能虚假唤醒。三条都写在 [docs/threads.md](../docs/threads.md)。
 
 FFI 细节与限制见 [docs/status.md](../docs/status.md) 的“C FFI”和
 [docs/tcc-backend.md](../docs/tcc-backend.md) 的“C FFI 与 `vlib`”。

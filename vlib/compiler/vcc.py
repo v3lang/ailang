@@ -247,6 +247,9 @@ def main(argv: list[str] | None = None) -> int:
         if not IS_WINDOWS:
             # `fn C.sqrt` and friends resolve to libm on Unix-like hosts.
             cc_cmd.append("-lm")
+            # vlib/sync and vlib/thread call pthread_* on POSIX. glibc 2.34 folds
+            # the pthread stubs into libc, but older toolchains still need it.
+            cc_cmd.append("-lpthread")
         cc_env = os.environ.copy()
         compiler_dir = str(Path(compiler).resolve().parent)
         if os.sep in compiler or (os.altsep and os.altsep in compiler):

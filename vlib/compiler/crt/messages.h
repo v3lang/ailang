@@ -23,5 +23,8 @@
 #define VMSG_ASSERT_FAILED       "assert failed"
 #define VMSG_OPT_MISSING_RETURN  "missing return in optional function"
 #define VMSG_IFACE_DISPATCH      "interface method dispatched on unsupported value"
+#define VMSG_THREAD_FAILED       "cannot start thread"
+#define VMSG_MUTEX_FAILED        "cannot initialise mutex"
+#define VMSG_COND_FAILED         "cannot initialise condition variable"
 
 #endif /* VLANG_CRT_MESSAGES_H */

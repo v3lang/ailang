@@ -1,0 +1,118 @@
+# 线程与同步（P3-1）
+
+本批次给运行时补上线程与同步底座，并交付 `vlib/thread`、`vlib/sync` 两个标准库模块。
+没有引入任何新语法：函数值与闭包已经能表达"要跑什么"，`spawn foo()`、`chan`、`select`
+留到后面单独做（它们必须改语法与代码生成，属于另一档工作量）。
+
+## 用法
+
+```v
+import runtime
+import sync
+import thread
+
+fn main() {
+	runtime.use_threadsafe_alloc()   // 起线程前先切换到加锁分配器
+	c := sync.new_counter()
+	wg := sync.new_waitgroup()
+
+	mut i := 0
+	for i < 4 {
+		wg.add(1)
+		t := thread.spawn(fn [c, wg] () {
+			mut k := 0
+			for k < 5000 {
+				c.add(1)
+				k = k + 1
+			}
+			wg.done()
+		})
+		t.join()
+		i = i + 1
+	}
+	wg.wait()
+	println(c.load())   // 20000
+}
+```
+
+要点：
+
+- 同步类型都只包一个 `voidptr` 句柄（`pub h voidptr`），所以**结构体按值拷贝就是共享同一份状态**；
+  闭包按值捕获 `Mutex`/`WaitGroup`/`Counter` 时复制的是句柄，不是锁本身。
+- `thread.spawn` 收一个 `fn ()`，参数通过闭包捕获传入。返回 `Thread`，`join()` 等线程结束并释放句柄。
+- 起线程前调用 `runtime.use_threadsafe_alloc()`。默认的系统分配器不保证可重入；
+  切换后 `v_alloc`/`v_free` 等全部走一把锁。arena 分配器刻意不动（它本来就是单线程快速路径）。
+- 所有句柄用完调 `free()`；进程退出时未释放不出错，只是不留痕迹地漏掉。
+
+## API
+
+| 模块 | 类型 / 函数 | 说明 |
+|------|-------------|------|
+| `sync` | `Mutex`、`new_mutex()`、`lock`/`try_lock`/`unlock`/`free` | 互斥量；`try_lock` 立即返回 `bool` |
+| `sync` | `Cond`、`new_cond()`、`wait(m)`/`signal`/`broadcast`/`free` | 条件变量，永远和 `Mutex` 配对；`wait` 可能虚假唤醒 |
+| `sync` | `WaitGroup`、`new_waitgroup()`、`add(n)`/`done`/`wait`/`free` | 计数归零前 `wait` 阻塞 |
+| `sync` | `Counter`、`new_counter()`、`add(n)`（返回旧值）/`load`/`store`/`free` | 64 位计数器，线性一致但**不是无锁** |
+| `thread` | `Thread`、`spawn(fn ())`、`join`、`id()`、`sleep(ms)` | 一线程一函数值 |
+| `runtime` | `use_threadsafe_alloc()`、`threadsafe_alloc_on()` | 切换/查询加锁分配器 |
+
+## 平台实现与限制
+
+Windows 侧只用 TCC 也能导入的 kernel32 原语。实际测过的情况（不是推测）：
+
+| API | TCC 0.9.27 结果 |
+|-----|-----------------|
+| `CreateThread`/`WaitForSingleObject`/`CloseHandle`/`Sleep`/`GetCurrentThreadId` | 可用 |
+| `InitializeCriticalSection`/`Enter`/`TryEnter`/`Leave`/`Delete` | 可用 |
+| `CreateEventW`/`SetEvent`/`ResetEvent` | 可用 |
+| `InitializeConditionVariable`/`WakeConditionVariable`/`WakeAllConditionVariable` | **链接期缺符号** |
+| `AcquireSRWLockExclusive`/`TryAcquire`/`Release` | **链接期缺符号** |
+| `InterlockedExchange`/`InterlockedExchangeAdd`/`InterlockedCompareExchange` | 链接通过，**加载即 `0xC0000139 STATUS_ENTRYPOINT_NOT_FOUND`** |
+| `__sync_*` / `__atomic_*` 内建 | **TCC 不支持** |
+
+于是：
+
+- **互斥量** → `CRITICAL_SECTION`（128 字节对齐块，够后续换实现）。
+- **条件变量** → 自动复位事件对象 + 等待者计数；`broadcast` 按等待者数量逐个 `SetEvent`。
+  代价是**可能虚假唤醒**（先前 `signal` 留下的信号会被后来的 `wait` 立刻消费），
+  所以调用方必须在循环里重查谓词——这也是 pthread 的条件变量契约，`WaitGroup` 内部就是这么写的。
+- **计数器** → 一把 `Mutex` 加一个 `long long`。线性一致，但不是无锁；
+  Windows 上没有可用的 `Interlocked*`，TCC-POSIX 上也没有 `__sync_*`，锁是唯一正确选择。
+- **线程安全分配器** → 一把 `CRITICAL_SECTION`（POSIX 用 `pthread_mutex_t`）保护 `malloc`/`realloc`/`free`。
+  锁块在首次调用时分配，避免每个产物都带上 128 字节静态存储。
+- **POSIX** 全部走 pthread，链接补 `-lpthread`（`vcc.py`、`vlib/compiler/vtcc.py` 的构建命令、
+  `selfhost/vdriver` 的 `build_cmd`、`tests/run_module_tests.py` 都已加上）。
+  glibc 2.34 起 pthread 合进 libc，老工具链仍需显式链接。
+
+## 与产物体积的关系
+
+运行时裁剪（`vlib/compiler/rt_trim.py` 与自举侧 `selfhost/vtrim`）按函数定义切块，
+**非函数文本一律保留，且其中的标识符都当根**。这条规则带来两个必须遵守的写法：
+
+- 不要为同一批函数写前置声明（`static void *f(...);` 落在非函数块里，会把函数体拖进每个产物）；
+- 跨 `#if` 分支拆开写的函数签名会让切块器认不出定义（整段被保留），所以平台差异放进宏
+  （如 `V_THREAD_RET`），函数定义本身保持单行。
+
+加计程器时踩过两次：`v_ts_allocator` 这张文件级 vtable 让 `hello` 从 22,016 涨到 24,064 字节；
+`v_thread_tramp` 的 `#if/#else` 双签名让 `v_fn_call` 被连带保留，再涨 512 字节。
+改法分别是"vtable 挪进函数内的 `static`"和"签名收成一行宏"，改完 `hello` 回到 22,016、
+`fib` 25,088，体积门禁重新变绿。
+
+## 测试
+
+`tests/c_only/threads/` 三个用例（优化开/关各跑一遍，计入 `make test-c-only`）：
+
+| 用例 | 覆盖 |
+|------|------|
+| `sync_basics.v` | 计数器读写与返回值、互斥量 `try_lock`、WaitGroup 归零 |
+| `thread_spawn.v` | 4 线程 × 5,000 次共享计数（必须等于 20,000）+ `join` |
+| `cond_var.v` | 生产者/消费者一次完整唤醒，验证条件变量与谓词重查 |
+
+这三个用例刻意只打印结果、不打印线程 id 与完成顺序，保证输出逐字节可比对。
+稳定性另做过 20 次连跑（`thread_spawn` 与 `cond_var` 各 20 次，0 次失败）。
+
+## 还没做
+
+- `spawn`/`chan`/`select` 语法糖；
+- 线程安全 arena、GC v1、线程根扫描（当前栈上引用不会被任何 GC 看到）；
+- 线程局部存储（`thread_local`）、线程池；
+- 100 并发 echo（要先有 socket 层）。

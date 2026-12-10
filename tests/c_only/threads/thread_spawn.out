@@ -1,0 +1,5 @@
+locked_alloc=true
+threads=4
+count=20000
+joined
+ok

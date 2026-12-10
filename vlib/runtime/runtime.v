@@ -77,3 +77,18 @@ pub fn copy(dst voidptr, src voidptr, n int) {
 pub fn str_ptr(s string) voidptr {
 	return C.v_str_ptr(s)
 }
+
+fn C.v_use_threadsafe_alloc() void
+fn C.v_threadsafe_alloc_on() i64
+
+// use_threadsafe_alloc routes every allocation through a locked allocator.
+// Call it once on the main thread, before the first `thread.spawn`: the default
+// system allocator is not guaranteed to be reentrant.
+pub fn use_threadsafe_alloc() {
+	C.v_use_threadsafe_alloc()
+}
+
+// threadsafe_alloc_on reports whether the locked allocator is active.
+pub fn threadsafe_alloc_on() bool {
+	return C.v_threadsafe_alloc_on() != 0
+}

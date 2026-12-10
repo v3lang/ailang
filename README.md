@@ -181,8 +181,12 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
   exit/temp_dir/read_file/write_file`、`exists/is_dir/is_file/mkdir/mkdir_all/rmdir/rm/rename/
   ls/getwd`、`join_path/dir/base/ext`）、`strings`（`repeat/join/contains/trim_space/
   split/replace` 等，外加 `Builder`）、`arrays`（`sum/min/max/contains/index_of/reverse`，
-  `[]int`；`sorted_strings/sorted_ints` 拷贝排序）。
-  `vlib/<module>` 优先于当前目录，因此本地同名模块需改名。
+  `[]int`；`sorted_strings/sorted_ints` 拷贝排序）、`runtime`（`alloc/use_arena/
+  use_threadsafe_alloc` 等分配器原语）、`sync`（`Mutex/Cond/WaitGroup/Counter`）、
+  `thread`（`spawn(fn ())/join/id/sleep`）。
+  `vlib/<module>` 优先于当前目录，因此本地同名模块需改名。并发的口径与平台限制见
+  `docs/threads.md`：`Counter` 是锁实现的、`Cond.wait` 可能虚假唤醒、起线程前先调
+  `runtime.use_threadsafe_alloc()`。
 - 声明：`const NAME = expr` / `const ( A = 1 B = 2 )` 生成只读全局常量，类型由表达式
   推断，允许字面量、数组/map、结构体字面量、enum 成员、其他常量参与算术/比较/
   逻辑/字符串拼接及内建转换，不允许调用用户函数或引用普通变量；常量依赖按拓扑序
@@ -568,6 +572,7 @@ vlib/compiler/modules.py 模块发现、v.mod、递归加载、循环检测、�
 vlib/compiler/viropt.py 表达式三地址 IR + 语句级常量传播/死分支/不可达删除
 vlib/compiler/crt/funcs.c  C 运行时（生成 C 以 `#include "funcs.c"` 引入）
 vlib/math/os/strings/arrays  最小标准库（首批 API，FFI/内建/纯 V 组合）
+vlib/runtime/sync/thread     分配器钩子（arena、加锁）、锁与线程
 vlib/README.md   标准库 API、约束与新增模块流程
 vcc.sh          默认 POSIX 入口，转调 vlib/compiler/vcc.py
 vcc.ps1         默认 PowerShell 入口（-Src/-Out/-Release/-Cc/-Asm/-KeepC/-ShowCommands）

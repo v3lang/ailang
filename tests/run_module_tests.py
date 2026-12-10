@@ -132,6 +132,7 @@ def main() -> int:
                 cmd = [cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)]
                 if not IS_WINDOWS:
                     cmd.append("-lm")
+                    cmd.append("-lpthread")
                 p = run(cmd, env=cc_env)
                 if p.returncode != 0:
                     print(f"FAIL(compile, {tag}) {case.name}: {p.stderr.strip()}")
