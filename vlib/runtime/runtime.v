@@ -52,6 +52,34 @@ pub fn arena_bytes() int {
 	return C.v_arena_bytes()
 }
 
+fn C.v_arena_live() i64
+fn C.v_arena_depth() i64
+fn C.v_arena_scope_begin(block i64) i64
+fn C.v_arena_scope_end() i64
+
+// scope_begin opens a request scope: if no arena is active it switches one on,
+// and every allocation until the matching scope_end comes from bump blocks.
+// Scopes nest LIFO; the outermost one also switches the arena back off.
+pub fn scope_begin(block int) {
+	C.v_arena_scope_begin(i64(block))
+}
+
+// scope_end closes the innermost scope and returns the bytes it released.
+// Values allocated inside the scope are dangling afterwards.
+pub fn scope_end() int {
+	return int(C.v_arena_scope_end())
+}
+
+// arena_live is the number of arena bytes still held by open blocks.
+pub fn arena_live() int {
+	return int(C.v_arena_live())
+}
+
+// arena_depth is the number of open scopes.
+pub fn arena_depth() int {
+	return int(C.v_arena_depth())
+}
+
 pub fn load_i64(p voidptr, offset int) int {
 	return C.v_ptr_load(p, offset)
 }

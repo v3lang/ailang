@@ -472,17 +472,17 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 272/272、模块专项 83/83 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 290/290（2 项跳过，共 292 项检查）、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
-对拍 Python 版，全仓库 396 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
-`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 396 个文件里
-371 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
-重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，180 个文件全部一致、0 差异、
+对拍 Python 版，全仓库 417 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
+`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 417 个文件里
+392 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
+重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，196 个文件全部一致、0 差异、
 0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
 产物完全相同，即 V 版生成器已能生成自己。`make test-selfhost` 再往下一层：用 Python
 侧引导出 stage1，stage1 生成 stage2 并编译成 `bin/vlang`，stage2 再生成 stage3，
-三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 181 个成功用例
+三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 196 个成功用例
 产出与 `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致；
 这个自举出来的编译器已经是可用编译器：`bin/vlang hello.v` 一步出可执行文件
 （`-o`/`-c`/`-k`/`--cc`，产物与 `vcc.py` 路径字节数相同），`make test-compile` 19 项看住
@@ -621,15 +621,16 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 + 版本 4 + 模块查找 5 = 182
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 272 项（72 个成功用例 × 优化开关 + 128 个诊断/告警用例；先检查诊断目录）
+make test-c-only # C-only 292 项（82 个成功用例 × 优化开关 + 128 个诊断用例；缺平台库时记跳过）
 make test-modules # 模块 83 项（32 个成功用例 × 优化开关 + 19 个加载/可见性诊断）
 make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官方 V 的 CI）
-make test-lexer  # 词法器差分：全仓库 396 个 .v 的 token 流与 Python 侧一致
-make test-ast    # AST 差分：371 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
-make test-cgen   # C 生成器差分：180 个 .v 与 vtcc.py --no-opt 逐字节一致
-make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 181 个语料（约 3 分钟）
+make test-lexer  # 词法器差分：全仓库 417 个 .v 的 token 流与 Python 侧一致
+make test-ast    # AST 差分：392 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
+make test-cgen   # C 生成器差分：196 个 .v 与 vtcc.py --no-opt 逐字节一致
+make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 196 个语料（约 3 分钟）
 make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 19 项
 make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json
+make test-safety # 安全基线 6 项：越界/切片/除零报错退出码 2，整数 64 位回绕、map 缺键读 0
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh

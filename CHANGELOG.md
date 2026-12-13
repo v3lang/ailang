@@ -57,6 +57,42 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   整条链——默认命名、`-o` 带空格路径、`-c`/`-k`、中间文件清理、与 Python 的 C 和
   裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、错误退出码、`-v`。
 
+- **OS 层时间 `vlib/time`（P3-2）**：`now_ms`/`unix`/`mono_ms`/`elapsed_ms`/`sleep_ms`。
+  Windows 的 `kernel32.def` 没有 `GetTickCount`，单调时钟只能走
+  `QueryPerformanceCounter`（实测频率 10,000,000，`Sleep(200)` 量到 208 ms）；
+  POSIX 走 `clock_gettime`。
+- **TCP `vlib/net`（P3-2）**：`TcpListener`/`TcpConn` 的 `listen`/`accept`/`connect`/`write`/
+  `read_line`/`read_upto`/`set_timeout`/`close`、`resolve`（先 `inet_addr` 再
+  `gethostbyname`）、`error_text`。TCC 0.9.27 不带 winsock 头文件，声明手写、
+  调用约定用 `__attribute__((stdcall))`；`ws2_32` 导入库由
+  `tcc -impdef ... -o third/tcc/lib/ws2_32.def` 本地生成，**不入库**。`vcc.py` 在
+  Windows 上追加 `-lws2_32`。用例 `tests/c_only/net/tcp_echo.v`、`time_and_dns.v`。
+- **100 并发 echo（P3-4）**：`tests/c_only/net/tcp_echo100.v`——监听线程串行 accept 并给每个
+  连接开处理线程，100 个客户端线程各自往返，输出 `clients=100 / ok=100 / handled=100`。
+- **请求级 arena（P3-3）**：`runtime.scope_begin(n)` / `scope_end()` / `arena_live()` /
+  `arena_depth()`。作用域可嵌套 LIFO，最外层结束时自动关掉 arena，显式 `use_arena()`
+  开的不受影响；释放字节数按“回退前 live − 回退后 live”计算。用例
+  `tests/c_only/runtime/arena_scope.v` 与 `soak_short.v`（20,000 轮，收尾 live=0）。
+- **通道 `sync.Chan`（P3-4）**：有界环形缓冲 + 互斥量 + 条件变量，
+  `send/try_send/recv/try_recv/last/len/closed/close/free`；载荷是 64 位比特，容量至少 1。
+  唤醒一律 `broadcast`——发送方与接收方共用一个条件变量，Windows 自动复位事件下普通
+  `signal` 会被另一侧抢走并造成永久睡眠（4 生产者 + 容量 1 可复现）。用例
+  `tests/c_only/runtime/chan_ring.v`。
+- **运行时动态加载与 `vlib/sqlite`（P3-5）**：`LoadLibraryA`/`GetProcAddress`/`FreeLibrary`
+  与 `dlopen`/`dlsym`/`dlclose`，链接期不依赖被加载的库；`sqlite.open_lib/exec/query_int/
+  query_text/has_row/error/close`。踩坑：CPython 自带的 `sqlite3.dll` 用
+  `SQLITE_OMIT_AUTOINIT` 编译，直接 open 会空指针崩溃，包装器先调 `sqlite3_initialize`。
+  用例 `tests/c_only/ffi/sqlite_basic.v`（缺库时打印 `SKIP:`）。
+- **安全基线（P3-6）**：`tests/safety/` 六个用例 + `tests/run_safety_tests.py`
+  （`make test-safety`）。数组/字符串下标、切片越界、除零必须退出码 2 并打印目录文案；
+  map 缺键读零值、64 位整数按补码回绕必须有确定输出。
+- **测试口径**：`run_c_only_tests.py` 支持用例打印 `SKIP:` 记跳过（本机 sqlite 2 项跳过），
+  并在链接时补平台库（Windows `-lws2_32`、POSIX `-lm -lpthread`），与 `vcc.py` 对齐。
+- **文档**：新增 `docs/runtime.md`（时间、socket、arena、动态加载与 SQLite、安全基线）；
+  `docs/threads.md` 增补通道一节；`vlib/README.md` 增 `time`/`net`/`sqlite` 与 `Chan`。
+- **回归**：C-only 292 项检查（290 通过、2 跳过）、安全基线 6/6、自举驱动契约 19/19、
+  体积门禁 `hello` 22,016 / `fib` 25,088 全绿；`tests/` 下 373 个 `.v`。
+
 ### Changed
 
 - **POSIX 链接补 `-lpthread`**：`vcc.py`、`selfhost/vdriver` 的 `build_cmd`、

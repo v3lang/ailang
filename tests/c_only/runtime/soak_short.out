@@ -1,0 +1,5 @@
+rounds=20000
+total=800000
+live_final=true
+depth_final=0
+ok=true

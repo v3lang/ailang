@@ -250,6 +250,12 @@ def main(argv: list[str] | None = None) -> int:
             # vlib/sync and vlib/thread call pthread_* on POSIX. glibc 2.34 folds
             # the pthread stubs into libc, but older toolchains still need it.
             cc_cmd.append("-lpthread")
+        else:
+            # vlib/net talks to ws2_32; TCC resolves it through the import
+            # library generated from the system DLL (`-impdef`). A program that
+            # never calls a socket keeps no import entry, so the size baseline
+            # does not move. MinGW ships libws2_32.a with the same name.
+            cc_cmd.append("-lws2_32")
         cc_env = os.environ.copy()
         compiler_dir = str(Path(compiler).resolve().parent)
         if os.sep in compiler or (os.altsep and os.altsep in compiler):

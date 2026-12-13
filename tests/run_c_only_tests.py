@@ -156,6 +156,7 @@ def main() -> int:
 
     failures = 0
     checks = 0
+    skips = 0
     with tempfile.TemporaryDirectory(prefix="vlang-c-only-") as td:
         tmp = Path(td)
         for src in cases:
@@ -205,7 +206,11 @@ def main() -> int:
                         print(f"      got: {gen_err.strip()!r}")
                         failures += 1
                         continue
-                p = run([cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)], env=cc_env)
+                # Cases that touch sockets need the platform import library or
+                # the socket symbols stay undefined (vcc.py adds the same flags).
+                libs = ["-lws2_32"] if IS_WINDOWS else ["-lm", "-lpthread"]
+                p = run([cc, "-std=c99", "-w", "-O0", "-o", str(exe), str(c_file)]
+                        + libs, env=cc_env)
                 if p.returncode != 0:
                     print(f"FAIL(compile, opt={optimize}) {src.name}: {p.stderr.strip()}")
                     failures += 1
@@ -214,6 +219,17 @@ def main() -> int:
                 # file builtins do not leave artifacts in the repository.
                 p = run([str(exe)], cwd=tmp)
                 got = p.stdout.replace("\r\n", "\n").rstrip("\n")
+                # A case may declare itself out of scope for this machine by
+                # printing a "SKIP: <reason>" line. Used by tests whose
+                # dependency is loaded at run time (e.g. sqlite3).
+                if p.returncode == 0 and any(
+                        line.startswith("SKIP:") for line in got.splitlines()):
+                    skips += 1
+                    if optimize:
+                        reason = next(line for line in got.splitlines()
+                                      if line.startswith("SKIP:"))
+                        print(f"skip {src.name}: {reason}")
+                    continue
                 if got != want or p.returncode != 0:
                     print(f"FAIL(run, opt={optimize}) {src.name} rc={p.returncode}")
                     print(f"      want: {want!r}")
@@ -221,7 +237,7 @@ def main() -> int:
                     if p.stderr:
                         print(f"      err:  {p.stderr.strip()}")
                     failures += 1
-    print(f"{checks - failures} passed, {failures} failed (compiler: {cc})")
+    print(f"{checks - failures - skips} passed, {skips} skipped, {failures} failed (compiler: {cc})")
     return 1 if failures else 0
 
 

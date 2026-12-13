@@ -176,3 +176,82 @@ pub fn (c Counter) store(n int) {
 pub fn (c Counter) free() {
 	C.v_counter_free(c.h)
 }
+
+fn C.v_chan_new(cap i64) voidptr
+fn C.v_chan_send(h voidptr, bits i64) i64
+fn C.v_chan_try_send(h voidptr, bits i64) i64
+fn C.v_chan_recv(h voidptr) i64
+fn C.v_chan_try_recv(h voidptr) i64
+fn C.v_chan_last(h voidptr) i64
+fn C.v_chan_len(h voidptr) i64
+fn C.v_chan_is_closed(h voidptr) i64
+fn C.v_chan_close(h voidptr) void
+fn C.v_chan_free(h voidptr) void
+
+// Chan is a bounded, thread-safe queue of 64-bit payloads. It is the library
+// form of `chan`; the language form (send/receive syntax) is not in this
+// subset yet.
+//
+// Payloads are bits, not references: integers, bools and pointers travel as
+// their numeric value, while strings and arrays do not cross a channel. A
+// capacity of at least one is required -- there is no unbuffered rendezvous.
+// Sending on a closed channel reports failure; receiving drains the buffer and
+// then reports failure forever.
+pub struct Chan {
+pub:
+	h voidptr
+}
+
+// new_chan creates a channel with room for `cap` values.
+pub fn new_chan(cap int) Chan {
+	return Chan{
+		h: C.v_chan_new(i64(cap))
+	}
+}
+
+// send blocks while the buffer is full; false means the channel was closed.
+pub fn (c Chan) send(bits i64) bool {
+	return C.v_chan_send(c.h, bits) > 0
+}
+
+// try_send never blocks; false means full or closed.
+pub fn (c Chan) try_send(bits i64) bool {
+	return C.v_chan_try_send(c.h, bits) > 0
+}
+
+// recv blocks until a value is available. false means the channel is closed
+// and empty; call `last` to read the value of a successful receive.
+pub fn (c Chan) recv() bool {
+	return C.v_chan_recv(c.h) > 0
+}
+
+// try_recv never blocks.
+pub fn (c Chan) try_recv() bool {
+	return C.v_chan_try_recv(c.h) > 0
+}
+
+// last returns the payload of the most recent successful receive.
+pub fn (c Chan) last() i64 {
+	return C.v_chan_last(c.h)
+}
+
+// len is the number of buffered values.
+pub fn (c Chan) len() int {
+	return int(C.v_chan_len(c.h))
+}
+
+// closed reports whether close has been called.
+pub fn (c Chan) closed() bool {
+	return C.v_chan_is_closed(c.h) > 0
+}
+
+// close wakes every blocked sender and receiver. Buffered values stay
+// receivable.
+pub fn (c Chan) close() {
+	C.v_chan_close(c.h)
+}
+
+// free destroys the channel.
+pub fn (c Chan) free() {
+	C.v_chan_free(c.h)
+}

@@ -1,0 +1,12 @@
+1000
+1624500
+closed=true
+drained=true
+send_after_close=false
+recv_after_close=false
+try1=true
+try2=true
+try3=false
+len=2
+first=true
+first_val=1

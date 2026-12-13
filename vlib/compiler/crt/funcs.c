@@ -219,6 +219,73 @@ static long long v_arena_bytes(void) {
     return g_arena_used;
 }
 
+/* Scoped arenas: a request handler opens one, everything it allocates lands in
+ * the bump blocks, and closing it walks the block list back to the snapshot.
+ * Nesting is LIFO, which is all a request loop needs; blocks allocated between
+ * two snapshots belong to the inner scope. */
+typedef struct VArenaScope {
+    VArenaBlock *block;
+    long long used;
+    long long live;
+    long long owned;
+    struct VArenaScope *prev;
+} VArenaScope;
+
+static VArenaScope *g_arena_scopes;
+
+static long long v_arena_live(void) {
+    long long total = 0;
+    VArenaBlock *b = g_arena_blocks;
+    while (b) { total += b->used; b = b->next; }
+    return total;
+}
+
+static long long v_arena_depth(void) {
+    long long d = 0;
+    VArenaScope *s = g_arena_scopes;
+    while (s) { d++; s = s->prev; }
+    return d;
+}
+
+static long long v_arena_scope_begin(long long block) {
+    VArenaScope *s = (VArenaScope *)malloc(sizeof(VArenaScope));
+    if (!s) v_die(VMSG_OOM);
+    s->block = g_arena_blocks;
+    s->used = g_arena_blocks ? g_arena_blocks->used : 0;
+    s->live = v_arena_live();
+    s->owned = g_alloc == &v_arena_allocator ? 0 : 1;
+    s->prev = g_arena_scopes;
+    g_arena_scopes = s;
+    if (s->owned) {
+        if (block > 0) g_arena_block_size = block;
+        g_alloc = &v_arena_allocator;
+    }
+    return s->live;
+}
+
+static long long v_arena_scope_end(void) {
+    VArenaScope *s = g_arena_scopes;
+    long long freed;
+    long long owned;
+    long long before;
+    if (!s) return 0;
+    before = v_arena_live();
+    g_arena_scopes = s->prev;
+    while (g_arena_blocks != s->block) {
+        VArenaBlock *n = g_arena_blocks->next;
+        free(g_arena_blocks);
+        g_arena_blocks = n;
+    }
+    if (g_arena_blocks) g_arena_blocks->used = s->used;
+    freed = before - v_arena_live();
+    owned = s->owned;
+    free(s);
+    /* The scope that switched the arena on switches it off again; an arena the
+     * program opened itself stays until it calls drop. */
+    if (owned) v_arena_off();
+    return freed < 0 ? 0 : freed;
+}
+
 static long long v_alloc_calls(void) {
     return g_alloc_calls;
 }
@@ -1986,3 +2053,595 @@ static void v_use_threadsafe_alloc(void) {
 static long long v_threadsafe_alloc_on(void) {
     return g_ts_on;
 }
+
+/* ------------------------------------------------- clocks and TCP sockets
+ * Hosted services need wall/monotonic time and sockets. Windows goes straight
+ * to ws2_32 with plain stdcall prototypes because this TCC build ships no
+ * winsock headers at all, and the import library is generated from the system
+ * DLL (`tcc -impdef ws2_32.dll`). POSIX uses BSD sockets.
+ *
+ * The FFI layer only moves scalars and NUL-terminated text, so everything here
+ * takes and returns numbers or char*; the vlib wrappers turn those into
+ * structs and bools. Failures are negative codes so callers can branch instead
+ * of dying, and one helper maps a code back to its catalog string.
+ */
+#if defined(_WIN32)
+#define V_STDCALL __attribute__((stdcall))
+typedef unsigned long long VNetSocket;
+struct sockaddr;
+int V_STDCALL WSAStartup(unsigned short ver, void *data);
+int V_STDCALL WSACleanup(void);
+VNetSocket V_STDCALL socket(int af, int type, int proto);
+int V_STDCALL bind(VNetSocket s, const struct sockaddr *addr, int len);
+int V_STDCALL listen(VNetSocket s, int backlog);
+VNetSocket V_STDCALL accept(VNetSocket s, struct sockaddr *addr, int *len);
+int V_STDCALL connect(VNetSocket s, const struct sockaddr *addr, int len);
+int V_STDCALL send(VNetSocket s, const char *buf, int len, int flags);
+int V_STDCALL recv(VNetSocket s, char *buf, int len, int flags);
+int V_STDCALL closesocket(VNetSocket s);
+int V_STDCALL shutdown(VNetSocket s, int how);
+int V_STDCALL setsockopt(VNetSocket s, int level, int name, const char *val, int len);
+unsigned long V_STDCALL inet_addr(const char *cp);
+struct VHostEnt;
+struct VHostEnt *V_STDCALL gethostbyname(const char *name);
+void V_STDCALL GetSystemTimeAsFileTime(long long *out);
+int V_STDCALL QueryPerformanceCounter(long long *out);
+int V_STDCALL QueryPerformanceFrequency(long long *out);
+typedef struct VHostEnt {
+    char *h_name;
+    char **h_aliases;
+    short h_addrtype;
+    short h_length;
+    char **h_addr_list;
+} VHostEnt;
+#define V_NET_INVALID(s) (((long long)(s)) < 0)
+#define V_NET_CLOSE(s) closesocket(s)
+#else
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/time.h>
+#include <time.h>
+typedef int VNetSocket;
+typedef struct hostent VHostEnt;
+#define V_NET_INVALID(s) ((s) < 0)
+#define V_NET_CLOSE(s) close(s)
+#endif
+
+/* sockaddr_in is 16 bytes on every target we build for; spelling it out keeps
+ * one field-name set for both platforms and lets the socket calls take it after
+ * a cast. */
+typedef struct VNetAddr {
+    short family;
+    unsigned short port;
+    unsigned int addr;
+    char zero[8];
+} VNetAddr;
+
+static long long v_time_now_ms(void) {
+#if defined(_WIN32)
+    long long ft;
+    GetSystemTimeAsFileTime(&ft);
+    return ft / 10000 - 11644473600000LL;
+#else
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    return (long long)tv.tv_sec * 1000 + (long long)tv.tv_usec / 1000;
+#endif
+}
+
+static long long v_time_mono_ms(void) {
+#if defined(_WIN32)
+    static long long freq;
+    long long c;
+    if (!freq) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&c);
+    if (freq <= 0) return 0;
+    return c / (freq / 1000);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + (long long)ts.tv_nsec / 1000000;
+#endif
+}
+
+static long long v_time_unix_s(void) {
+#if defined(_WIN32)
+    return v_time_now_ms() / 1000;
+#else
+    return (long long)time(NULL);
+#endif
+}
+
+static void v_time_sleep_ms(long long ms) {
+    v_thread_sleep(ms);
+}
+
+static long long v_net_init(void) {
+#if defined(_WIN32)
+    static long long ready;
+    char buf[512];
+    if (ready) return 0;
+    memset(buf, 0, sizeof(buf));
+    if (WSAStartup((unsigned short)0x0202, buf) != 0) return -1;
+    ready = 1;
+#endif
+    return 0;
+}
+
+static char *v_net_resolve(const char *host) {
+    VHostEnt *he;
+    unsigned long num;
+    if (v_net_init() != 0) return v_strdup("");
+    if (!host || !*host) return v_strdup("127.0.0.1");
+    num = inet_addr(host);
+    if (num != 0xFFFFFFFFUL) return v_strdup(host);
+    he = gethostbyname(host);
+    if (!he || !he->h_addr_list || !he->h_addr_list[0]) return v_strdup("");
+    {
+        unsigned char *b = (unsigned char *)he->h_addr_list[0];
+        char tmp[32];
+        sprintf(tmp, "%u.%u.%u.%u", (unsigned int)b[0], (unsigned int)b[1],
+                (unsigned int)b[2], (unsigned int)b[3]);
+        return v_strdup(tmp);
+    }
+}
+
+static int v_net_fill(VNetAddr *a, const char *ip, long long port) {
+    unsigned long num;
+    memset(a, 0, sizeof(*a));
+    a->family = 2;
+    a->port = (unsigned short)(((port & 0xFF) << 8) | ((port >> 8) & 0xFF));
+    num = inet_addr(ip);
+    if (num == 0xFFFFFFFFUL) return -1;
+    a->addr = (unsigned int)num;
+    return 0;
+}
+
+static long long v_net_tcp_listen(const char *host, long long port, long long backlog) {
+    VNetAddr a;
+    VNetSocket s;
+    char *ip;
+    if (v_net_init() != 0) return -1;
+    ip = v_net_resolve(host);
+    if (!ip || !*ip) { if (ip) v_free(ip); return -9; }
+    if (v_net_fill(&a, ip, port) != 0) { v_free(ip); return -9; }
+    v_free(ip);
+    s = socket(2, 1, 0);
+    if (V_NET_INVALID(s)) return -2;
+    if (bind(s, (const struct sockaddr *)&a, (int)sizeof(a)) != 0) { V_NET_CLOSE(s); return -3; }
+    if (listen(s, (int)backlog) != 0) { V_NET_CLOSE(s); return -4; }
+    return (long long)s;
+}
+
+static long long v_net_tcp_accept(long long ls) {
+    VNetSocket s;
+    if (ls <= 0) return -10;
+    s = accept((VNetSocket)ls, NULL, NULL);
+    if (V_NET_INVALID(s)) return -5;
+    return (long long)s;
+}
+
+static long long v_net_tcp_connect(const char *host, long long port) {
+    VNetAddr a;
+    VNetSocket s;
+    char *ip;
+    if (v_net_init() != 0) return -1;
+    ip = v_net_resolve(host);
+    if (!ip || !*ip) { if (ip) v_free(ip); return -9; }
+    if (v_net_fill(&a, ip, port) != 0) { v_free(ip); return -9; }
+    v_free(ip);
+    s = socket(2, 1, 0);
+    if (V_NET_INVALID(s)) return -2;
+    if (connect(s, (const struct sockaddr *)&a, (int)sizeof(a)) != 0) { V_NET_CLOSE(s); return -6; }
+    return (long long)s;
+}
+
+static long long v_net_send(long long h, const char *text) {
+    long long off = 0;
+    long long len;
+    long long n;
+    if (h <= 0) return -10;
+    len = (long long)strlen(text ? text : "");
+    while (off < len) {
+        n = (long long)send((VNetSocket)h, text + off, (int)(len - off), 0);
+        if (n <= 0) return -7;
+        off += n;
+    }
+    return off;
+}
+
+static char *v_net_recv_line(long long h, long long max) {
+    char *buf;
+    long long n = 0;
+    long long r;
+    if (h <= 0) return v_strdup("");
+    if (max <= 0 || max > 65536) max = 4096;
+    buf = (char *)v_alloc(max + 1);
+    memset(buf, 0, (size_t)(max + 1));
+    for (;;) {
+        if (n >= max) break;
+        r = (long long)recv((VNetSocket)h, buf + n, 1, 0);
+        if (r <= 0) break;
+        if (buf[n] == '\n') break;
+        n++;
+    }
+    if (n > 0 && buf[n - 1] == '\r') n--;
+    buf[n] = 0;
+    return buf;
+}
+
+static char *v_net_recv_upto(long long h, long long max) {
+    char *buf;
+    long long r;
+    if (h <= 0) return v_strdup("");
+    if (max <= 0 || max > 65536) max = 4096;
+    buf = (char *)v_alloc(max + 1);
+    memset(buf, 0, (size_t)(max + 1));
+    r = (long long)recv((VNetSocket)h, buf, (int)max, 0);
+    if (r < 0) r = 0;
+    buf[r] = 0;
+    return buf;
+}
+
+static long long v_net_timeout(long long h, long long ms) {
+    long long use = ms > 0 ? ms : 1;
+    if (h <= 0) return -10;
+#if defined(_WIN32)
+    {
+        unsigned int v = (unsigned int)use;
+        if (setsockopt((VNetSocket)h, 0xFFFF, 0x1006, (const char *)&v, (int)sizeof(v)) != 0) return -11;
+        return 1;
+    }
+#else
+    {
+        struct timeval tv;
+        tv.tv_sec = (long)(use / 1000);
+        tv.tv_usec = (long)((use % 1000) * 1000);
+        if (setsockopt((int)h, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (int)sizeof(tv)) != 0) return -11;
+        return 1;
+    }
+#endif
+}
+
+static void v_net_close(long long h) {
+    if (h <= 0) return;
+#if defined(_WIN32)
+    shutdown((VNetSocket)h, 2);
+#else
+    shutdown((int)h, SHUT_RDWR);
+#endif
+    V_NET_CLOSE((VNetSocket)h);
+}
+
+static char *v_net_error(long long code) {
+    if (code == -1) return v_strdup(VMSG_NET_INIT);
+    if (code == -2) return v_strdup(VMSG_NET_SOCKET);
+    if (code == -3) return v_strdup(VMSG_NET_BIND);
+    if (code == -4) return v_strdup(VMSG_NET_LISTEN);
+    if (code == -5) return v_strdup(VMSG_NET_ACCEPT);
+    if (code == -6) return v_strdup(VMSG_NET_CONNECT);
+    if (code == -7) return v_strdup(VMSG_NET_SEND);
+    if (code == -8) return v_strdup(VMSG_NET_RECV);
+    if (code == -9) return v_strdup(VMSG_NET_RESOLVE);
+    if (code == -10) return v_strdup(VMSG_NET_CLOSED);
+    if (code == -11) return v_strdup(VMSG_NET_SOCKET);
+    return v_strdup(VMSG_NET_SOCKET);
+}
+
+/* ------------------------------------------------- channels
+ * A channel is a bounded ring of 64-bit payloads behind one mutex and one
+ * condition variable. Payloads are raw bits because the FFI only moves scalars:
+ * vlib passes integers, and pointers ride along as their numeric value. There
+ * is no unbuffered rendezvous mode -- capacity must be at least one -- and a
+ * closed channel rejects sends while letting buffered values drain.
+ *
+ * Every wait sits in a `while (!predicate)` loop because the Windows condition
+ * shim can wake a waiter spuriously. Every wake-up is a broadcast: senders wait
+ * for space and receivers wait for items on the same condition, so a plain
+ * signal could be consumed by a waiter on the other side and the intended
+ * thread would sleep forever (observed as an intermittent hang with four
+ * producers on a capacity-1 channel). */
+typedef struct VChan {
+    void *lock;
+    void *cond;
+    long long *buf;
+    long long cap;
+    long long len;
+    long long head;
+    long long closed;
+    long long last;
+} VChan;
+
+static void *v_chan_new(long long cap) {
+    VChan *c;
+    if (cap < 1) v_die(VMSG_CHAN_CAPACITY);
+    c = (VChan *)v_sync_block(sizeof(VChan));
+    c->lock = v_mutex_new();
+    c->cond = v_cond_new();
+    c->cap = cap;
+    c->buf = (long long *)v_alloc(cap * (long long)sizeof(long long));
+    return c;
+}
+
+static long long v_chan_send(void *h, long long bits) {
+    VChan *c = (VChan *)h;
+    if (!c) return -1;
+    v_mutex_lock(c->lock);
+    while (c->len >= c->cap && !c->closed) v_cond_wait(c->cond, c->lock);
+    if (c->closed) { v_mutex_unlock(c->lock); return -1; }
+    c->buf[(c->head + c->len) % c->cap] = bits;
+    c->len++;
+    v_cond_broadcast(c->cond);
+    v_mutex_unlock(c->lock);
+    return 1;
+}
+
+static long long v_chan_try_send(void *h, long long bits) {
+    VChan *c = (VChan *)h;
+    if (!c) return -1;
+    v_mutex_lock(c->lock);
+    if (c->closed || c->len >= c->cap) { v_mutex_unlock(c->lock); return 0; }
+    c->buf[(c->head + c->len) % c->cap] = bits;
+    c->len++;
+    v_cond_broadcast(c->cond);
+    v_mutex_unlock(c->lock);
+    return 1;
+}
+
+static long long v_chan_recv(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return 0;
+    v_mutex_lock(c->lock);
+    while (c->len == 0 && !c->closed) v_cond_wait(c->cond, c->lock);
+    if (c->len == 0) { v_mutex_unlock(c->lock); return 0; }
+    c->last = c->buf[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    v_cond_broadcast(c->cond);
+    v_mutex_unlock(c->lock);
+    return 1;
+}
+
+static long long v_chan_try_recv(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return 0;
+    v_mutex_lock(c->lock);
+    if (c->len == 0) { v_mutex_unlock(c->lock); return 0; }
+    c->last = c->buf[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    v_cond_broadcast(c->cond);
+    v_mutex_unlock(c->lock);
+    return 1;
+}
+
+static long long v_chan_last(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return 0;
+    return c->last;
+}
+
+static long long v_chan_len(void *h) {
+    VChan *c = (VChan *)h;
+    long long n;
+    if (!c) return 0;
+    v_mutex_lock(c->lock);
+    n = c->len;
+    v_mutex_unlock(c->lock);
+    return n;
+}
+
+static long long v_chan_is_closed(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return 1;
+    return c->closed;
+}
+
+static void v_chan_close(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return;
+    v_mutex_lock(c->lock);
+    c->closed = 1;
+    v_cond_broadcast(c->cond);
+    v_mutex_unlock(c->lock);
+}
+
+static void v_chan_free(void *h) {
+    VChan *c = (VChan *)h;
+    if (!c) return;
+    v_mutex_free(c->lock);
+    v_cond_free(c->cond);
+    v_free(c->buf);
+    v_free(c);
+}
+
+/* --------------------------------------- dynamic libraries and SQLite
+ * The runtime can pull a shared library in at run time. That is what keeps an
+ * optional dependency optional: a program that never calls these functions
+ * carries no import for them -- the trimmer drops the unreachable ones -- and a
+ * program that does call them gets a handle it can probe instead of a hard link
+ * dependency. Windows goes through the kernel32 loader, POSIX through libdl.
+ *
+ * The SQLite wrapper below is the first user of that loader and stays small:
+ * open a database, run statements, read one integer or one text value from the
+ * first row of a query. Multi-row cursors, blobs and bound parameters are not
+ * exposed yet. */
+
+#if defined(_WIN32)
+void *__stdcall LoadLibraryA(const char *name);
+void *__stdcall GetProcAddress(void *lib, const char *name);
+int __stdcall FreeLibrary(void *lib);
+
+static void *v_dyn_open(const char *name) {
+    return LoadLibraryA(name);
+}
+
+static void *v_dyn_sym(void *lib, const char *name) {
+    if (!lib) return NULL;
+    return GetProcAddress(lib, name);
+}
+
+static void v_dyn_close(void *lib) {
+    if (lib) FreeLibrary(lib);
+}
+#else
+#include <dlfcn.h>
+
+static void *v_dyn_open(const char *name) {
+    return dlopen(name, RTLD_LAZY);
+}
+
+static void *v_dyn_sym(void *lib, const char *name) {
+    if (!lib) return NULL;
+    return dlsym(lib, name);
+}
+
+static void v_dyn_close(void *lib) {
+    if (lib) dlclose(lib);
+}
+#endif
+
+/* Error codes: -1 no library, -2 library without the needed entry points,
+ * -3 the database refused to open, -4 a statement failed to prepare. */
+typedef struct VDb {
+    void *lib;
+    void *db;
+    int (*fn_init)(void);
+    int (*fn_open)(const char *, void **);
+    int (*fn_close)(void *);
+    int (*fn_prepare)(void *, const char *, int, void **, void **);
+    int (*fn_step)(void *);
+    int (*fn_finalize)(void *);
+    int (*fn_col_int)(void *, int);
+    const unsigned char *(*fn_col_text)(void *, int);
+    const char *(*fn_errmsg)(void *);
+    long long err;
+    long long row;
+} VDb;
+
+static void *v_sqlite_open(const char *lib_name, const char *path) {
+    VDb *d = (VDb *)v_zalloc(sizeof(VDb));
+    d->lib = v_dyn_open(lib_name);
+    if (!d->lib) {
+        d->err = -1;
+        return d;
+    }
+    d->fn_init = (int (*)(void))v_dyn_sym(d->lib, "sqlite3_initialize");
+    d->fn_open = (int (*)(const char *, void **))v_dyn_sym(d->lib, "sqlite3_open");
+    d->fn_close = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_close");
+    d->fn_prepare = (int (*)(void *, const char *, int, void **, void **))v_dyn_sym(d->lib, "sqlite3_prepare_v2");
+    d->fn_step = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_step");
+    d->fn_finalize = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_finalize");
+    d->fn_col_int = (int (*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_int");
+    d->fn_col_text = (const unsigned char *(*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_text");
+    d->fn_errmsg = (const char *(*)(void *))v_dyn_sym(d->lib, "sqlite3_errmsg");
+    if (!d->fn_open || !d->fn_close || !d->fn_prepare || !d->fn_step ||
+        !d->fn_finalize || !d->fn_col_int || !d->fn_col_text || !d->fn_errmsg) {
+        v_dyn_close(d->lib);
+        d->lib = NULL;
+        d->err = -2;
+        return d;
+    }
+    /* Some builds (CPython's bundled one, for instance) are compiled with
+     * SQLITE_OMIT_AUTOINIT: the first open then dereferences an uninitialised
+     * global and crashes. Initialising first is harmless for builds that would
+     * have done it themselves, and the symbol is optional because older
+     * libraries export open directly. */
+    if (d->fn_init) d->fn_init();
+    if (d->fn_open(path, &d->db) != 0 || !d->db) {
+        d->db = NULL;
+        d->err = -3;
+    }
+    return d;
+}
+
+static long long v_sqlite_ok(void *h) {
+    VDb *d = (VDb *)h;
+    return (d && d->db) ? 1 : 0;
+}
+
+static void *v_sqlite_stmt(VDb *d, const char *sql) {
+    void *st = NULL;
+    if (!d || !d->db) return NULL;
+    if (d->fn_prepare(d->db, sql, -1, &st, NULL) != 0 || !st) {
+        if (st) d->fn_finalize(st);
+        d->err = -4;
+        return NULL;
+    }
+    return st;
+}
+
+static long long v_sqlite_exec(void *h, const char *sql) {
+    VDb *d = (VDb *)h;
+    void *st = v_sqlite_stmt(d, sql);
+    long long rc;
+    if (!st) return 0;
+    do {
+        rc = d->fn_step(st);
+    } while (rc == 100);
+    d->fn_finalize(st);
+    return rc == 101 ? 1 : 0;
+}
+
+static long long v_sqlite_query_int(void *h, const char *sql) {
+    VDb *d = (VDb *)h;
+    void *st = v_sqlite_stmt(d, sql);
+    long long rc;
+    long long v = 0;
+    d->row = 0;
+    if (!st) return 0;
+    rc = d->fn_step(st);
+    if (rc == 100) {
+        v = d->fn_col_int(st, 0);
+        d->row = 1;
+    }
+    d->fn_finalize(st);
+    return v;
+}
+
+static char *v_sqlite_query_text(void *h, const char *sql) {
+    VDb *d = (VDb *)h;
+    void *st = v_sqlite_stmt(d, sql);
+    long long rc;
+    char *out = NULL;
+    d->row = 0;
+    if (!st) return v_strdup("");
+    rc = d->fn_step(st);
+    if (rc == 100) {
+        const unsigned char *p = d->fn_col_text(st, 0);
+        out = v_strdup(p ? (const char *)p : "");
+        d->row = 1;
+    }
+    d->fn_finalize(st);
+    return out ? out : v_strdup("");
+}
+
+static long long v_sqlite_has_row(void *h) {
+    VDb *d = (VDb *)h;
+    return d ? d->row : 0;
+}
+
+static char *v_sqlite_error(void *h) {
+    VDb *d = (VDb *)h;
+    if (!d) return v_strdup(VMSG_SQLITE_OPEN);
+    if (d->err == -1) return v_strdup(VMSG_SQLITE_OPEN);
+    if (d->err == -2) return v_strdup(VMSG_SQLITE_LINK);
+    if (d->db && d->fn_errmsg) {
+        const char *m = d->fn_errmsg(d->db);
+        if (m && m[0]) return v_strdup(m);
+    }
+    if (d->err == -3) return v_strdup(VMSG_SQLITE_OPEN);
+    if (d->err == -4) return v_strdup(VMSG_SQLITE_PREPARE);
+    return v_strdup(VMSG_SQLITE_STEP);
+}
+
+static void v_sqlite_close(void *h) {
+    VDb *d = (VDb *)h;
+    if (!d) return;
+    if (d->db && d->fn_close) d->fn_close(d->db);
+    if (d->lib) v_dyn_close(d->lib);
+    v_free(d);
+}
+

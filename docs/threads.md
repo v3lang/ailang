@@ -97,6 +97,30 @@ Windows 侧只用 TCC 也能导入的 kernel32 原语。实际测过的情况（
 改法分别是"vtable 挪进函数内的 `static`"和"签名收成一行宏"，改完 `hello` 回到 22,016、
 `fib` 25,088，体积门禁重新变绿。
 
+## 通道（`sync.Chan`）
+
+库级通道，`vlib/sync` 的 `Chan` 包一个 C 侧句柄（`crt/funcs.c` 的 channels 段）：有界环形缓冲 +
+一把互斥量 + 一个条件变量。
+
+```v
+ch := sync.new_chan(1)
+thread.spawn(fn [ch] () { ch.send(42) })
+if ch.recv() {
+    println(ch.last())
+}
+```
+
+- 容量必须 ≥ 1，没有无缓冲会合模式；
+- 载荷是 64 位比特：整数、布尔、指针可以直接过；字符串和容器不过通道（FFI 只搬标量）；
+- 关闭之后发送返回 false，缓冲区里的值仍可读完，读空之后 `recv` 一直返回 false；
+- `try_send`/`try_recv` 不阻塞，用来做背压探测。
+
+**语义坑**：发送方等“有空位”、接收方等“有值”，两边等在同一个条件变量上。Windows 的条件变量是
+自动复位事件，普通 `signal` 只放行一个等待者，可能被“另一边”的等待者抢走，导致本该被唤醒的线程
+永久睡眠——4 个生产者 + 容量 1 的用例能在几秒内复现。所以通道的每次唤醒都用 `broadcast`
+（按等待者数逐个 `SetEvent`），等待者按谓词重查。这是 `docs` 里记下的第二次“事件对象不是
+condvar”的教训。
+
 ## 测试
 
 `tests/c_only/threads/` 三个用例（优化开/关各跑一遍，计入 `make test-c-only`）：
@@ -107,12 +131,15 @@ Windows 侧只用 TCC 也能导入的 kernel32 原语。实际测过的情况（
 | `thread_spawn.v` | 4 线程 × 5,000 次共享计数（必须等于 20,000）+ `join` |
 | `cond_var.v` | 生产者/消费者一次完整唤醒，验证条件变量与谓词重查 |
 
-这三个用例刻意只打印结果、不打印线程 id 与完成顺序，保证输出逐字节可比对。
+通道相关：`tests/c_only/runtime/chan_ring.v`（4 生产者 × 250 值 + 容量 1 的阻塞/关闭语义）与
+`tests/c_only/net/tcp_echo100.v`（100 客户端并发往返）。
+
+这些用例刻意只打印结果、不打印线程 id 与完成顺序，保证输出逐字节可比对。
 稳定性另做过 20 次连跑（`thread_spawn` 与 `cond_var` 各 20 次，0 次失败）。
 
 ## 还没做
 
-- `spawn`/`chan`/`select` 语法糖；
+- `spawn`/`chan`/`select` 语法糖（库级 `sync.Chan` 已有，见上）；
 - 线程安全 arena、GC v1、线程根扫描（当前栈上引用不会被任何 GC 看到）；
 - 线程局部存储（`thread_local`）、线程池；
-- 100 并发 echo（要先有 socket 层）。
+- 通道传输字符串/容器（要代码生成配合复制与生命周期管理）。

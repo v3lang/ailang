@@ -591,21 +591,32 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - 顺延项（F4 自编译跑语料、F5 不动点、产物体积门禁、运行时拆多翻译单元）的现状见
   `### v0.4.0 增量（已发布 2026-12-10）`：前三项已完成，第四项经实测否决
 
-### P3 运行时、内存与并发（下一阶段，版本号待定）
+### P3 运行时、内存与并发（进行中）
 
-- [ ] 请求级 arena：HTTP 请求结束整体释放
-- [ ] GC v1：精确 mark-sweep、stop-the-world、栈/全局/线程根
-- [ ] 或 ownership/autofree RFC + 最小实现（与 GC 二选一）
-- [ ] `spawn`、`chan`、`select`（要改语法与代码生成；当前用 `thread.spawn(fn () { ... })` + 闭包捕获代替）
+- [x] 请求级 arena：`runtime.scope_begin(n)` / `scope_end()` 开一层作用域，作用域内的
+  分配走 bump 块，`scope_end` 回退块链表并返回释放字节数；嵌套 LIFO，最外层结束时
+  自动关掉 arena（显式 `use_arena` 开的不受影响）。用例 `tests/c_only/runtime/arena_scope.v`
+- [ ] GC v1：精确 mark-sweep、stop-the-world、栈/全局/线程根（**未开工**；改代码生成要
+  同步 `selfhost/codegen.v`，留待专门一批）
+- [ ] 或 ownership/autofree RFC + 最小实现（与 GC 二选一，未开工）
+- [x] `sync.Chan`：有界环形缓冲 + 互斥量 + 条件变量，`send/try_send/recv/try_recv/last/len/closed/close`；
+  载荷是 64 位比特（整数/布尔/指针），字符串与容器不过通道；容量至少为 1（没有无缓冲会合）。
+  用例 `tests/c_only/runtime/chan_ring.v`（4 生产者 × 250 值）
+- [ ] `spawn`、`chan`、`select` 语法糖（要同时改 `front.py`、`vtcc.py`、`selfhost/vparse`、
+  `selfhost/codegen.v`；当前用 `thread.spawn(fn () { ... })` + 闭包捕获 + `sync.Chan` 代替）
 - [x] `sync.Mutex` / `WaitGroup` / 原子操作：`vlib/sync` 提供 `Mutex`（`CRITICAL_SECTION`/pthread）、`Cond`（事件对象/pthread）、`WaitGroup`、`Counter`。**原子操作是锁实现的**，不是无锁：TCC 在 Windows 上既没有 `__sync_*`/`__atomic_*` 内建，`InterlockedExchange*` 也导入不了（加载即 `0xC0000139`），详见 `docs/threads.md`
 - [x] 线程安全分配器：`runtime.use_threadsafe_alloc()` 把 `v_alloc` 一族切到一把锁后面（arena 分配器不变，它本来就是单线程快速路径）
-- [ ] OS 层：文件/目录、进程、环境变量、时间、信号、socket、DNS
-- [ ] C FFI：`#include`、`fn C`、静态/动态库、回调、C 结构体 ABI
+- [x] OS 层（已完成：文件/目录、环境变量、时间、socket、DNS）：`vlib/time`（`now_ms`/`unix`/`mono_ms`/`elapsed_ms`/`sleep_ms`，Windows 用 QPC）、`vlib/net`（`TcpListener`/`TcpConn`，按行/按块读，`set_timeout`）
+- [ ] OS 层（未做：进程创建/等待、信号）
+- [x] C FFI 动态库：运行时 `LoadLibraryA`/`dlopen` 加载，`GetProcAddress`/`dlsym` 取符号，按需调用——不用的程序零导入
+- [ ] C FFI（未做：`#include` 头文件解析、回调、C 结构体 ABI）
 - [ ] hosted 运行时：libc 初始化、动态链接、跨平台启动、单二进制
-- [ ] 安全基线：数组/字符串边界、空值、整数溢出策略
-- [ ] 24h soak：内存增长 < 5%，无崩溃/句柄泄漏
-- [ ] 100 并发连接 echo 服务稳定
-- [ ] 通过 FFI 调用 SQLite 打开/查询/关闭
+- [x] 安全基线：数组/字符串下标、切片越界、除零都在运行期 abort（`array index out of bounds`、`slice bounds out of range`、`division by zero`，退出码 2）；map 缺键读零值；整数是 64 位、溢出按补码回绕。用例 `tests/safety/` 与 `tests/run_safety_tests.py`
+- [x] 短时 soak：`tests/c_only/runtime/soak_short.v` 跑 20,000 轮“请求循环”（作用域内建
+  切片与 map，结束时整块回收），收尾时存活字节必须回到 0
+- [ ] 24h soak：内存增长 < 5%，无崩溃/句柄泄漏（需要真机长跑，未做）
+- [x] 100 并发连接 echo 服务稳定：`tests/c_only/net/tcp_echo100.v`（100 客户端 × 1 往返，`ok=100 handled=100`）
+- [x] 通过 FFI 调用 SQLite 打开/查询/关闭：`vlib/sqlite`（`open_lib`/`exec`/`query_int`/`query_text`/`close`），用例 `tests/c_only/ffi/sqlite_basic.v`（库缺失时打印 `SKIP:`，由 `run_c_only_tests.py` 记跳过）
 
 ### v0.5.0 — 数据、网络与标准库（P4）
 

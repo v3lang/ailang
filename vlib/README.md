@@ -13,9 +13,12 @@
 | `os` | `args()`、`getenv(key)`、`exit(code)`、`temp_dir()`、`read_file(path)`、`write_file(path,text)`；`exists/is_dir/is_file`、`mkdir/mkdir_all/rmdir/rm/rename`、`ls(path)`、`getwd()`；路径 `join_path/dir/base/ext` | 内建 `argc/arg` + `fn C.*` + C shim（`_mkdir`/`_findfirst` 与 `dirent`） |
 | `strings` | `repeat`、`join([]string,sep)`、`contains`、`starts_with`、`ends_with`、`index_of`、`trim_space`、`to_upper`、`to_lower`、`split`、`replace`；`Builder`（`new_builder`/`write_string`/`writeln`/`str`/`total`） | 组合现有字符串方法 |
 | `arrays` | `sum/min/max/contains/index_of/reverse`（`[]int`）、`sorted_strings`/`sorted_ints`（拷贝排序） | 纯 V；就地排序走内建 `sort()` |
-| `runtime` | `alloc(size)`、`free(p)`、`stats() (int, int)`、`use_arena(block)`、`drop_arena()`、`arena_bytes()`、`use_threadsafe_alloc()`、`threadsafe_alloc_on()`、`load_i64/store_i64`、`load_u8/store_u8`、`copy(dst, src, n)`、`str_ptr(s)` | `fn C.v_alloc` 等运行时钩子（`VAllocator` vtable + arena + 加锁分配器） |
-| `sync` | `Mutex`（`lock/try_lock/unlock/free`）、`Cond`（`wait(m)/signal/broadcast/free`）、`WaitGroup`（`add/done/wait/free`）、`Counter`（`add/load/store/free`） | `fn C.v_mutex_* / v_cond_* / v_wg_* / v_counter_*`；Windows 用 `CRITICAL_SECTION` + 事件对象，POSIX 用 pthread |
+| `runtime` | `alloc(size)`、`free(p)`、`stats() (int, int)`、`use_arena(block)`、`drop_arena()`、`arena_bytes()`、`scope_begin(block)`/`scope_end()`/`arena_live()`/`arena_depth()`、`use_threadsafe_alloc()`、`threadsafe_alloc_on()`、`load_i64/store_i64`、`load_u8/store_u8`、`copy(dst, src, n)`、`str_ptr(s)` | `fn C.v_alloc` 等运行时钩子（`VAllocator` vtable + arena + 加锁分配器） |
+| `sync` | `Mutex`（`lock/try_lock/unlock/free`）、`Cond`（`wait(m)/signal/broadcast/free`）、`WaitGroup`（`add/done/wait/free`）、`Counter`（`add/load/store/free`）、`Chan`（`new_chan/send/try_send/recv/try_recv/last/len/closed/close/free`） | `fn C.v_mutex_* / v_cond_* / v_wg_* / v_counter_* / v_chan_*`；Windows 用 `CRITICAL_SECTION` + 事件对象，POSIX 用 pthread |
 | `thread` | `spawn(fn ()) Thread`、`join()`、`id()`、`sleep(ms)` | `fn C.v_thread_*`，函数值以 `i64` 位模式过桥 |
+| `time` | `now_ms()`、`unix()`、`mono_ms()`、`elapsed_ms(start)`、`sleep_ms(n)` | `fn C.v_time_*`；Windows 用 `QueryPerformanceCounter`，POSIX 用 `clock_gettime` |
+| `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32` |
+| `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/error/close`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3 |
 
 约束：
 
@@ -37,6 +40,12 @@
 - `sync`/`thread` 的句柄类型按值拷贝即共享状态；起线程前必须先调
   `runtime.use_threadsafe_alloc()`，`Counter` 是锁实现（不是无锁），`Cond.wait`
   可能虚假唤醒。三条都写在 [docs/threads.md](../docs/threads.md)。
+- `Chan` 的载荷是 64 位比特（整数/布尔/指针），容量至少为 1；字符串与容器不过通道。
+  通道的唤醒一律用 `broadcast`，理由见 [docs/threads.md](../docs/threads.md)。
+- `scope_begin`/`scope_end` 是 LIFO 的；作用域结束后里面的容器全部悬空。
+  时间、socket、动态加载、SQLite、安全基线见 [docs/runtime.md](../docs/runtime.md)。
+- `sqlite` 依赖运行时加载：没装库时 `ok()` 为 false 而不是链接失败；
+  测试用 `SKIP:` 表达“这台机器没有”，由 `run_c_only_tests.py` 记跳过。
 
 FFI 细节与限制见 [docs/status.md](../docs/status.md) 的“C FFI”和
 [docs/tcc-backend.md](../docs/tcc-backend.md) 的“C FFI 与 `vlib`”。
