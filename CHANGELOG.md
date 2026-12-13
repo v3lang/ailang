@@ -24,6 +24,14 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`vlib/net` UDP（P4，2026-12-14）**：`udp_bind(host, port)` 返回 `UdpSocket`，
+  方法 `ok/err/local_port/send_to/recv_from/peer/set_timeout/close`；port 传 0 由 OS 分配，
+  用 `local_port()` 读回。运行时新增 `v_net_udp_bind/port/send_to/recv_from/peer/timeout/close`，
+  句柄是 `VUdp` 记录（套接字 + 上一次收包的发送方），因为 FFI 一次只回传一个值；
+  因此一个套接字只给一个读者，多线程共用会让 `peer()` 抖动。`recv_from` 先收进 64 KB
+  暂存再截断到 `max`，避免 Windows 丢包报错与 POSIX 截断的语义分叉；超时/失败返回空串，
+  错误码仍由 `error_text()` 翻文案。用例 `tests/c_only/net/udp_roundtrip.v`（25 行输出，
+  覆盖绑定/收发/回包/连发顺序/截断/主机名/超时/非法地址）。
 - **`vlib/maps`（P4 基础库，2026-12-14）**：`keys_sorted_str/keys_sorted_int`、
   `has_key(_int)`、`get_or(_int)`、`clone_str/clone_int`、`merge_str/merge_int`、
   `sum_int`、`equal_str`、`pairs_str/pairs_text/from_pairs`（`key=value` 往返，只在
@@ -133,6 +141,17 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   自举驱动契约 19/19、模块 83/83、conformance 19/19、体积门禁
   `hello` 22,016 / `fib` 25,088 全绿；`tests/` 下 374 个 `.v`，总回归 614 项。
   自举产物 `bin/vlang.exe` 4,308,992 字节。
+
+### Known issues
+
+- **插值里的副作用表达式受 C 求值顺序支配**（2026-12-14 发现，未修）：多段插值被生成成
+  `v_add(v_add(v_str("a="), f()), g())` 这样的嵌套调用，C 不规定实参求值顺序——TCC 从左到右、
+  GCC（x86-64，含 `-O0`）从右到左。于是 `'e1=${fs.parse(x)} ${fs.error()}'` 在 GCC 下先调
+  `error()` 再调 `parse()`，读到的是旧值：`--cc gcc` 跑 C-only 时 `flag_parse.v` 的
+  7 条错误文案与 `--` 之后的 `args` 因此变空（298/302，TCC 全绿）。修法要把多段插值拆成
+  顺序临时变量（`vtcc.py` 与 `selfhost/codegen.v` 同步）。
+- 已知偶发：`run_lexer_diff_tests.py` / `run_ast_diff_tests.py` 偶尔报 1–3 个
+  `V: <missing>`（每次文件不同、重跑即绿），属内存压力下的环境抖动。
 
 ### Changed
 

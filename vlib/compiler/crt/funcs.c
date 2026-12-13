@@ -2078,6 +2078,11 @@ VNetSocket V_STDCALL accept(VNetSocket s, struct sockaddr *addr, int *len);
 int V_STDCALL connect(VNetSocket s, const struct sockaddr *addr, int len);
 int V_STDCALL send(VNetSocket s, const char *buf, int len, int flags);
 int V_STDCALL recv(VNetSocket s, char *buf, int len, int flags);
+int V_STDCALL sendto(VNetSocket s, const char *buf, int len, int flags,
+                     const struct sockaddr *to, int tolen);
+int V_STDCALL recvfrom(VNetSocket s, char *buf, int len, int flags,
+                       struct sockaddr *from, int *fromlen);
+int V_STDCALL getsockname(VNetSocket s, struct sockaddr *addr, int *len);
 int V_STDCALL closesocket(VNetSocket s);
 int V_STDCALL shutdown(VNetSocket s, int how);
 int V_STDCALL setsockopt(VNetSocket s, int level, int name, const char *val, int len);
@@ -2096,6 +2101,7 @@ typedef struct VHostEnt {
 } VHostEnt;
 #define V_NET_INVALID(s) (((long long)(s)) < 0)
 #define V_NET_CLOSE(s) closesocket(s)
+typedef int VNetSockLen;
 #else
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -2107,6 +2113,7 @@ typedef int VNetSocket;
 typedef struct hostent VHostEnt;
 #define V_NET_INVALID(s) ((s) < 0)
 #define V_NET_CLOSE(s) close(s)
+typedef socklen_t VNetSockLen;
 #endif
 
 /* sockaddr_in is 16 bytes on every target we build for; spelling it out keeps
@@ -2285,13 +2292,12 @@ static char *v_net_recv_upto(long long h, long long max) {
     return buf;
 }
 
-static long long v_net_timeout(long long h, long long ms) {
+static long long v_net_sock_timeout(VNetSocket s, long long ms) {
     long long use = ms > 0 ? ms : 1;
-    if (h <= 0) return -10;
 #if defined(_WIN32)
     {
         unsigned int v = (unsigned int)use;
-        if (setsockopt((VNetSocket)h, 0xFFFF, 0x1006, (const char *)&v, (int)sizeof(v)) != 0) return -11;
+        if (setsockopt(s, 0xFFFF, 0x1006, (const char *)&v, (int)sizeof(v)) != 0) return -11;
         return 1;
     }
 #else
@@ -2299,10 +2305,15 @@ static long long v_net_timeout(long long h, long long ms) {
         struct timeval tv;
         tv.tv_sec = (long)(use / 1000);
         tv.tv_usec = (long)((use % 1000) * 1000);
-        if (setsockopt((int)h, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (int)sizeof(tv)) != 0) return -11;
+        if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, (int)sizeof(tv)) != 0) return -11;
         return 1;
     }
 #endif
+}
+
+static long long v_net_timeout(long long h, long long ms) {
+    if (h <= 0) return -10;
+    return v_net_sock_timeout((VNetSocket)h, ms);
 }
 
 static void v_net_close(long long h) {
@@ -2313,6 +2324,127 @@ static void v_net_close(long long h) {
     shutdown((int)h, SHUT_RDWR);
 #endif
     V_NET_CLOSE((VNetSocket)h);
+}
+
+/* ------------------------------------------------- UDP
+ * A datagram socket has no connection state, but the sender of the last
+ * datagram still has to be remembered for peer().  The bind helper therefore
+ * hands back a pointer to a small record (as an i64, the same way arena and
+ * channel handles travel through the FFI) instead of the bare socket.
+ *
+ * One record per socket also means the peer fields are only meaningful for the
+ * thread that just called the receive helper; treat a socket as owned by one
+ * reader.
+ *
+ * Note for this file: the trimming pass treats every identifier in an unnamed
+ * chunk (comments included) as a reachability root, so comments outside a
+ * function body must not spell helper names -- writing one here would drag the
+ * whole socket section into programs that never open a socket.
+ */
+typedef struct VUdp {
+    VNetSocket s;
+    char peer_ip[64];
+    unsigned short peer_port;
+} VUdp;
+
+static long long v_net_udp_bind(const char *host, long long port) {
+    VNetAddr a;
+    VNetSocket s;
+    VUdp *u;
+    char *ip;
+    if (v_net_init() != 0) return -1;
+    ip = v_net_resolve(host);
+    if (!ip || !*ip) { if (ip) v_free(ip); return -9; }
+    if (v_net_fill(&a, ip, port) != 0) { v_free(ip); return -9; }
+    v_free(ip);
+    s = socket(2, 2, 0);
+    if (V_NET_INVALID(s)) return -2;
+    if (bind(s, (const struct sockaddr *)&a, (int)sizeof(a)) != 0) { V_NET_CLOSE(s); return -3; }
+    u = (VUdp *)v_alloc(sizeof(VUdp));
+    memset(u, 0, sizeof(VUdp));
+    u->s = s;
+    return (long long)u;
+}
+
+static long long v_net_udp_port(long long h) {
+    VNetAddr a;
+    VNetSockLen len;
+    if (h <= 0) return -10;
+    memset(&a, 0, sizeof(a));
+    len = (VNetSockLen)sizeof(a);
+    if (getsockname(((VUdp *)h)->s, (struct sockaddr *)&a, &len) != 0) return -3;
+    return (long long)(((a.port & 0xFF) << 8) | ((a.port >> 8) & 0xFF));
+}
+
+static long long v_net_udp_send_to(long long h, const char *text, const char *host, long long port) {
+    VUdp *u;
+    VNetAddr a;
+    char *ip;
+    long long len;
+    if (h <= 0) return -10;
+    if (v_net_init() != 0) return -1;
+    ip = v_net_resolve(host);
+    if (!ip || !*ip) { if (ip) v_free(ip); return -9; }
+    if (v_net_fill(&a, ip, port) != 0) { v_free(ip); return -9; }
+    v_free(ip);
+    u = (VUdp *)h;
+    len = (long long)strlen(text ? text : "");
+    if ((long long)sendto(u->s, text ? text : "", (int)len, 0,
+                          (const struct sockaddr *)&a, (int)sizeof(a)) != len) return -7;
+    return len;
+}
+
+static char *v_net_udp_recv_from(long long h, long long max) {
+    VUdp *u;
+    VNetAddr from;
+    VNetSockLen fl;
+    unsigned char *b;
+    char *buf;
+    char *tmp;
+    long long r;
+    if (h <= 0) return v_strdup("");
+    if (max <= 0 || max > 65536) max = 4096;
+    u = (VUdp *)h;
+    buf = (char *)v_alloc(max + 1);
+    memset(buf, 0, (size_t)(max + 1));
+    /* Receive into a full-size staging buffer and then shorten: a caller buffer
+     * smaller than the datagram would make Windows drop the packet and report
+     * an error while POSIX just truncates, so neither outcome is portable.
+     * Reading everything and keeping the prefix gives the same answer on both,
+     * and the dropped tail is the caller's business. */
+    tmp = (char *)v_alloc(65536);
+    memset(tmp, 0, 65536);
+    memset(&from, 0, sizeof(from));
+    fl = (VNetSockLen)sizeof(from);
+    r = (long long)recvfrom(u->s, tmp, 65535, 0, (struct sockaddr *)&from, &fl);
+    if (r < 0) r = 0;
+    if (r > max) r = max;
+    memcpy(buf, tmp, (size_t)r);
+    buf[r] = 0;
+    v_free(tmp);
+    b = (unsigned char *)&from.addr;
+    sprintf(u->peer_ip, "%u.%u.%u.%u", (unsigned int)b[0], (unsigned int)b[1],
+            (unsigned int)b[2], (unsigned int)b[3]);
+    u->peer_port = (unsigned short)(((from.port & 0xFF) << 8) | ((from.port >> 8) & 0xFF));
+    return buf;
+}
+
+static char *v_net_udp_peer(long long h) {
+    char tmp[96];
+    if (h <= 0) return v_strdup("");
+    sprintf(tmp, "%s:%u", ((VUdp *)h)->peer_ip, (unsigned int)((VUdp *)h)->peer_port);
+    return v_strdup(tmp);
+}
+
+static long long v_net_udp_timeout(long long h, long long ms) {
+    if (h <= 0) return -10;
+    return v_net_sock_timeout(((VUdp *)h)->s, ms);
+}
+
+static void v_net_udp_close(long long h) {
+    if (h <= 0) return;
+    V_NET_CLOSE(((VUdp *)h)->s);
+    v_free((VUdp *)h);
 }
 
 static char *v_net_error(long long code) {

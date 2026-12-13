@@ -619,12 +619,12 @@ Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
 C-only 298/298 (2 skipped, 300 checks) and modules 83/83 are green on all four toolchains;
 `make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
-the Python one token by token over all 428 `.v` files (428/428);
+the Python one token by token over all 429 `.v` files (429/429);
 `make test-ast` diffs the V rewrite of the parser (`selfhost/parse.v`) against
-`tests/dump_ast.py` over the same corpus: 403 files match line by line and the
+`tests/dump_ast.py` over the same corpus: 404 files match line by line and the
 25 diagnostic fixtures are rejected by both sides; `make test-cgen` diffs the V
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
-byte by byte: 200 files match, 0 differ, and no construct is reported as
+byte by byte: 201 files match, 0 differ, and no construct is reported as
 unsupported any more, so the V generator also produces its own C source
 unchanged. `make test-selfhost` goes one level higher: Python bootstraps stage1,
 stage1 emits stage2 (built into `bin/vlang`), stage2 emits stage3, and all three

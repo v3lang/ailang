@@ -17,7 +17,7 @@
 | `sync` | `Mutex`（`lock/try_lock/unlock/free`）、`Cond`（`wait(m)/signal/broadcast/free`）、`WaitGroup`（`add/done/wait/free`）、`Counter`（`add/load/store/free`）、`Chan`（`new_chan/send/try_send/recv/try_recv/last/len/closed/close/free`） | `fn C.v_mutex_* / v_cond_* / v_wg_* / v_counter_* / v_chan_*`；Windows 用 `CRITICAL_SECTION` + 事件对象，POSIX 用 pthread |
 | `thread` | `spawn(fn ()) Thread`、`join()`、`id()`、`sleep(ms)` | `fn C.v_thread_*`，函数值以 `i64` 位模式过桥 |
 | `time` | `now_ms()`、`unix()`、`mono_ms()`、`elapsed_ms(start)`、`sleep_ms(n)` | `fn C.v_time_*`；Windows 用 `QueryPerformanceCounter`，POSIX 用 `clock_gettime` |
-| `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32` |
+| `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`udp_bind`、`UdpSocket`（`ok/err/local_port/send_to/recv_from/peer/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32`；UDP 句柄是“套接字 + 上一次发送方”记录，`peer()` 读它 |
 | `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/error/close`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3 |
 | `json` | `parse(text) (Value, string)`、`Value`（`kind_name/is_null/as_bool/as_int/as_float/as_string/len/at/get/has/keys/str/push/set`）、构造 `nullv/of_bool/of_int/of_float/of_string/array_of/empty_array/empty_object`、`encode` | 纯 V + `strings.byte_at/from_codepoint`；UTF-8 助手在 `crt/funcs.c` |
 | `flag` | `new_flagset`、`bool_flag/int_flag/string_flag`、`parse(argv)`/`parse_os_args`、`get_bool/get_int/get_string`、`is_set/args/help_requested/error`、`usage_text`、`parse_int/parse_bool` | 纯 V；不反射，按名字查表 |

@@ -266,7 +266,7 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 工作包：
 
 - `json2`：结构体 <-> JSON，编译期字段映射，错误定位；不依赖运行期反射。
-- `net`：TCP/UDP、连接池、超时、取消；`net.http` 客户端/服务端。
+- `net`：TCP（已落地）+ UDP（已落地）；连接池、超时、取消；`net.http` 客户端/服务端。
 - TLS：mbedTLS 或 OpenSSL 绑定；证书加载、SNI、ALPN 基础。
 - 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`、`crypto`（哈希/HMAC/随机）。
 - i18n：翻译表、复数、模板插值、locale 协商。
@@ -626,7 +626,12 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   用例 `tests/c_only/json/json_basic.v`（27 行输出）。顺带修掉两个编译器缺陷：单段插值
   `'${f}'` 不转字符串（`vtcc.py`/`selfhost/codegen.v` 同步）、多返回值调用实参被误报未使用
 - [ ] `json2`：结构体双向映射、编译期字段、错误定位
-- [ ] `net`：TCP/UDP、连接池、超时、取消
+- [x] `net`：TCP + UDP（2026-12-14）。TCP 在 P3-2 落地；UDP 本次补齐：
+  `UdpSocket`（`udp_bind`/`local_port`/`send_to`/`recv_from`/`peer`/`set_timeout`/`close`），
+  运行时 `v_net_udp_*` 用“套接字 + 末个数据报发送方”的小记录（指针当 i64 传），
+  `recv_from` 先收进 64 KB 暂存再截断，避免 Windows 丢包与 POSIX 截断的语义分叉。
+  用例 `tests/c_only/net/udp_roundtrip.v`（25 行输出）
+- [ ] `net` 余项：连接池、取消（`context`）
 - [ ] `net.http` 客户端/服务端：header、cookie、chunked、超时
 - [ ] TLS：证书加载、SNI、ALPN 基础（C 库绑定）
 - [x] 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`

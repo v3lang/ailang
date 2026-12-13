@@ -14,7 +14,8 @@ Windows 没有可用的 `GetTickCount`（TCC 的 `kernel32.def` 里没有），�
 
 ## 网络
 
-`vlib/net`：`listen`/`connect`/`accept`/`write`/`read_line`/`read_upto`/`set_timeout`/`close`，
+`vlib/net`：`listen`/`connect`/`accept`/`write`/`read_line`/`read_upto`/`set_timeout`/`close`
+（UDP 的 `udp_bind`/`send_to`/`recv_from`/`peer` 见本节末尾），
 失败以 `h <= 0` 的句柄表示，`ok()` 判可用，`error_text()` 把负码翻成 `crt/messages.h` 里的文案。
 
 Windows 侧的三条硬事实（都实测过）：
@@ -28,6 +29,19 @@ Windows 侧的三条硬事实（都实测过）：
 
 链接侧：`vcc.py` 在 Windows 上追加 `-lws2_32`（没用套接字的程序不会产生导入项，体积基线不动），
 POSIX 仍是 `-lm -lpthread`。
+
+### UDP（P4）
+
+`vlib/net` 的 `udp_bind(host, port)` 返回 `UdpSocket`：`local_port`（port 传 0 时向 OS 要的端口从这里读回）、
+`send_to(text, host, port)`、`recv_from(max)`、`peer()`、`set_timeout(ms)`、`close()`。
+
+两个设计点：
+
+- 句柄不是裸套接字，而是 `VUdp`（套接字 + 上一次收包的发送方）。FFI 只能回传一个标量或一个字符串，
+  `recv_from` 想同时给出正文与来源，只能把来源放在句柄记录里；所以一个 `UdpSocket` 只能有一个读者，
+  多线程共用会让 `peer()` 来回跳。
+- `recv_from` 先收进 64 KB 暂存再截断到 `max`。直接用小缓冲调 `recvfrom` 的话，Windows 会丢弃整个
+  数据报并报错、POSIX 只截断，两端语义分叉；先收后截让两边都返回“前缀”，尾部由调用方决定丢弃。
 
 ## 作用域 arena（请求级）
 

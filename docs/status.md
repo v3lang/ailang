@@ -51,7 +51,7 @@
 | 线程 `vlib/thread`（`spawn(fn ())`/`join`/`id`/`sleep`）与同步 `vlib/sync`（`Mutex`/`Cond`/`WaitGroup`/`Counter`/`Chan`）、`runtime.use_threadsafe_alloc()`；无 `spawn`/`chan`/`select` 语法糖 | 否 | 是 | 否 | 否 | `c-only` |
 | 请求级 arena：`runtime.scope_begin/scope_end/arena_live/arena_depth`（LIFO、嵌套、最外层自动关） | 否 | 是 | 否 | 否 | `c-only` |
 | OS 层时间 `vlib/time`（`now_ms`/`unix`/`mono_ms`/`elapsed_ms`/`sleep_ms`，Windows 用 QPC） | 否 | 是 | 否 | 否 | `c-only` |
-| TCP `vlib/net`（`listen/connect/accept/write/read_line/read_upto/set_timeout/close`、`resolve`、错误文案归档） | 否 | 是 | 否 | 否 | `c-only` |
+| TCP/UDP `vlib/net`（`listen/connect/accept/write/read_line/read_upto/set_timeout/close`、`udp_bind`/`send_to`/`recv_from`/`peer`/`local_port`、`resolve`、错误文案归档） | 否 | 是 | 否 | 否 | `c-only` |
 | 运行时动态加载（`LoadLibraryA`/`dlopen`）与 `vlib/sqlite`（`open_lib/exec/query_int/query_text`），链接期不依赖 sqlite3 | 否 | 是 | 否 | 否 | `c-only` |
 | 安全基线：数组/字符串下标、切片越界、除零在运行期 abort（退出码 2）；map 缺键为零值；整数 64 位按补码回绕 | 否 | 是 | 否 | 否 | `c-only` |
 
@@ -883,33 +883,35 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 86 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC 上 298 项通过、2 项跳过（`sqlite_basic` 缺库，缺库时用例打印 `SKIP:`） |
+| `make test-c-only` | 87 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC 上 300 项通过、2 项跳过（`sqlite_basic` 缺库，缺库时用例打印 `SKIP:`） |
 | `make test-safety` | 6 | 安全基线：数组/字符串下标、切片越界、除零必须 abort（退出码 2 + 目录文案）；map 缺键读零值、64 位整数按补码回绕必须有确定输出 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
-| `make test-lexer` | 428 | `selfhost/lex.v` 对拍 `front.py`：全仓库 428 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
-| `make test-ast` | 403 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 428 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，403 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 200 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：200 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
+| `make test-lexer` | 429 | `selfhost/lex.v` 对拍 `front.py`：全仓库 429 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
+| `make test-ast` | 404 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 429 个 `.v` 的 AST 树（tag/文本/子节点）逐行一致，404 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
+| `make test-cgen` | 201 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：201 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
 | `make test-selfhost` | 200 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 200 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
 | `make test-compile` | 19 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v` |
-| `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
+| `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,088 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 300 + 83 + 19 + 6 = 620` 项；`tests/` 下共 377 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 302 + 83 + 19 + 6 = 622` 项；`tests/` 下共 378 个 `.v` 文件。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
-不计入 620。
+不计入 622。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
 C-only 298/298（另 2 项 sqlite 缺库跳过）、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
-`make test-lexer`（F1 词法器差分）不在上面 612 项内：它把 `selfhost/lex.v` 与
-`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 428 个 `.v`，四条工具链均 428/428。
-`make test-ast`（F2 AST dump 差分）同理不计入 612：`selfhost/parse.v` 与
-`tests/dump_ast.py` 的树形输出逐行比对同一批 428 个 `.v`，403 例一致、25 例是
+`make test-lexer`（F1 词法器差分）不在上面 622 项内：它把 `selfhost/lex.v` 与
+`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 429 个 `.v`（0.4.0 时四条工具链均 428/428；
+新增 UDP 用例后 Windows 为 429/429）。
+`make test-ast`（F2 AST dump 差分）同理不计入 622：`selfhost/parse.v` 与
+`tests/dump_ast.py` 的树形输出逐行比对同一批 429 个 `.v`（0.4.0 时 428 个），404 例一致、25 例是
 两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置，
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
-`make test-cgen`（F3 C 代码生成差分）同样不在 612 内：`selfhost/codegen.v` 用本
+`make test-cgen`（F3 C 代码生成差分）同样不在 622 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
-参考 C 源码再逐字节比对，F3-6 收官后 200 个文件全部一致、0 个 `unsupported`；
+参考 C 源码再逐字节比对，F3-6 收官后 200 个文件全部一致、0 个 `unsupported`
+（新增 UDP 用例后 201 个）；
 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 侧产物哈希相同，说明
 V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会打
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，
