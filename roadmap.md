@@ -629,7 +629,11 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [ ] `net`：TCP/UDP、连接池、超时、取消
 - [ ] `net.http` 客户端/服务端：header、cookie、chunked、超时
 - [ ] TLS：证书加载、SNI、ALPN 基础（C 库绑定）
-- [ ] 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`
+- [x] 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`
+  （前四个在 P1/P3 已落地；`maps`/`flag`/`log` 在 2026-12-14 补齐：map 的合并/克隆/
+  `key=value` 往返、Go 风格的 flag 解析（含 `-h`/`--`/`=`/空格分隔）、带级别的日志与
+  UTC 时间戳（Hinnant `civil_from_days`，`set_utc_offset` 调本地时区）。
+  用例 `tests/c_only/stdlib/{maps_helpers,flag_parse,log_format}.v`）
 - [ ] `crypto`：哈希、HMAC、安全随机
 - [ ] i18n：翻译表、复数、模板插值、locale 协商
 - [ ] gzip（zstd 可延后）

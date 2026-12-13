@@ -24,6 +24,25 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`vlib/maps`（P4 基础库，2026-12-14）**：`keys_sorted_str/keys_sorted_int`、
+  `has_key(_int)`、`get_or(_int)`、`clone_str/clone_int`、`merge_str/merge_int`、
+  `sum_int`、`equal_str`、`pairs_str/pairs_text/from_pairs`（`key=value` 往返，只在
+  第一个 `=` 处切分）、`values_sorted_int`。没有泛型，字符串/整数各一套；返回新 map
+  的函数不改动入参。
+- **`vlib/flag`（P4 基础库，2026-12-14）**：Go 风格解析器。`new_flagset` 加
+  `bool_flag/int_flag/string_flag` 定义，`parse(argv)`/`parse_os_args()` 解析，
+  `get_bool/get_int/get_string/is_set/args/help_requested/error/usage_text` 读取。
+  支持 `-x`/`--x`/`-x=v` 与空格分隔取值、bool 的 `=false/=0`、`--` 终止、
+  `-h/--help` 只置标志位；`parse_int/parse_bool` 单独导出。错误文案全部在
+  `vlib/flag/messages.v`。
+- **`vlib/log`（P4 基础库，2026-12-14）**：`new_logger(prefix)` 与
+  `debug/info/warn/error`，级别过滤（`level_debug..level_error`，默认 info）、
+  stdout/stderr 切换、可关时间戳；`timestamp_text(unix 秒)` 用 Howard Hinnant 的
+  `civil_from_days` 走纯整数运算，不依赖 libc `localtime`，`set_utc_offset` 只调整
+  渲染偏移；`line_at(level, msg, ts)` 是确定性入口。级别名在 `vlib/log/messages.v`。
+- **测试**：`tests/c_only/stdlib/{maps_helpers,flag_parse,log_format}.v`
+  （20/37/23 行输出），成功用例 83 → 86、C-only 检查 294 → 300。
+
 - **线程与同步（P3-1）**：`crt/funcs.c` 新增 `v_thread_start_bits`/`v_thread_join`/
   `v_thread_id`/`v_thread_sleep`、`v_mutex_*`、`v_cond_*`、`v_wg_*`、`v_counter_*`，
   以及 `v_use_threadsafe_alloc`/`v_threadsafe_alloc_on`。Windows 只用 TCC 能导入的

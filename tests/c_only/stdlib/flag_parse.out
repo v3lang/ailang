@@ -1,0 +1,37 @@
+usage: demo [flags]
+  -v              verbose output
+  -dry-run        do not write anything (default true)
+  -port int       listen port (default 8080)
+  -name string    service name (default "vlang")
+  -empty string   optional text
+  -h              show this help
+ok=true err=[]
+v=true port=9000 name=svc
+set_port=true set_name=true set_v=true
+[a, b]
+missing_name=[] missing_int=0
+defaults port=8080 name=vlang v=false
+unset=false
+dry_default=true
+dry_after=false set=true
+v_after=true
+v_true=true
+e1=false flag provided but not defined: -nope
+e2=false flag needs an argument: -port
+e3=false invalid value "xx" for flag -port
+e4=false invalid boolean value "maybe" for flag -v
+e5=false bad flag syntax: -
+e6=true 
+e7=false flag provided but not defined: --x
+tail=true args=[-v, x] v=false
+help=false
+help_ok=true help=true
+help_long=true help=true
+int1=12 true
+int2=-45 true
+int3=0 false
+int4=0 false
+int5=0 false
+bool1=true true
+bool2=false true
+bool3=false false

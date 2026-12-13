@@ -20,6 +20,9 @@
 | `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32` |
 | `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/error/close`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3 |
 | `json` | `parse(text) (Value, string)`、`Value`（`kind_name/is_null/as_bool/as_int/as_float/as_string/len/at/get/has/keys/str/push/set`）、构造 `nullv/of_bool/of_int/of_float/of_string/array_of/empty_array/empty_object`、`encode` | 纯 V + `strings.byte_at/from_codepoint`；UTF-8 助手在 `crt/funcs.c` |
+| `flag` | `new_flagset`、`bool_flag/int_flag/string_flag`、`parse(argv)`/`parse_os_args`、`get_bool/get_int/get_string`、`is_set/args/help_requested/error`、`usage_text`、`parse_int/parse_bool` | 纯 V；不反射，按名字查表 |
+| `log` | `new_logger(prefix)`、`Logger`（`debug/info/warn/error/enabled/set_level/set_prefix/set_timestamps/set_stderr/set_utc_offset`）、`line_at/line`、`timestamp_text/timestamp_now/civil_from_days`、`level_name` | 纯 V；时间用 Hinnant civil_from_days，不依赖 localtime |
+| `maps` | `keys_sorted_str/keys_sorted_int`、`has_key/has_key_int`、`get_or/get_or_int`、`clone_str/clone_int`、`merge_str/merge_int`、`sum_int`、`equal_str`、`pairs_str/pairs_text/from_pairs`、`values_sorted_int` | 纯 V（无泛型，按值类型提供） |
 
 约束：
 
@@ -55,6 +58,15 @@
   代码生成方案；错误文本同样来自 `vlib/json/messages.v`（走 `msg_*` 常量 + `fill`）。
 - 数字按 `int`/`float` 两类保存，编码时 float 若打印成 `2` 会补 `.0`，保证输出是合法 JSON；
   嵌套深度上限 64，避免恶意输入打穿栈。
+- `flag` 的语义与 Go 的 `flag` 包一致：`-x`/`--x`/`-x=v` 均可，需要值的 flag 也接受
+  空格分隔的下一项；bool flag 不出值即真，`-v=false`/`-v=0` 显式关掉；`-h`/`--help`
+  只置 `help_requested()`，打印帮助由调用方决定；`--` 之后全部进 `args()`。
+  解析失败返回 false 并把文案放进 `error()`，全部来自 `vlib/flag/messages.v`。
+- `log` 的时间戳默认按 UTC 渲染（`timestamp_text` 是纯函数，便于测试），需要本地时间用
+  `set_utc_offset(28800)` 这类偏移；`line_at(level, msg, ts)` 是确定性入口，测试都用它，
+  不要用带 `now` 的 `line()` 写期望；默认写 stdout，诊断可 `set_stderr(true)`。
+- `maps` 没有泛型，字符串/整数两种值类型各有一套函数；入参 map 按值传入，返回新 map 的
+  函数（`clone_*`/`merge_*`/`from_pairs`）不改动入参，键序一律用内建 `keys()`（已排序）。
 
 FFI 细节与限制见 [docs/status.md](../docs/status.md) 的“C FFI”和
 [docs/tcc-backend.md](../docs/tcc-backend.md) 的“C FFI 与 `vlib`”。
