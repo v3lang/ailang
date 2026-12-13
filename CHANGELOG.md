@@ -90,8 +90,30 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   并在链接时补平台库（Windows `-lws2_32`、POSIX `-lm -lpthread`），与 `vcc.py` 对齐。
 - **文档**：新增 `docs/runtime.md`（时间、socket、arena、动态加载与 SQLite、安全基线）；
   `docs/threads.md` 增补通道一节；`vlib/README.md` 增 `time`/`net`/`sqlite` 与 `Chan`。
-- **回归**：C-only 292 项检查（290 通过、2 跳过）、安全基线 6/6、自举驱动契约 19/19、
-  体积门禁 `hello` 22,016 / `fib` 25,088 全绿；`tests/` 下 373 个 `.v`。
+- **`vlib/json`（P4-1）**：JSON 值树 + 解析 + 编码。`parse(text) (Value, string)` 一次
+  走完，失败返回 `(null, 错误文本)`；`Value` 提供 `kind_name/is_null/as_bool/as_int/
+  as_float/as_string/len/at/get/has/keys/str`，可变端 `push/set`；构造器
+  `nullv/of_bool/of_int/of_float/of_string/array_of/empty_array/empty_object`，`encode`
+  是 `str()` 的自由函数形式。对象用“键数组 + 值数组”而不是 `map[string]Value`
+  （模块解析器会把递归类型里的 `Value` 限定成 `json.Value`，map 值类型仍是裸
+  `Value`），顺带保住插入顺序；数字区分 int/float，float 打印成 `2` 时补 `.0`；
+  `\uXXXX` 支持代理对，非法标量变 U+FFFD；深度上限 64。文案全部进
+  `vlib/json/messages.v`。用例 `tests/c_only/json/json_basic.v`（27 行输出）。
+- **`vlib/strings`**：新增 `byte_at(s, i)`（`runtime.load_u8` 的包装，因为 `s[i]`
+  返回单字符字符串、`int(s[i])` 恒为 0）与 `from_codepoint(cp)`；运行时新增
+  `v_str_from_cp`（UTF-8 编码 1–4 字节，代理/越界变 U+FFFD）。
+- **修复：单段插值不转字符串**。`s := '${f}'` 原先编译成 `Value v_s = v_f;`，
+  变量里躺的是 float，随后 `.len`/`.index` 直接按字符串读指针，0xC0000005。
+  `vtcc.py` 新增 `istr_part`，`value_for` 未做转换且类型不是 `string` 时包一层
+  `v_to_str`；`selfhost/codegen.v` 同步（`v_to_str` 对字符串是恒等，双重包裹无害）。
+- **修复：多返回值调用的实参被误报未使用**。`u, e := f(t)` 只检查返回类型、
+  不检查实参，`t` 因此永远 `unused`。`sem.py` 的 `mvardecl`/`massign` 分支补一遍
+  实参类型检查（顺带也能报出实参类型错误）。
+- **回归**：C-only 294 项检查（292 通过、2 跳过）、词法器差分 420/420、AST 差分
+  395+25、C 生成差分 197/197、自举 F4/F5 197+2 且三段 C 不动点、安全基线 6/6、
+  自举驱动契约 19/19、模块 83/83、conformance 19/19、体积门禁
+  `hello` 22,016 / `fib` 25,088 全绿；`tests/` 下 374 个 `.v`，总回归 614 项。
+  自举产物 `bin/vlang.exe` 4,308,992 字节。
 
 ### Changed
 

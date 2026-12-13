@@ -19,6 +19,7 @@
 | `time` | `now_ms()`、`unix()`、`mono_ms()`、`elapsed_ms(start)`、`sleep_ms(n)` | `fn C.v_time_*`；Windows 用 `QueryPerformanceCounter`，POSIX 用 `clock_gettime` |
 | `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32` |
 | `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/error/close`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3 |
+| `json` | `parse(text) (Value, string)`、`Value`（`kind_name/is_null/as_bool/as_int/as_float/as_string/len/at/get/has/keys/str/push/set`）、构造 `nullv/of_bool/of_int/of_float/of_string/array_of/empty_array/empty_object`、`encode` | 纯 V + `strings.byte_at/from_codepoint`；UTF-8 助手在 `crt/funcs.c` |
 
 约束：
 
@@ -46,6 +47,14 @@
   时间、socket、动态加载、SQLite、安全基线见 [docs/runtime.md](../docs/runtime.md)。
 - `sqlite` 依赖运行时加载：没装库时 `ok()` 为 false 而不是链接失败；
   测试用 `SKIP:` 表达“这台机器没有”，由 `run_c_only_tests.py` 记跳过。
+- `json` 的对象是“键数组 + 值数组”，不是 `map[string]Value`：模块解析器会把递归
+  类型里的 `Value` 限定成 `json.Value`，map 值类型仍写裸 `Value`，两者被判成不同类型；
+  并列数组还顺带保住了键的插入顺序，编码结果因此可复现。对象成员用
+  `get/has/keys/set`，数组用 `len/at/push`；`Value` 是值类型，`push/set` 要 mut 接收者。
+- `json` 暂不做结构体字段映射（没有运行期反射），字段名到键的对应等 `json2` 那批
+  代码生成方案；错误文本同样来自 `vlib/json/messages.v`（走 `msg_*` 常量 + `fill`）。
+- 数字按 `int`/`float` 两类保存，编码时 float 若打印成 `2` 会补 `.0`，保证输出是合法 JSON；
+  嵌套深度上限 64，避免恶意输入打穿栈。
 
 FFI 细节与限制见 [docs/status.md](../docs/status.md) 的“C FFI”和
 [docs/tcc-backend.md](../docs/tcc-backend.md) 的“C FFI 与 `vlib`”。

@@ -2645,3 +2645,33 @@ static void v_sqlite_close(void *h) {
     v_free(d);
 }
 
+/* ------------------------------------------------------------------ utf8 text
+ * One code point in, one owned NUL-terminated block out. Surrogates and values
+ * past U+10FFFF collapse to U+FFFD, so callers never emit broken UTF-8. */
+static char *v_str_from_cp(long long cp) {
+    char *out;
+    if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+    out = (char *)v_alloc(5);
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        out[1] = 0;
+    } else if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        out[2] = 0;
+    } else if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        out[3] = 0;
+    } else {
+        out[0] = (char)(0xF0 | (cp >> 18));
+        out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (cp & 0x3F));
+        out[4] = 0;
+    }
+    return out;
+}
+
+

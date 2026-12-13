@@ -2268,6 +2268,17 @@ fn (mut g G) value_for(ftype string, node vparse.Node) string {
 	return g.expr(node)
 }
 
+fn (mut g G) istr_part(node vparse.Node) string {
+	rendered := g.value_for('string', node)
+	if rendered != g.expr(node) {
+		return rendered
+	}
+	if g.norm(g.type_of(node)) != 'string' {
+		return 'v_to_str(' + rendered + ')'
+	}
+	return rendered
+}
+
 fn (mut g G) field_repr(ftype string, expr string) string {
 	t := g.norm(ftype)
 	if g.sum_known(t) {
@@ -3411,10 +3422,10 @@ fn (mut g G) expr(node vparse.Node) string {
 		if parts.len == 0 {
 			return 'v_str("")'
 		}
-		mut out := g.value_for('string', parts[0])
+		mut out := g.istr_part(parts[0])
 		mut i := 1
 		for i < parts.len {
-			out = 'v_add(' + out + ', ' + g.value_for('string', parts[i]) + ')'
+			out = 'v_add(' + out + ', ' + g.istr_part(parts[i]) + ')'
 			i = i + 1
 		}
 		return out

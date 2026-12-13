@@ -719,7 +719,7 @@ class CGen:
         if kind == "str":
             return f"v_str({self.c_string(str(node[1]))})"
         if kind == "istr":
-            parts = [self.value_for("string", part) for part in node[1]]
+            parts = [self.istr_part(part) for part in node[1]]
             if not parts:
                 return 'v_str("")'
             out = parts[0]
@@ -2070,6 +2070,21 @@ class CGen:
                 # Function values format as their signature, like official V.
                 return f"v_str({self.c_string(fn_type_pretty(parts[0], parts[1]))})"
         return self.expr(node)
+
+    def istr_part(self, node: list) -> str:
+        """One interpolation part, always a string Value.
+
+        A non-string part would otherwise fall through `value_for` unchanged,
+        so `s := '${n}'` would store an int/float Value in a string variable and
+        crash on the first `.len`/`.index`. Wrap everything that is not
+        statically a string: `v_to_str` is the identity on strings.
+        """
+        rendered = self.value_for("string", node)
+        if rendered != self.expr(node):
+            return rendered
+        if self.norm(self.type_of(node)) == "string":
+            return rendered
+        return f"v_to_str({rendered})"
 
     def call_args(self, param_types: List[Tuple[str, str]], nodes: list,
                   defaults: Optional[Dict[int, list]] = None,

@@ -618,8 +618,13 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 100 并发连接 echo 服务稳定：`tests/c_only/net/tcp_echo100.v`（100 客户端 × 1 往返，`ok=100 handled=100`）
 - [x] 通过 FFI 调用 SQLite 打开/查询/关闭：`vlib/sqlite`（`open_lib`/`exec`/`query_int`/`query_text`/`close`），用例 `tests/c_only/ffi/sqlite_basic.v`（库缺失时打印 `SKIP:`，由 `run_c_only_tests.py` 记跳过）
 
-### v0.5.0 — 数据、网络与标准库（P4）
+### v0.5.0 — 数据、网络与标准库（P4，进行中）
 
+- [x] `json` 值树 + 解析 + 编码（P4-1，2026-12-13）：`vlib/json` 的 `parse`/`encode`、
+  `Value`（`get/has/keys/len/at/push/set`）与构造器；对象用“键数组 + 值数组”保住插入顺序，
+  数字区分 int/float，`\uXXXX` 含代理对，深度上限 64，错误文案进 `vlib/json/messages.v`。
+  用例 `tests/c_only/json/json_basic.v`（27 行输出）。顺带修掉两个编译器缺陷：单段插值
+  `'${f}'` 不转字符串（`vtcc.py`/`selfhost/codegen.v` 同步）、多返回值调用实参被误报未使用
 - [ ] `json2`：结构体双向映射、编译期字段、错误定位
 - [ ] `net`：TCP/UDP、连接池、超时、取消
 - [ ] `net.http` 客户端/服务端：header、cookie、chunked、超时

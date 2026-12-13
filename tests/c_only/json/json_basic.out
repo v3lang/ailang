@@ -1,0 +1,27 @@
+err=[]
+kind=object len=6
+name=vlang ver=0.5
+ok=true n=42
+has_meta=true has_zzz=false
+tags=3 first=a last=c
+arch=x64
+nulls=true
+int_kind=number float_kind=number
+{"name":"vlang","ver":0.5,"ok":true,"n":42,"tags":["a","b","c"],"meta":{"arch":"x64","nulls":null}}
+{"name":"vlang","ver":0.5,"ok":true,"n":42,"tags":["a","b","c"],"meta":{"arch":"x64","nulls":null}}
+{"t":"x","a":[1,2.5,null],"b":false}
+order=t,a
+2.0
+-0.5
+-7
+{"q":"a\"b","bs":"c\\d","nl":"e\nf","two":"é","three":"中"}
+err2=[] same=true nl=true
+bs=true two=true three=true
+err3=[] uni="Aé中😀" len=12
+expected a string key at 1
+expected ] at 4
+trailing character `2` at 2
+unterminated string from 0 at 4
+expected true at 0
+trailing character `x` at 2
+nesting deeper than 64 levels at 64

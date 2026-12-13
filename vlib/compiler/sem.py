@@ -1166,6 +1166,11 @@ class Analyzer:
             parts = self.multi_call_types(expr)
             if parts is None:
                 raise ValueError(_msg("msg_mret_context"))
+            # Type-check the arguments too: a name used only inside a
+            # multi-return call used to stay `unused` and draw a warning.
+            for arg in expr[2]:
+                if isinstance(arg, tuple) and arg and arg[0] != "spread":
+                    self.expr_type(arg)
             if len(names) != len(parts):
                 raise ValueError(_msg("msg_mret_arity", count=str(len(parts)),
                                       names=str(len(names))))

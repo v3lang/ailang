@@ -1,5 +1,25 @@
 module strings
 
+import runtime
+
+fn C.v_str_from_cp(cp i64) string
+
+// byte_at returns the unsigned byte at `i`, or -1 when the index is outside
+// the string. `s[i]` yields a one-character string; parsing code that needs a
+// character code uses this instead.
+pub fn byte_at(s string, i int) int {
+	if i < 0 || i >= s.len {
+		return -1
+	}
+	return runtime.load_u8(runtime.str_ptr(s), i)
+}
+
+// from_codepoint encodes one Unicode scalar value as UTF-8. Surrogates and
+// values past U+10FFFF become U+FFFD.
+pub fn from_codepoint(cp int) string {
+	return C.v_str_from_cp(i64(cp))
+}
+
 pub fn repeat(s string, n int) string {
 	mut out := ''
 	for i := 0; i < n; i++ {
