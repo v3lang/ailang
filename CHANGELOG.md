@@ -142,14 +142,37 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `hello` 22,016 / `fib` 25,088 全绿；`tests/` 下 374 个 `.v`，总回归 614 项。
   自举产物 `bin/vlang.exe` 4,308,992 字节。
 
+- **修复：插值/实参的求值顺序不再是未定义行为**（2026-12-14）。多层插值原先展开成
+  `v_add(v_add(v_str("a="), f()), g())`，C 不规定实参求值顺序：TCC 从左到右、
+  GCC（x86-64，`-O0` 亦然）从右到左，于是 `'e1=${fs.parse(x)} ${fs.error()}'` 在 GCC 下
+  先读 `error()`、再解析，读到旧值。现在 `vtcc.py` 的 `CGen` 增加 `seq_id`/`no_hoist`
+  与 `istr_pure`/`hoist`：有副作用的操作数一律落成 `Value v_seq_N = ...;` 语句，
+  按源码顺序插在表达式生成处；纯操作数（字面量、变量、字段读取）保持内联，不长胖。
+  覆盖面：多段插值的每个 part、二元运算两侧、定参与变参实参、`args_for`/`call_values`。
+  两处例外值得记住：`&&`/`||` 的右操作数保持内联（提前求值会破短路语义，用 `no_hoist`
+  计数保护）；`arr << f()` 的右操作数交给 `value_for` 打包，若同时 hoist 会调两次。
+  `selfhost/codegen.v` 逐字镜像（含 `G` 新增 `seq_id`/`no_hoist`、自由函数 `istr_pure`、
+  方法 `hoist_expr`，以及 `method_args`、struct 的 `push`、函数字段调用、接口方法调用
+  四处实参循环），`run_cgen_diff_tests.py` 202 项逐字节相同。
+  验证：`--cc gcc` 的 C-only 从 298/302 变为 **300 通过、2 跳过、0 失败**，与 TCC 完全对齐；
+  新用例 `tests/c_only/control_flow/eval_order.v` 用记录调用轨迹的方式钉住左到右顺序
+  （TCC 与 GCC 输出逐字相同）。
+- **修复：`arr << f()` 实参被求值两次**（同上）：`v_arr_pushv` 的值走 `value_for`，
+  早先的 hoist 版本又在前面算了一遍 `expr`。现在数组 push 分支先判类型再决定是否 hoist；
+  这个坑让自举件自身编译出错（`bin/vlang` 编任何输入都报 `parse error`），
+  是本次回归里最贵的一次定位。
+- **修复：`f(x)` 里方法值/泛型调用的实参重复生成**：`call()` 早先会为 `lookup_fn_method`
+  与泛型分支先算一遍 `expr`，分支内再用 `args_for` 算一遍；lambda thunk 与 hoist 临时变量
+  因此各被发一次。现在这两类名字直接跳过预求值。
+- **回归**：C-only 304 项检查（302 通过、2 跳过、0 失败，TCC 与 GCC 同结果）、词法器差分
+  430/430、AST 差分 405+25、C 生成差分 202/202、自举 F4/F5 202+2 且三段 C 不动点、安全基线
+  6/6、自举驱动契约 19/19、模块 83/83、conformance 19/19、IR 7/7、缓存 21/21、版本 4/4、
+  模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600（hoist 临时变量带来的 512 字节已更新
+  基线）全绿；`tests/` 下 379 个 `.v`，总回归 624 项。自举产物 `bin/vlang.exe`
+  4,489,728 字节（+180 KB，同样来自临时变量）。
+
 ### Known issues
 
-- **插值里的副作用表达式受 C 求值顺序支配**（2026-12-14 发现，未修）：多段插值被生成成
-  `v_add(v_add(v_str("a="), f()), g())` 这样的嵌套调用，C 不规定实参求值顺序——TCC 从左到右、
-  GCC（x86-64，含 `-O0`）从右到左。于是 `'e1=${fs.parse(x)} ${fs.error()}'` 在 GCC 下先调
-  `error()` 再调 `parse()`，读到的是旧值：`--cc gcc` 跑 C-only 时 `flag_parse.v` 的
-  7 条错误文案与 `--` 之后的 `args` 因此变空（298/302，TCC 全绿）。修法要把多段插值拆成
-  顺序临时变量（`vtcc.py` 与 `selfhost/codegen.v` 同步）。
 - 已知偶发：`run_lexer_diff_tests.py` / `run_ast_diff_tests.py` 偶尔报 1–3 个
   `V: <missing>`（每次文件不同、重跑即绿），属内存压力下的环境抖动。
 

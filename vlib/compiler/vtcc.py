@@ -130,6 +130,8 @@ class CGen:
         self.fn_methods: List[Dict[str, Tuple[str, str]]] = [{}]
         self.loop_stack: List[Tuple[str, str]] = []
         self.uid = 0
+        self.seq_id = 0
+        self.no_hoist = 0
         self.label_id = 0
         self.current_ret = ""
         self.current_str_type = ""
@@ -719,11 +721,17 @@ class CGen:
         if kind == "str":
             return f"v_str({self.c_string(str(node[1]))})"
         if kind == "istr":
-            parts = [self.istr_part(part) for part in node[1]]
+            parts = node[1]
             if not parts:
                 return 'v_str("")'
-            out = parts[0]
-            for part in parts[1:]:
+            rendered: List[str] = []
+            for part in parts:
+                text = self.istr_part(part)
+                if len(parts) > 1:
+                    text = self.hoist(text, part, "istr")
+                rendered.append(text)
+            out = rendered[0]
+            for part in rendered[1:]:
                 out = f"v_add({out}, {part})"
             return out
         if kind == "float":
@@ -817,12 +825,20 @@ class CGen:
                     other = node[3] if node[2][0] == "none" else node[2]
                     checker = "v_opt_is_none" if op == "==" else "v_opt_is_some"
                     return f"{checker}({self.expr(other)})"
-            left = self.expr(node[2])
-            right = self.expr(node[3])
+            left = self.hoist(self.expr(node[2]), node[2], "bin")
             if op == "<<":
+                # The pushed value goes through value_for, so pinning it here
+                # as well would evaluate it twice.
                 elem = array_elem_type(self.type_of(node[2]))
                 if elem:
                     return f"v_arr_pushv({left}, {self.value_for(elem, node[3])})"
+            guarded = op in ("&&", "||")
+            if guarded:
+                self.no_hoist += 1
+            right = self.hoist(self.expr(node[3]), node[3], "bin")
+            if guarded:
+                self.no_hoist -= 1
+            if op == "<<":
                 return f"v_shl({left}, {right})"
             if op == ">>":
                 return f"v_shr({left}, {right})"
@@ -1236,7 +1252,12 @@ class CGen:
         # Plain calls rebuild their arguments through call_args(); evaluating
         # here as well would emit lambda thunks twice.
         plain = name in self.funcs and name not in self.generics
-        args = [] if name in lazy or adjusted or plain else [self.expr(a) for a in node[2]]
+        # Method values and generic calls rebuild their arguments through
+        # args_for(); building them here too would emit each hoisted operand and
+        # every lambda thunk twice.
+        rebuilt = self.lookup_fn_method(name) is not None or name in self.generics
+        args = [] if (name in lazy or adjusted or plain or rebuilt
+                      ) else [self.expr(a) for a in node[2]]
         # Builtins whose parameters are static `string` targets format structs
         # through the same explicit-or-auto `.str()` selection.
         string_arity = {"read_file": 1, "write_file": 2, "append_file": 2}.get(name, 0)
@@ -2086,6 +2107,42 @@ class CGen:
             return rendered
         return f"v_to_str({rendered})"
 
+    def istr_pure(self, node: list) -> bool:
+        """True when a subexpression cannot call anything.
+
+        Only effectful operands need pinning: where a literal or a variable
+        read lands in the C expression makes no observable difference, so
+        keeping it inline avoids a temporary per part.
+        """
+        tag = node[0] if node else ""
+        if tag in ("str", "int", "bool", "float", "var", "enumval", "zero",
+                   "fnzero", "none", "voidzero", "zeroopt", "zeroiface"):
+            return True
+        if tag in ("field", "len"):
+            return self.istr_pure(node[1])
+        return False
+
+    def hoist(self, text: str, node: list, kind: str = "") -> str:
+        """Pin an effectful operand into a statement of its own.
+
+        C leaves the evaluation order of function arguments unspecified, so
+        `v_add(f(), g())` may well call g() first (TinyCC goes left to right,
+        GCC right to left).  Emitting `Value v_seq_1 = f();` before the
+        enclosing statement fixes the source order, because the emitter
+        appends lines where the expression is generated.  `kind` only labels
+        the call site ("istr", "bin", "args", "elem", "values") for readers.
+
+        The guard `no_hoist` covers the one position where an extra statement
+        would change meaning: the right-hand side of `&&`/`||` is only
+        evaluated when the left side allows it, so it stays inline.
+        """
+        if self.no_hoist or self.istr_pure(node):
+            return text
+        self.seq_id += 1
+        temp = f"v_seq_{self.seq_id}"
+        self.emit(f"Value {temp} = {text};")
+        return temp
+
     def call_args(self, param_types: List[Tuple[str, str]], nodes: list,
                   defaults: Optional[Dict[int, list]] = None,
                   variadic: bool = False) -> List[str]:
@@ -2106,7 +2163,8 @@ class CGen:
         args: List[str] = []
         for index in range(fixed):
             if index < len(nodes):
-                args.append(self.value_for(params[index], nodes[index]))
+                args.append(self.hoist(self.value_for(params[index], nodes[index]),
+                                       nodes[index], "args"))
             else:
                 expr = defaults.get(index)
                 args.append(self.value_for(params[index], expr) if expr is not None
@@ -2118,7 +2176,8 @@ class CGen:
                 args.append(self.expr(spread))
             else:
                 extra = nodes[fixed:]
-                elems = [self.value_for(elem, node) for node in extra]
+                elems = [self.hoist(self.value_for(elem, node), node, "elem")
+                         for node in extra]
                 if elems:
                     args.append(f"v_arr_pack({len(elems)}, "
                                 f"(Value[{len(elems)}]){{{', '.join(elems)}}})")
@@ -2128,7 +2187,8 @@ class CGen:
 
     def args_for(self, param_types: List[Tuple[str, str]], nodes: list) -> List[str]:
         return [
-            self.value_for(param_types[i][1] if i < len(param_types) else "", node)
+            self.hoist(self.value_for(param_types[i][1] if i < len(param_types) else "", node),
+                       node, "args")
             for i, node in enumerate(nodes)
         ]
 
@@ -2141,7 +2201,7 @@ class CGen:
 
     def call_values(self, param_types: List[str], nodes: list) -> List[str]:
         """Emit call arguments for a signature known only as a type list."""
-        return [self.value_for(ptype, arg)
+        return [self.hoist(self.value_for(ptype, arg), arg, "values")
                 for ptype, arg in zip(param_types, nodes)]
 
     def string_arg(self, node: list) -> str:

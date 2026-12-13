@@ -35,6 +35,8 @@ mut:
 	out        []string
 	indent     int
 	uid        int
+	seq_id     int
+	no_hoist   int
 	label_id   int
 	includes   []string
 	funcs      []vparse.FnDecl
@@ -2046,7 +2048,7 @@ fn (mut g G) method_args(m vparse.MethodDecl, nodes []vparse.Node) []string {
 	mut i := 0
 	for i < fixed {
 		if i < nodes.len {
-			args << g.value_for(params[i], nodes[i])
+			args << g.hoist_expr(g.value_for(params[i], nodes[i]), nodes[i])
 		} else {
 			mut dv := -1
 			mut k := 0
@@ -2069,7 +2071,7 @@ fn (mut g G) method_args(m vparse.MethodDecl, nodes []vparse.Node) []string {
 		mut elems := []string{}
 		mut j := fixed
 		for j < nodes.len {
-			elems << g.value_for(elem, nodes[j])
+			elems << g.hoist_expr(g.value_for(elem, nodes[j]), nodes[j])
 			j = j + 1
 		}
 		if elems.len > 0 {
@@ -2117,7 +2119,7 @@ fn (mut g G) method_call(node vparse.Node) string {
 			if k < want.ptypes.len {
 				wt = want.ptypes[k]
 			}
-			vals << g.value_for(wt, args_nodes[k])
+			vals << g.hoist_expr(g.value_for(wt, args_nodes[k]), args_nodes[k])
 			k = k + 1
 		}
 		return g.iface_c_name(rtype, name) + '(' + vparse.join_str(vals, ', ') + ')'
@@ -2200,7 +2202,7 @@ fn (mut g G) method_call(node vparse.Node) string {
 				if k < fparams.len {
 					want = fparams[k]
 				}
-				vals << g.value_for(want, args_nodes[k])
+				vals << g.hoist_expr(g.value_for(want, args_nodes[k]), args_nodes[k])
 				k = k + 1
 			}
 			mut fptr := '(Value *)0'
@@ -2266,6 +2268,46 @@ fn (mut g G) value_for(ftype string, node vparse.Node) string {
 		}
 	}
 	return g.expr(node)
+}
+
+// True when a subexpression cannot call anything, so where it lands inside a
+// C expression makes no observable difference.
+fn istr_pure(node vparse.Node) bool {
+	tag := node.tag
+	if tag == 'str' || tag == 'int' || tag == 'bool' || tag == 'float' {
+		return true
+	}
+	if tag == 'var' || tag == 'enumval' || tag == 'zero' || tag == 'fnzero' {
+		return true
+	}
+	if tag == 'none' || tag == 'voidzero' || tag == 'zeroopt' || tag == 'zeroiface' {
+		return true
+	}
+	if tag == 'field' || tag == 'len' {
+		return istr_pure(node.kids[0])
+	}
+	return false
+}
+
+// Pin an effectful operand into a statement of its own.
+//
+// C leaves the evaluation order of function arguments unspecified, so
+// `v_add(f(), g())` may well call g() first (TinyCC goes left to right, GCC
+// right to left).  Emitting `Value v_seq_1 = f();` before the enclosing
+// statement fixes the source order, because the emitter appends lines where
+// the expression is generated.
+//
+// The guard `no_hoist` covers the one position where an extra statement would
+// change meaning: the right-hand side of `&&`/`||` is only evaluated when the
+// left side allows it, so it stays inline.
+fn (mut g G) hoist_expr(text string, node vparse.Node) string {
+	if g.no_hoist > 0 || istr_pure(node) {
+		return text
+	}
+	g.seq_id = g.seq_id + 1
+	temp := 'v_seq_' + str(g.seq_id)
+	g.emit('Value ' + temp + ' = ' + text + ';')
+	return temp
 }
 
 fn (mut g G) istr_part(node vparse.Node) string {
@@ -3300,7 +3342,12 @@ fn (mut g G) expr(node vparse.Node) string {
 			if !m.mutable && !m.pointer {
 				recv = 'v_copy_' + str(sid) + '(' + recv + ')'
 			}
-			return g.c_method(m) + '(' + recv + ', ' + g.expr(node.kids[1]) + ')'
+			mut want := ''
+			if m.ptypes.len > 0 {
+				want = g.norm(m.ptypes[0])
+			}
+			pval := g.hoist_expr(g.value_for(want, node.kids[1]), node.kids[1])
+			return g.c_method(m) + '(' + recv + ', ' + pval + ')'
 		}
 		elem := g.array_elem(bt)
 		return 'v_arr_pushv(' + g.expr(node.kids[0]) + ', ' + g.value_for(elem, node.kids[1]) + ')'
@@ -3422,11 +3469,21 @@ fn (mut g G) expr(node vparse.Node) string {
 		if parts.len == 0 {
 			return 'v_str("")'
 		}
-		mut out := g.istr_part(parts[0])
-		mut i := 1
+		mut rendered := []string{}
+		mut i := 0
 		for i < parts.len {
-			out = 'v_add(' + out + ', ' + g.istr_part(parts[i]) + ')'
+			mut text := g.istr_part(parts[i])
+			if parts.len > 1 {
+				text = g.hoist_expr(text, parts[i])
+			}
+			rendered << text
 			i = i + 1
+		}
+		mut out := rendered[0]
+		mut j := 1
+		for j < rendered.len {
+			out = 'v_add(' + out + ', ' + rendered[j] + ')'
+			j = j + 1
 		}
 		return out
 	}
@@ -3466,13 +3523,24 @@ fn (mut g G) bin_expr(node vparse.Node) string {
 			return checker + '(' + g.expr(other) + ')'
 		}
 	}
-	left := g.expr(node.kids[1])
-	right := g.expr(node.kids[2])
+	left := g.hoist_expr(g.expr(node.kids[1]), node.kids[1])
 	if op == '<<' {
+		// The pushed value goes through value_for, so pinning it here as well
+		// would evaluate it twice.
 		elem := g.array_elem(g.type_of(node.kids[1]))
 		if elem != '' {
 			return 'v_arr_pushv(' + left + ', ' + g.value_for(elem, node.kids[2]) + ')'
 		}
+	}
+	guarded := op == '&&' || op == '||'
+	if guarded {
+		g.no_hoist = g.no_hoist + 1
+	}
+	right := g.hoist_expr(g.expr(node.kids[2]), node.kids[2])
+	if guarded {
+		g.no_hoist = g.no_hoist - 1
+	}
+	if op == '<<' {
 		return 'v_shl(' + left + ', ' + right + ')'
 	}
 	if op == '>>' {
@@ -3651,7 +3719,7 @@ fn (mut g G) call_args(decl vparse.FnDecl, nodes []vparse.Node) []string {
 	mut i := 0
 	for i < fixed {
 		if i < items.len {
-			args << g.value_for(params[i], items[i])
+			args << g.hoist_expr(g.value_for(params[i], items[i]), items[i])
 		} else {
 			mut dv := -1
 			mut k := 0
@@ -3678,7 +3746,7 @@ fn (mut g G) call_args(decl vparse.FnDecl, nodes []vparse.Node) []string {
 			mut elems := []string{}
 			mut j := fixed
 			for j < items.len {
-				elems << g.value_for(elem, items[j])
+				elems << g.hoist_expr(g.value_for(elem, items[j]), items[j])
 				j = j + 1
 			}
 			if elems.len > 0 {
