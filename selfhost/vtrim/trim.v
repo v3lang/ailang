@@ -204,6 +204,11 @@ fn idents(text string) []string {
 }
 
 // trim 返回只含 `program` 可达 helper 的运行时源码，以及保留的函数块个数。
+//
+// 闭包用「下标游标」而不是「取尾元素再切片弹出」：本项目运行时的数组切片是
+// 深拷贝（`v_slice` 逐元素复制），`queue = queue[..queue.len - 1]` 在 7 万项的
+// 队列上就是平方级分配（实测 23 GB 峰值直接被 OOM 打死，见 roadmap 的自举
+// 内存条目）。下标游标只往前走，队列只增长不复制。
 pub fn trim(source string, program string) (string, int) {
 	chunks := split_definitions(source)
 	mut bodies := map[string]string{}
@@ -219,9 +224,15 @@ pub fn trim(source string, program string) (string, int) {
 			bodies[ch.name] = ch.text
 		}
 	}
+	// 入队即去重：同一标识符在 program/非函数块里出现几万次，重复入队只会让
+	// 队列和被裁掉的判断都白白变长。
+	mut queued := map[string]bool{}
 	for r in roots {
 		if r in bodies {
-			queue << r
+			if !(r in queued) {
+				queued[r] = true
+				queue << r
+			}
 		}
 	}
 	// 根集合按行扫描：整段 program 一次 idents 会退化成平方级（见 split_lines
@@ -229,22 +240,28 @@ pub fn trim(source string, program string) (string, int) {
 	for line in split_lines(program) {
 		for id in idents(line) {
 			if id in bodies {
-				queue << id
+				if !(id in queued) {
+					queued[id] = true
+					queue << id
+				}
 			}
 		}
 	}
 	mut kept := map[string]bool{}
-	for queue.len > 0 {
-		name := queue[queue.len - 1]
-		queue = queue[..queue.len - 1]
-		if name in kept {
-			continue
-		}
-		kept[name] = true
-		for id in idents(bodies[name]) {
-			if id in bodies {
-				if !(id in kept) {
-					queue << id
+	mut ci := 0
+	for ci < queue.len {
+		name := queue[ci]
+		ci = ci + 1
+		if !(name in kept) {
+			kept[name] = true
+			for id in idents(bodies[name]) {
+				if id in bodies {
+					if !(id in kept) {
+						if !(id in queued) {
+							queued[id] = true
+							queue << id
+						}
+					}
 				}
 			}
 		}

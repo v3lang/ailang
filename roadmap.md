@@ -688,8 +688,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - HTTP 客户端访问 HTTPS；服务端 JSON API/静态文件/gzip
 
 另有两项已知限制，随 v0.5.0 一起记录但不阻塞发布：`chan_ring` 在套件内偶发 120 s 超时
-（单跑不复现），64 位自举 `selfhost/codegen.v` 峰值约 3.7 GB（4 GB 机器 OOM，v0.4.0 基线
-同样如此），后者由 P5 的 GC v1 解决。
+（单跑不复现），64 位自举 `selfhost/codegen.v` 峰值内存过高（v0.5.0 约 3.7 GB，S2 接入
+完整语义检查后为 7.2 GB，4 GB 机器 OOM；vtrim 曾因数组切片深拷贝多烧 16 GB，已修），
+后者由 P5 的 GC v1 解决。
 
 ### 未发布增量：C 种子起步，构建链摆脱 Python（2026-12-14）
 
@@ -722,10 +723,23 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 种子随之重生成（3,592,559 字节，SHA-256 `318D2DFE090A…`），不动点复验通过；
   `bin/vlang` 由 4,496,896 涨到 5,254,144 字节
 - [x] `tests/run_selfhost_compile_tests.py` 增加三项语义用例（19 → 24 项）
-- [ ] S2（下一步）：补齐 90 个欠检项——泛型参数、sum type 构造与 match 收窄/穷尽、
-  闭包捕获、函数值调用、const 表达式、default 参数引用、defer 嵌套、enum 运算与方法；
-  位置信息要先给 AST 加 span 模型
-- [ ] 第三步：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
+- [ ] 位置信息要先给 AST 加 span 模型（S2 已完成欠检补齐，见下一节）
+
+### 未发布增量：第二步 S2，语义检查追平 Python（2026-12-15）
+
+- [x] `selfhost/vsem` 补齐 S1 欠检的 90 项：类型相容/和类型转换、`match` 重复模式与
+  enum/sum 穷尽、泛型函数与泛型结构体字面量的形参绑定、闭包捕获、函数值调用、
+  `const` 表达式、default 参数、`defer` 嵌套与作用域、enum 运算与 `str`、
+  interface 实现、多返回值、容器/方法可变性、`$if T is` 上下文、`voidptr`/unsafe、
+  `C.*` 参数类型白名单，以及跨模块 pub/private 字段与方法、跨文件类型限定
+- [x] 差分门禁结果：331 个语料 **accept=213 / reject=116 / unsupported=0 /
+  mismatch=2 / skipped=95，误拒 0**；2 条 mismatch 都是「同样拒绝、文案优先级不同」
+  （AST dump 的 `fns` 按名字排序，Python 按声明序检查）
+- [x] `tests/run_selfhost_compile_tests.py` 24 项全过；`hello`/`fib` 体积门禁 +0.0%
+- [x] 修 `selfhost/vtrim` 的平方级队列弹出（数组切片深拷贝导致 23 GB 峰值），
+  种子重生成 5,060,904 字节 / SHA-256 `0AE808E54009…`，免 Python 链三步全绿
+- [x] 运行时 `v_map_new_t`：空类型化 map 字面量的默认值标签不再退化成 int
+- [ ] 下一步（第三步）：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

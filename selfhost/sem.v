@@ -30,7 +30,7 @@ fn main() {
 		eprintln('sem: parse error: ' + p.errtxt)
 		exit(3)
 	}
-	msg, unsup := vsem.check(vparse.dump_program(p))
+	msg, unsup := vsem.check(vparse.dump_program(p), args[1])
 	if unsup != '' {
 		eprintln('sem: unsupported ' + unsup)
 		exit(4)

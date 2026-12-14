@@ -809,6 +809,9 @@ class CGen:
             for key, value in pairs:
                 items.append(self.value_for(key_type, key))
                 items.append(self.value_for(value_type, value))
+            if not items:
+                # 空 map 无插入，无法从值推断默认零值标签，创建时显式给出。
+                return f"v_map_new_t({self.field_tag(value_type)})"
             return f"v_map_make({len(pairs)}{', ' if items else ''}{', '.join(items)})"
         if kind == "slice":
             return f"v_slice({self.expr(node[1])}, {self.expr(node[2])}, {self.expr(node[3])})"

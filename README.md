@@ -83,8 +83,11 @@ pwsh -NoProfile -File build_selfhost.ps1 -Check
 种子逐字节比较，所以种子一旦过期（改了 `selfhost/` 却没重生成）立刻显形。CI 同样会
 用 `vtcc.py --no-opt` 复算一次做防漂移校验。
 
-种子只解决“播种”：`selfhost/` 还没有 `sem.py` 的对应物，语义检查目前只在 Python 侧，
-要完全摆脱 Python 还需把 `sem.py` 移植成 `selfhost/vsem`。边界与重生成办法见
+种子也带着检查器：`selfhost/vsem`（`sem.py` 的 V 移植）已经接进 `selfhost/codegen.v`，
+所以自举件对 `x int = 'abc'`、未知函数、私有字段、泛型实参不匹配等自己就能报
+`vc: error: sem: ...` 并以 2 退出。`make test-sem` 把它和 `sem.py` 在语料上对拍
+（331 个文件：213 accept / 116 reject / 0 unsupported / 2 条「同样拒绝、文案优先级
+不同」/ 95 skipped，误拒为 0）。边界、缺点与重生成办法见
 [`bootstrap/README.md`](bootstrap/README.md)。
 
 ## 工具链准备（新机器）

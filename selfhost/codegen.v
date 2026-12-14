@@ -3321,7 +3321,8 @@ fn (mut g G) expr(node vparse.Node) string {
 		pairs := node.kids[1].kids
 		kt, vt, ok := vparse.split_map_type(ptype)
 		if pairs.len == 0 {
-			return 'v_map_make(0)'
+			// 空 map 无插入，默认零值标签只能在此显式给出。
+			return 'v_map_new_t(' + str(g.field_tag(vt)) + ')'
 		}
 		mut items := []string{}
 		for pair in pairs {
@@ -4596,7 +4597,7 @@ fn compile_to_c(src_path string, out_path string) int {
 	// 语义检查（自举第二步）：口径与 Python 侧 `sem.py` 一致；检查器覆盖不到的
 	// 构造返回 unsupported，此时按“不检查”继续生成，绝不因为缺口拒掉合法程序。
 	tree := vparse.dump_program(p)
-	diag, unsup := vsem.check(tree)
+	diag, unsup := vsem.check(tree, src_path)
 	if unsup == '' && diag != '' {
 		eprintln(src_path + ': vc: error: ' + diag)
 		return 2

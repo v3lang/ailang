@@ -49,6 +49,38 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `bin/vlang` 由 4,496,896 涨到 5,254,144 字节；`make test-compile` 增加三项语义用例
   （19 → 24 项）。
 
+- **`selfhost/vsem`：语义检查追平 Python 侧（第二步 S2，2026-12-15）**：
+  S1 基线里 90 条「参照拒绝、自举件放行」的欠检全部补齐：`compatible`/`unalias`/
+  `sum_cast` 类型相容与和类型转换、`match` 模式（重复模式、`else` 位置、enum/sum 穷尽）、
+  泛型函数与泛型结构体字面量的形参绑定（`Pair[int]{...}` 逐字段按 `subst_type` 复核）、
+  闭包按值捕获与函数值调用、`const` 表达式、default 参数、`defer` 嵌套与作用域、
+  enum 运算与 `str`、interface 实现、多返回值（`a, b := f()`）、容器与方法的可变性、
+  `$if T is` 只能出现在泛型函数里、`voidptr()` 与 unsafe 上下文、`C.*` 参数类型白名单，
+  以及跨模块可见性（`import` 模块的 pub 字段/pub 方法、私有字段与私有方法拒绝、
+  跨文件类型限定 `mod.Name`、嵌入字段提升到真正持有者）。
+  差分门禁 `tests/run_sem_diff_tests.py` 现在 331 个语料
+  **accept=213 / reject=116 / unsupported=0 / mismatch=2 / skipped=95，误拒仍为 0**；
+  剩下 2 条是「同样拒绝、但报的是另一个错误」——`vparse` 的 AST dump 把 `fns` 按名字
+  排序输出，Python 按声明序检查，两个错误都合法，只是谁先命中不同，已在
+  `tests/run_sem_diff_tests.py` 的输出里单列。`tests/run_selfhost_compile_tests.py`
+  24 项全过。
+
+### Fixed
+
+- **自举件 23 GB 内存回归（2026-12-15）**：`selfhost/vtrim` 的闭包用
+  `queue = queue[..queue.len - 1]` 弹队列，而本项目运行时的数组切片是深拷贝
+  （`v_slice` 逐元素复制），在 7 万项的队列上就是平方级分配——编译 `selfhost/codegen.v`
+  峰值 24 GB 直接被 `VMSG_OOM` 打死，种子链整条断掉。改成下标游标 + 入队去重后
+  峰值回落到 7.2 GB（S1 时约 3.7 GB，涨的是检查器本身），`build_selfhost.ps1` 三步
+  全绿：种子重生成 **5,060,904 字节 / SHA-256 `0AE808E54009…`**，stage1 与 stage2
+  重算的 C 与种子逐字节相同，`bin/vlang` 由 5,254,144 涨到 7,293,952 字节，
+  `hello`/`fib` 体积门禁仍是 22,016 / 25,600（+0.0%）。
+- **空类型化 map 字面量的默认值标签（2026-12-15）**：`map[string]string{}` 之前的
+  `default_tag` 是 0（int），取不存在的键会拿到 int 0 而不是空串，`strings.split`
+  这类入参当场段错误（自举件在 `x int = 'a'`、map 字面量等用例上 `-1073741819`）。
+  运行时新增 `v_map_new_t(long long tag)`，Python 侧 `vtcc.py` 与自举件都按字段类型
+  生成 tag。
+
 ## [0.5.0] - 2026-12-14
 
 P4 收口版本：数据（JSON 值树）、网络（TCP/UDP/HTTP 客户端与服务端）、标准库的

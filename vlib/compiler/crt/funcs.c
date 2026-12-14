@@ -686,6 +686,7 @@ static Value (*g_enum_str)(long long eid, Value v);
 
 static Value v_to_str(Value v);
 static Value v_zero(long long tag);
+static Value v_map_new_t(long long tag);
 
 typedef struct MapKeyItem {
     MapEntry *entry;
@@ -898,6 +899,7 @@ static Value v_cast(Value v, long long tag) {
 }
 
 static Value v_zero(long long tag);
+static Value v_map_new_t(long long tag);
 
 /* Sum types keep the tag of the member they currently hold, so `as` only has
    to verify that tag before handing the value to the caller. */
@@ -1140,6 +1142,12 @@ static Value v_map_new(void) {
     return v_obj(4, m);
 }
 
+// 空 map 没有插入可推断零值类型，由生成器在创建处显式给出 default_tag。
+static Value v_map_new_t(long long tag) {
+    Value m = v_map_new();
+    if (m.u.p) ((Map *)m.u.p)->default_tag = tag;
+    return m;
+}
 static long long v_map_find(Map *m, Value key, unsigned long long h) {
     long long mask, i;
     if (!m || m->cap == 0) return -1;
