@@ -36,10 +36,9 @@ def find_cc() -> str:
     cc = os.environ.get("TCC")
     if cc and Path(cc).exists():
         return cc
-    if sys.platform == "win32":
-        local = ROOT / "third" / "tcc" / "tcc.exe"
-        if local.exists():
-            return str(local)
+    local = ROOT / "third" / "tcc" / ("tcc.exe" if sys.platform == "win32" else "tcc")
+    if local.exists():
+        return str(local)
     if cc:
         return cc
     return "tcc"

@@ -1,0 +1,10 @@
+records=1000 bytes=114281
+parsed=1000
+id_sum=499500
+odd=500 tags=2000
+mismatches=0
+[0] {"id":0,"name":"user-0-\"quoted\"","score":0.0,"tags":["ta","na"],"meta":{"odd":false,"bucket":0},"note":null}
+[999] {"id":999,"name":"user-999-\"quoted\"","score":2.5,"tags":["te","na"],"meta":{"odd":true,"bucket":9},"note":null}
+reencode_same_len=true
+empty=[]
+single={"id":7,"name":"user-7-\"quoted\"","score":0.0,"tags":["tc","nb"],"meta":{"odd":true,"bucket":7},"note":null}

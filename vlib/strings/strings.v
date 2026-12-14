@@ -29,14 +29,26 @@ pub fn repeat(s string, n int) string {
 }
 
 pub fn join(items []string, sep string) string {
-	mut out := ''
-	for i, item in items {
-		if i > 0 {
-			out = out + sep
-		}
-		out = out + item
+	if items.len == 0 {
+		return ''
 	}
-	return out
+	if items.len == 1 {
+		return items[0]
+	}
+	return join_range(items, sep, 0, items.len)
+}
+
+// join_range splits the range in half before concatenating, so the total
+// allocated bytes are O(n log n) instead of the O(n^2) of appending item by
+// item. The runtime never frees (no GC yet), so one-by-one accumulation keeps
+// every intermediate string alive: a 114 KB JSON encode ate 3 GB on 64-bit and
+// hit OOM. Recursion depth is only log2(n).
+fn join_range(items []string, sep string, lo int, hi int) string {
+	if hi - lo == 1 {
+		return items[lo]
+	}
+	mid := lo + (hi - lo) / 2
+	return join_range(items, sep, lo, mid) + sep + join_range(items, sep, mid, hi)
 }
 
 pub fn contains(s string, needle string) bool {

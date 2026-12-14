@@ -75,6 +75,32 @@ static void v_assert_fail(const char *msg) {
     exit(2);
 }
 
+/* Panic prints the message and the function the compiler says it came from,
+ * then exits with status 2 (same code as a failed assert). Setting
+ * VLANG_PANIC_TRACE=1 additionally dumps a few raw return addresses; they are
+ * not symbolised, so the default stays quiet and byte-stable for tests. */
+static void v_panic(Value msg, const char *where) {
+    const char *text = msg.u.p ? (const char *)msg.u.p : NULL;
+    fprintf(stderr, "vlang: %s: %s\n", VMSG_PANIC,
+            (text && text[0]) ? text : VMSG_PANIC_EMPTY);
+    if (where && where[0]) {
+        fprintf(stderr, VMSG_PANIC_AT, where);
+    }
+    if (getenv("VLANG_PANIC_TRACE")) {
+#if defined(__GNUC__) && !defined(__TINYC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wframe-address"
+        fprintf(stderr, VMSG_PANIC_FRAME, 0, __builtin_return_address(0));
+        fprintf(stderr, VMSG_PANIC_FRAME, 1, __builtin_return_address(1));
+        fprintf(stderr, VMSG_PANIC_FRAME, 2, __builtin_return_address(2));
+#pragma GCC diagnostic pop
+#else
+        fprintf(stderr, "  (no frame dump: this C compiler cannot read return addresses)\n");
+#endif
+    }
+    exit(2);
+}
+
 /* --------------------------------------------------------------- allocator
  * Every runtime allocation goes through these hooks. The default backend is
  * the host allocator; a compile run can switch to the arena below so a whole
@@ -1709,13 +1735,13 @@ static void v_mutex_free(void *m) {
  * wake-ups are possible (a token left over from a signal issued before the wait
  * started), so callers must re-check their predicate in a loop -- plain condvar
  * hygiene, and the wait-group loop below does exactly that. */
+#if defined(_WIN32)
 typedef struct VCond {
     void *event;
     void *lock;
     long long waiters;
 } VCond;
 
-#if defined(_WIN32)
 static void *v_cond_new(void) {
     VCond *c = (VCond *)v_sync_block(sizeof(VCond));
     c->event = CreateEventW(NULL, 0, 0, NULL);
@@ -2218,6 +2244,10 @@ static long long v_net_tcp_listen(const char *host, long long port, long long ba
     v_free(ip);
     s = socket(2, 1, 0);
     if (V_NET_INVALID(s)) return -2;
+#ifndef _WIN32
+    { int reuse = 1;
+      setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, (int)sizeof(reuse)); }
+#endif
     if (bind(s, (const struct sockaddr *)&a, (int)sizeof(a)) != 0) { V_NET_CLOSE(s); return -3; }
     if (listen(s, (int)backlog) != 0) { V_NET_CLOSE(s); return -4; }
     return (long long)s;
@@ -2360,6 +2390,10 @@ static long long v_net_udp_bind(const char *host, long long port) {
     v_free(ip);
     s = socket(2, 2, 0);
     if (V_NET_INVALID(s)) return -2;
+#ifndef _WIN32
+    { int reuse = 1;
+      setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, (int)sizeof(reuse)); }
+#endif
     if (bind(s, (const struct sockaddr *)&a, (int)sizeof(a)) != 0) { V_NET_CLOSE(s); return -3; }
     u = (VUdp *)v_alloc(sizeof(VUdp));
     memset(u, 0, sizeof(VUdp));

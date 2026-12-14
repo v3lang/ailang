@@ -135,6 +135,9 @@ class CGen:
         self.label_id = 0
         self.current_ret = ""
         self.current_str_type = ""
+        # Name of the function or method whose body is being emitted; `panic`
+        # bakes it into the call so the runtime can say where it blew up.
+        self.current_fn = ""
         self.func_defers: List[list] = []
         self.lambda_defs: List[str] = []
         self.lambda_seq = 0
@@ -618,11 +621,13 @@ class CGen:
         saved_out = self.out
         saved_indent = self.indent
         saved_ret = self.current_ret
+        saved_fn = self.current_fn
         saved_defers = self.func_defers
         saved_loops = self.loop_stack
         saved_vars = dict(self.var_types)
         self.out = []
         self.indent = 1
+        self.current_fn = f"{self.current_fn}:lambda"
         self.current_ret = str(node[3])
         self.func_defers = []
         self.loop_stack = []
@@ -643,6 +648,7 @@ class CGen:
         self.func_defers = saved_defers
         self.loop_stack = saved_loops
         self.var_types = saved_vars
+        self.current_fn = saved_fn
         lines = [f"static Value v_lam_{index}(Value env, Value *args, long long argc) {{",
                  "    (void)argc;"]
         if captures:
@@ -1245,7 +1251,7 @@ class CGen:
             return self.expr(node[2][0])
         # Side-effecting expressions such as `or {}` / `?` emit C statements
         # through self.expr(); never evaluate an argument twice just to discard it.
-        lazy = ("println", "print", "eprintln", "str", "string", "error")
+        lazy = ("println", "print", "eprintln", "str", "string", "error", "panic")
         # Calls that fill defaults or pack a variadic list build their
         # arguments in call_args(); do not evaluate them twice here.
         adjusted = bool(self.func_defaults.get(name)) or bool(self.func_variadic.get(name))
@@ -1310,6 +1316,11 @@ class CGen:
             return f"v_write_file({args[0]}, {args[1]}, 1)"
         if name == "sdump":
             return "v_void()"
+        if name == "panic":
+            if len(node[2]) != 1:
+                self.err(msg("msg_c_str_arg"))
+            return (f"(v_panic({self.value_for('string', node[2][0])}, "
+                    f"\"{self.current_fn or 'unknown'}\"), v_void())")
         fn_method = self.lookup_fn_method(name)
         if fn_method is not None:
             method = self.methods[fn_method]
@@ -1818,8 +1829,10 @@ class CGen:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
         previous_defers = self.func_defers
+        previous_fn = self.current_fn
         saved_vars = dict(self.var_types)
         self.func_defers = []
+        self.current_fn = name
         self.current_ret = self.func_returns.get(name, "")
         self.current_str_type = ""
         self.push_scope()
@@ -1846,13 +1859,16 @@ class CGen:
         self.current_str_type = previous_str
         self.func_defers = previous_defers
         self.var_types = saved_vars
+        self.current_fn = previous_fn
 
     def method_function(self, method: MethodDecl) -> None:
         previous_ret = self.current_ret
         previous_str = self.current_str_type
         previous_defers = self.func_defers
+        previous_fn = self.current_fn
         saved_vars = dict(self.var_types)
         self.func_defers = []
+        self.current_fn = f"{method.struct}.{method.name}"
         self.current_ret = method.ret
         self.current_str_type = (
             method.struct
@@ -1885,6 +1901,7 @@ class CGen:
         self.current_str_type = previous_str
         self.func_defers = previous_defers
         self.var_types = saved_vars
+        self.current_fn = previous_fn
 
     def structs_code(self) -> None:
         # C struct definitions
@@ -2384,7 +2401,14 @@ class CGen:
             self.emit("}")
 
     def program(self) -> str:
-        out = [f"#include {inc}" for inc in self.includes]
+        # POSIX symbols (clock_gettime, getaddrinfo, pthread) need an explicit
+        # request under strict -std=c99, which the test harness uses. These three
+        # lines come before every include, so they also cover FFI headers.
+        out = ["#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)",
+               "#define _POSIX_C_SOURCE 200809L",
+               "#endif",
+               ""]
+        out += [f"#include {inc}" for inc in self.includes]
         out.append('#include "funcs.c"')
         out.append("")
         # Forward declarations

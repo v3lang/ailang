@@ -588,7 +588,8 @@ tests/          回归测试，按类型分组：
                 declarations,control_flow,methods,diagnostics}/、modules/<case>/、ir/、negative/
 examples/       示例按用途分组：basics/、features/、advanced/、compiler/，
                 multi_file/ 是需要多个文件的模块项目（v.mod 项目根）
-docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）
+docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消息目录/翻译）、
+                stdlib.md（标准库公开 API 与示例）
 ```
 
 ## 自举进度
@@ -711,6 +712,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
   Apple Silicon 需 Rosetta 2，原生 arm64/iOS 未支持。
 
 诊断消息目录与国际化见 [docs/i18n.md](docs/i18n.md)。
+标准库各模块的公开 API、语义坑与可跑用例见 [docs/stdlib.md](docs/stdlib.md)。
 
 语法说明见 [docs/v-basic.md](docs/v-basic.md)，实现细节见 [docs/DESIGN.md](docs/DESIGN.md)，
 平台矩阵与验证边界见 [docs/platforms.md](docs/platforms.md)。

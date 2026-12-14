@@ -637,8 +637,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   `recv_from` 先收进 64 KB 暂存再截断，避免 Windows 丢包与 POSIX 截断的语义分叉。
   用例 `tests/c_only/net/udp_roundtrip.v`（25 行输出）
 - [ ] `net` 余项：连接池、取消（`context`）
-- [x] `net.http` 服务端（2026-12-14，gzip 未做）：同模块 `server.v`，`serve(host,port,handler)`
-  + `Server.run`/`serve_one`，handler 是实现 `handle(req) Response` 的结构体（`pub interface Handler`，因为字段不能存 interface/函数值）；
+- [x] `net.http` 服务端（2026-12-14，gzip 未做）：同模块 `server.v`，`serve(host,port)` 只持监听器，
+  handler 作为 `run(handler)`/`serve_one(handler)` 的入参（实现 `pub interface Handler`，
+  因为结构体字段既不能存 interface 值也不能存本模块函数类型）；
   `parse_request`/`read_body` 与 `path`/`query_param`/`form_param`/`cookie` 取值，
   `text`/`html`/`json`/`redirect`/`not_found`/`cookie` 回写，`static_response`
   按扩展名给类型并过滤 `..`，`response_text` 补 `Content-Length`/`Content-Type`；
@@ -659,13 +660,24 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   `key=value` 往返、Go 风格的 flag 解析（含 `-h`/`--`/`=`/空格分隔）、带级别的日志与
   UTC 时间戳（Hinnant `civil_from_days`，`set_utc_offset` 调本地时区）。
   用例 `tests/c_only/stdlib/{maps_helpers,flag_parse,log_format}.v`）
-- [ ] `crypto`：哈希、HMAC、安全随机
-- [ ] i18n：翻译表、复数、模板插值、locale 协商
+- [x] `crypto`：哈希、HMAC、安全随机（2026-12-14，`vlib/crypto/{sha256,hmac,rand}`；轮函数在
+  `crt/funcs.c`——语言还没有位运算；随机源 Windows 走动态加载的 `BCryptGenRandom`，
+  其它平台读 `/dev/urandom`，均无新增链接依赖。用例 `tests/c_only/stdlib/crypto_hash.v`）
+- [x] i18n：翻译表、复数、模板插值、locale 协商（2026-12-14，`vlib/i18n`；CSV 单表多语并排，
+  `tr`/`tr_args`/`trn` 回退链 locale→语言基名→`en`→首个非空→key，`missing`/`coverage`/`table`
+  查漏翻，`negotiate` 取 `Accept-Language`。用例 `tests/c_only/stdlib/i18n_messages.v`、
+  示例 `examples/features/{i18n_csv.v,messages.csv}`）
 - [ ] gzip（zstd 可延后）
-- [ ] 结构化日志、请求 ID、panic 捕获/堆栈
+- [x] 结构化日志、请求 ID、panic 捕获/堆栈（2026-12-14，`vlib/log/structured.v`：`Field` 有序字段、
+  `key=value` 文本行与 JSON 行共用同一份字段、`set_request_id` 每条自动带；内建 `panic(msg)`
+  打印 `vlang: panic: msg` + `  at <函数名>` 并退出码 2，`VLANG_PANIC_TRACE=1` 加打印原始返回
+  地址（未符号化；TCC 无该能力打印说明）。用例 `tests/c_only/stdlib/log_structured.v`、
+  `tests/c_only/panics/panic_exit.v`）
 - [ ] HTTP 客户端访问 HTTPS；服务端 JSON API/静态文件/gzip
-- [ ] JSON 1,000 条往返无字段错位
-- [ ] 标准库公开 API 文档 + 示例
+- [x] JSON 1,000 条往返无字段错位（2026-12-14，`tests/c_only/json/json_roundtrip1000.v`：
+  1000 条嵌套记录编码 114 KB、解析回树后逐字段核对 0 处错位，重编码长度一致；TCC 与 GCC 输出一致）
+- [x] 标准库公开 API 文档 + 示例（2026-12-14，`docs/stdlib.md`：17 个模块的公开签名、语义坑、
+  可跑用例指路，外加语言内建表；README/README.en 已挂链接）
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

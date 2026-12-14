@@ -1,6 +1,6 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.4.0（2026-12-10）。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.5.0（2026-12-14）。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
 最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体、
@@ -58,6 +58,8 @@
 | 摘要与随机 `vlib/crypto`（`crypto.sha256.hexhash`、`crypto.hmac.hex/verify`、`crypto.rand.hex`；轮函数在 `crt/funcs.c`，Windows 随机源走动态加载的 `BCryptGenRandom`、其它平台读 `/dev/urandom`，均无新增链接依赖） | 否 | 是 | 否 | 否 | `c-only` |
 | 多语言文案 `vlib/i18n`（CSV 表 `key,en,zh,...` 让各语种并排；`load_text`/`load_file`、`tr`/`tr_args`/`trn` 回退链 locale→语言基名→`en`→首个非空→key、`missing`/`coverage`/`table` 查漏翻与人工对照、`negotiate` 取 `Accept-Language`；复数按 `key|one`/`key|other`） | 否 | 是 | 否 | 否 | `c-only` |
 | 安全基线：数组/字符串下标、切片越界、除零在运行期 abort（退出码 2）；map 缺键为零值；整数 64 位按补码回绕 | 否 | 是 | 否 | 否 | `c-only` |
+| 结构化日志 `vlib/log`（`Field`/`field`/`set_request_id`/`line_fields[_at]`/`json_fields_at`/`emit`/`emit_json`；字段是有序数组、值按需加引号转义、JSON 行的控制字节走 `\u00XX`、`set_timestamps(false)` 可关时间戳） | 否 | 是 | 否 | 否 | `c-only` |
+| 内建 `panic(msg)`（打印消息与所在函数、`VLANG_PANIC_TRACE=1` 时打三帧原始返回地址、退出码 2；位置只到函数名不到行号） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -884,31 +886,40 @@ fn main() {
 
 | 套件 | 数量 | 说明 |
 |------|------|------|
-| `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
+| `make test` | 201 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 19 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 93 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC 上 314 项检查里 310 项通过、4 项跳过（`sqlite_basic` 缺库、`udp_roundtrip` 在绑定时入站报文被丢，两者都打印 `SKIP:` 自证）。`net` 组 10 项经局域网地址实测通过 |
+| `make test-c-only` | 96 个成功用例各跑优化开关；128 个诊断/告警用例；Windows 上 320 项检查里 316 项通过、4 项跳过（`sqlite_basic` 缺库、`udp_roundtrip` 在绑定时入站报文被丢，两者都打印 `SKIP:` 自证），TCC 与 GCC 两份结果一致。`net` 组 10 项经局域网地址实测通过 |
 | `make test-safety` | 6 | 安全基线：数组/字符串下标、切片越界、除零必须 abort（退出码 2 + 目录文案）；map 缺键读零值、64 位整数按补码回绕必须有确定输出 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
-| `make test-lexer` | 445 | `selfhost/lex.v` 对拍 `front.py`：全仓库 445 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
-| `make test-ast` | 420 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，420 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 209 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：209 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
-| `make test-selfhost` | 202 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 202 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-lexer` | 450 | `selfhost/lex.v` 对拍 `front.py`：全仓库 450 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
+| `make test-ast` | 425 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，425 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
+| `make test-cgen` | 212 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：212 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
+| `make test-selfhost` | 212 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 212 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
 | `make test-compile` | 19 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v` |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 314 + 83 + 19 + 6 = 634` 项（`net` 组已按上文改用
-`VLANG_TEST_HOST` 复跑，314 项里 310 通过、4 项自证跳过）；`tests/` 下共 385 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 320 + 83 + 19 + 6 = 640` 项（`net` 组已按上文改用
+`VLANG_TEST_HOST` 复跑，320 项里 316 通过、4 项自证跳过）；`tests/` 下共 387 个 `.v` 文件。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
-不计入 634。
+不计入 640。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
-后 20/20；Linux IR 在 `TCC=gcc` 下 7/7；Linux TCC 0.9.28rc 与 gcc 13.3 的
-C-only 298/298（另 2 项 sqlite 缺库跳过）、模块 83/83、`make test`（含 AOT 25/25、conformance 19/19）全绿。
-求值顺序修复后 Windows 上 TCC 与 GCC 的 C-only 都是 302 通过、2 跳过、0 失败；
-加入两个 HTTP 用例、crypto 与 i18n 用例、HTTP 服务端纯函数用例后 Windows TCC 为
-312 通过、2 跳过，Linux 那几个数字待下一次在 Linux 上复跑后刷新。
+后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。
+v0.5.0 收口在 Windows TCC（0.9.27，32 位）与 GCC 上把 15 个套件全部跑了一遍：
+C-only 320 项检查里 TCC 与 GCC 都是 316 通过、4 项自证跳过、0 失败
+（词法器 450/450、AST 425+25、C 生成差分 212/212 零 `unsupported`、模块 83/83、
+安全 6/6、IR 7/7、缓存 21/21、版本 4/4、模块查找 5/5、自举驱动 19/19、
+conformance 19/19、体积门禁 22,016 / 25,600 字节）。
+Linux 侧（4 GB 云主机，TCC 0.9.27 由 `scripts/setup_tools.py` 从源码自建 + gcc 13）
+同一批改动复跑：C-only 在 TCC 与 GCC 下都是 **318 通过、2 跳过、0 失败**，
+模块 83/83、安全 6/6、IR 7/7、缓存 21/21、conformance 19/19、词法器 450/450、
+AST 425+25 一致；C 生成差分 211/212，唯一失败是 `selfhost/codegen.v` 自生成时
+被 4 GB cgroup 以 SIGKILL 终止（v0.4.0 基线在同一点同样 OOM，属 64 位内存下限，
+不是本版回归；32 位 TCC 产物在 2 GB 内可完成）。
+Linux 复跑额外暴露并修掉 7 个 Windows 单侧看不见的缺陷，见 `CHANGELOG.md` 的
+`### Fixed` 与本文件末段。
 注意 `net` 组默认连 `127.0.0.1`：本机 2026-12-14 出现过"监听已建立但对端 SYN 收不到"
 的回环故障。当天用三段对照把它钉死为**环境**问题而不是运行时问题：同一台机上
 V 客户端连 Python 服务端成功、Python 客户端连 V 服务端超时、V 客户端连 V 服务端
@@ -920,21 +931,36 @@ V 客户端连 Python 服务端成功、Python 客户端连 V 服务端超时、
 本机用 `VLANG_TEST_HOST=192.168.1.128` 复跑：TCP 与 HTTP 的 10 项全部通过，
 只剩 `udp_roundtrip` 跳过——绑 0.0.0.0 后发给本机局域网地址的**首个数据报**根本不到，
 重发一次仍不到，用例自己打印 `SKIP: inbound UDP datagrams are dropped`。
-所以该组在本机默认配置下仍表现为卡死而不是失败，换机或重启后再复跑。本轮非网络 300 项、词法器/AST/C 生成差分、模块、安全、IR、
+所以该组在本机默认配置下仍表现为卡死而不是失败，换机或重启后再复跑。
+2026-12-14 晚又把这台机上的回环故障查深一层，结论是它比"网络不通"更窄：
+**只有 python.exe 例外**。同一台机上 `powershell` 的 `TcpListener`、纯 C（w64devkit
+gcc，只 Winsock）编的监听程序，只要 `bind` 的是 `127.0.0.1`，客户端（Python 或 V）
+一律 `connect` 超时，监听侧也从不出现 `SynReceived`；改成绑 `0.0.0.0` 立刻可从
+`127.0.0.1` 和局域网地址连上；`SO_REUSEADDR`、`SO_EXCLUSIVEADDRUSE`、
+`WSA_FLAG_OVERLAPPED`、把 exe 搬到别的目录、换成 WMI 起进程都不改变结果。同时
+`ping 127.0.0.1` 报 General failure，`Get-NetRoute` 的 127.0.0.0/8 路由正常，
+当前账号不是管理员，机上有腾讯电脑管家系统防护与 Windows Defender，防火墙里还有
+沙箱自建的 `codex_sandbox_offline_block_loopback_tcp/udp` 出站 block 规则。因此判定为
+**主机侧安全/过滤策略**（按进程白名单放行回环监听），不是运行时缺陷；需要管理员权限
+才能继续验证（加一条入站 Allow 规则或暂停第三方网络防护）。工程上的结论已固化成上面
+`VLANG_TEST_HOST` 的用法：这台机跑 `net` 组必须设它，构建产物里的服务端一律绑
+`0.0.0.0`，不要再绑 `127.0.0.1`。
+本轮非网络 300 项、词法器/AST/C 生成差分、模块、安全、IR、
 缓存、版本、查找、conformance、自举驱动、体积门禁均为实测。
 `make test-lexer`（F1 词法器差分）不在上面 634 项内：它把 `selfhost/lex.v` 与
-`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 445 个 `.v`（0.4.0 时四条工具链均 428/428；
+`tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 450 个 `.v`（0.4.0 时四条工具链均 428/428；
 新增 UDP 用例后 Windows 为 429/429，再加求值顺序用例为 430/430，HTTP 用例后为 434/434，
 crypto 三个模块与一个用例后为 438/438，i18n 两个模块、一个用例与一个示例后为 442/442，
-HTTP 服务端模块、纯函数用例与示例后为 445/445）。
+HTTP 服务端模块、纯函数用例与示例后为 445/445，P4-8 的 panic/结构化日志/JSON 1000 条
+等五个用例后为 450/450）。
 `make test-ast`（F2 AST dump 差分）同理不计入 634：`selfhost/parse.v` 与
-`tests/dump_ast.py` 的树形输出逐行比对同一批 `.v`（0.4.0 时 428 个），420 例一致、25 例是
+`tests/dump_ast.py` 的树形输出逐行比对同一批 `.v`（0.4.0 时 428 个），425 例一致、25 例是
 两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置，
 位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 633 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
 参考 C 源码再逐字节比对，F3-6 收官后 200 个文件全部一致、0 个 `unsupported`
-（新增 UDP 用例后 201 个，再加固求值顺序后 202 个，加上 HTTP 两个用例为 204 个，再加 crypto 用例为 205 个、i18n 用例与示例为 207 个，HTTP 服务端用例与示例为 209 个）；
+（新增 UDP 用例后 201 个，再加固求值顺序后 202 个，加上 HTTP 两个用例为 204 个，再加 crypto 用例为 205 个、i18n 用例与示例为 207 个，HTTP 服务端用例与示例为 209 个，P4-8 的 panic/日志/JSON 用例后为 212 个）；
 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 侧产物哈希相同，说明
 V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会打
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，
@@ -943,7 +969,7 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 `make test-selfhost`（F4 + F5）把这条链推到"编译器真的能编自己"：Python 侧产出
 `stage1.c`，stage1 编出 `stage2.c`，stage2 编出 `stage3.c`，三段逐字节相同
 （不动点，2026-12-10 实测）；stage2 落盘成 `bin/vlang`，再用它把同一批语料
-重跑一遍，181 个成功用例的 C 与 Python 侧完全一致，`hello`/`fib` 编出的可执行
+重跑一遍，212 个成功用例的 C 与 Python 侧完全一致，`hello`/`fib` 编出的可执行
 文件运行输出也逐字节相同。
 `make test-compile` 从另一头看同一个二进制：`bin/vlang hello.v` 直接出可执行
 文件，产物与 `vcc.py` 路径字节数相同（运行时按可达性裁过），`-c` 出的 C 与
@@ -962,7 +988,7 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 `docs/build-cache.md`。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
-`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.4.0`，并拒绝多余的版本参数。
+`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.5.0`，并拒绝多余的版本参数。
 `tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
 优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2

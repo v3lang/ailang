@@ -17,6 +17,7 @@ fn main() {
 	println('free=${m.try_lock()}')
 	m.unlock()
 	println('free=${m.try_lock()}')
+	m.unlock()
 	m.lock()
 	m.unlock()
 	m.free()

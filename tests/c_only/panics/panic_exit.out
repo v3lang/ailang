@@ -1,0 +1,7 @@
+[fn] vlang: panic: boom 7
+  at boom
+[method] vlang: panic: guard outer refused
+  at Guard.check
+[empty] vlang: panic: (no message)
+  at run_child
+parent survived

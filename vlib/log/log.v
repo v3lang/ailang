@@ -39,6 +39,9 @@ pub mut:
 	// offset_seconds shifts the printed clock away from UTC (e.g. 28800 for
 	// UTC+8). It only affects rendering; `timestamp_text` stays pure UTC.
 	offset_seconds int
+	// request_id is stamped on every structured line so one request's logs can
+	// be pulled out of a stream; '' means "no id".
+	request_id string
 }
 
 // new_logger returns a stdout logger at level_info with timestamps on.

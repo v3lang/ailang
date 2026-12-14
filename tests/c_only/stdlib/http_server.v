@@ -48,13 +48,13 @@ fn main() {
 	mut ok := http.Response{}
 	ok.json('{"a":1}')
 	println('---json---')
-	println(http.response_text(ok))
+	println(http.response_text(ok).replace('\r\n', '\\r\\n'))
 	mut missing := http.Response{}
 	missing.not_found()
 	println('---404---')
-	println(http.response_text(missing))
+	println(http.response_text(missing).replace('\r\n', '\\r\\n'))
 	println('---400---')
-	println(http.response_text(http.error_response(400, 'boom')))
+	println(http.response_text(http.error_response(400, 'boom')).replace('\r\n', '\\r\\n'))
 	mut redir := http.Response{}
 	redir.redirect('/login')
 	println('redirect=' + http.response_text(redir).replace('\r\n', '\\r\\n'))

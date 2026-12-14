@@ -32,6 +32,11 @@ MESSAGES_H = ROOT / "vlib" / "compiler" / "crt" / "messages.h"
 MESSAGES_INC = ROOT / "vlib" / "compiler" / "messages.inc"
 IS_WINDOWS = os.name == "nt"
 
+# Per-case wall clock bound. Concurrency cases spin up threads and can deadlock
+# under a 32-bit TCC build; a bound turns that into a reported failure instead of
+# a suite that never finishes.
+CASE_TIMEOUT = float(os.environ.get("VLANG_CASE_TIMEOUT", "120"))
+
 
 def check_diagnostics() -> list[str]:
     """C-only diagnostics must come from catalogs, never inline literals."""
@@ -124,10 +129,13 @@ def find_gcc() -> str | None:
 
 
 def run(cmd: list[str], cwd: Path | None = None,
-        env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        env: dict[str, str] | None = None,
+        timeout: float | None = None) -> subprocess.CompletedProcess:
+    # A hung case used to stall the whole suite: the channel ring case deadlocked
+    # once under TCC and the runner waited forever. Every run is bounded now.
     return subprocess.run(
         cmd, cwd=cwd, text=True, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, env=env,
+        stderr=subprocess.PIPE, env=env, timeout=timeout,
     )
 
 
@@ -217,7 +225,13 @@ def main() -> int:
                     continue
                 # Run inside the temp directory so cases that exercise the
                 # file builtins do not leave artifacts in the repository.
-                p = run([str(exe)], cwd=tmp)
+                try:
+                    p = run([str(exe)], cwd=tmp, timeout=CASE_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    print(f"FAIL(timeout, opt={optimize}) {src.name}: "
+                          f"no exit within {CASE_TIMEOUT:g}s")
+                    failures += 1
+                    continue
                 got = p.stdout.replace("\r\n", "\n").rstrip("\n")
                 # A case may declare itself out of scope for this machine by
                 # printing a "SKIP: <reason>" line. Used by tests whose

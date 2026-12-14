@@ -66,6 +66,7 @@ mut:
 	labels     map[string]string
 	loop_cont  []string
 	current    string
+	cur_fn     string
 	src_path   string
 	current_str_type string
     last_method int
@@ -192,6 +193,7 @@ fn (mut g G) lambda_value(node vparse.Node) string {
 	saved_out := g.out
 	saved_indent := g.indent
 	saved_ret := g.current
+	saved_fn := g.cur_fn
 	saved_defers := g.defers
 	saved_loops := g.loop_cont
 	saved_types := copy_types(g.var_types)
@@ -199,6 +201,7 @@ fn (mut g G) lambda_value(node vparse.Node) string {
 	g.out = []string{}
 	g.indent = 1
 	g.current = ret
+	g.cur_fn = g.cur_fn + ':lambda'
 	g.defers = []vparse.Node{}
 	g.loop_cont = []string{}
 	mut i := 0
@@ -224,6 +227,7 @@ fn (mut g G) lambda_value(node vparse.Node) string {
 	g.indent = saved_indent
 	g.out = saved_out
 	g.current = saved_ret
+	g.cur_fn = saved_fn
 	g.defers = saved_defers
 	g.loop_cont = saved_loops
 	g.var_types = saved_types
@@ -1669,6 +1673,9 @@ fn (mut g G) type_of(node vparse.Node) string {
 		if name == 'println' || name == 'print' || name == 'eprintln' {
 			return ''
 		}
+		if name == 'panic' {
+			return ''
+		}
 		return ''
 	}
 	if tag == 'gcall' {
@@ -2354,6 +2361,11 @@ fn (g G) array_sortable(t string) bool {
 fn (mut g G) program() string {
 	g.out = []string{}
 	g.collect_instances()
+	// 与 vtcc.py 逐字同步：严格 -std=c99 下 POSIX 符号要显式请求。
+	g.out << '#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)'
+	g.out << '#define _POSIX_C_SOURCE 200809L'
+	g.out << '#endif'
+	g.out << ''
 	for inc in g.includes {
 		g.out << ('#include ' + inc)
 	}
@@ -2866,9 +2878,11 @@ fn (mut g G) const_code() {
 fn (mut g G) function(decl vparse.FnDecl) {
 	g.defers = []vparse.Node{}
 	prev_ret := g.current
+	prev_fn := g.cur_fn
 	saved_types := copy_types(g.var_types)
 	saved_mut := copy_mut(g.var_mut)
 	g.current = decl.ret
+	g.cur_fn = decl.name
 	mut i := 0
 	for p in decl.params {
 		mut pt := ''
@@ -2895,6 +2909,7 @@ fn (mut g G) function(decl vparse.FnDecl) {
 	g.current = prev_ret
 	g.var_types = saved_types
 	g.var_mut = saved_mut
+	g.cur_fn = prev_fn
 }
 
 // Tag-dispatched method tables: every interface call becomes a switch on the
@@ -2947,10 +2962,12 @@ fn (mut g G) interfaces_code() {
 fn (mut g G) method_function(m vparse.MethodDecl) {
 	g.defers = []vparse.Node{}
 	prev := g.current
+	prev_fn := g.cur_fn
 	saved_str := g.current_str_type
 	saved_types := copy_types(g.var_types)
 	saved_mut := copy_mut(g.var_mut)
 	g.current = m.ret
+	g.cur_fn = g.norm(m.owner) + '.' + m.name
 	if m.name == 'str' {
 		// A `.str()` body must not call itself; fall back to the auto formatter.
 		g.current_str_type = g.norm(m.owner)
@@ -2989,6 +3006,7 @@ fn (mut g G) method_function(m vparse.MethodDecl) {
 	g.current_str_type = saved_str
 	g.var_types = saved_types
 	g.var_mut = saved_mut
+	g.cur_fn = prev_fn
 }
 
 fn (mut g G) bound_methods_code() {
@@ -3660,6 +3678,13 @@ fn (mut g G) call_expr(node vparse.Node) string {
 	}
 	if name == 'exit' {
 		return 'v_exit(' + g.expr(args_node.kids[0]) + ')'
+	}
+	if name == 'panic' {
+		mut where := g.cur_fn
+		if where == '' {
+			where = 'unknown'
+		}
+		return '(v_panic(' + g.value_for('string', args_node.kids[0]) + ', "' + where + '"), v_void())'
 	}
 	if is_cast_type(name) {
 		return 'v_cast(' + g.expr(args_node.kids[0]) + ', ' + str(type_tag(name)) + ')'

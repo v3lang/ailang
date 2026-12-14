@@ -2177,6 +2177,7 @@ class Analyzer:
             "chr": (1, "string"), "read_file": (1, "string"),
             "error": (1, "error"),
             "write_file": (2, "void"), "append_file": (2, "void"), "sdump": (1, "void"),
+            "panic": (1, "void"),
         }
         if name in builtins:
             arity, ret = builtins[name]

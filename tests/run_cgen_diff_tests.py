@@ -35,7 +35,8 @@ def build(cc: str, work: Path) -> Path:
     subprocess.run([sys.executable, str(VTCC), str(SELFHOST / "codegen.v"),
                     "-o", str(c_path)], check=True, cwd=ROOT,
                    capture_output=True)
-    cc_exe = str(ROOT / "third" / "tcc" / "tcc.exe") if cc == "tcc" else "gcc"
+    tcc_name = "tcc.exe" if sys.platform == "win32" else "tcc"
+    cc_exe = str(ROOT / "third" / "tcc" / tcc_name) if cc == "tcc" else "gcc"
     subprocess.run([cc_exe, str(c_path), "-o", str(exe)], check=True,
                    cwd=ROOT, capture_output=True)
     return exe

@@ -121,6 +121,26 @@ if ch.recv() {
 （按等待者数逐个 `SetEvent`），等待者按谓词重查。这是 `docs` 里记下的第二次“事件对象不是
 condvar”的教训。
 
+**跨平台坑（2026-12-14 修）**：`VCond` 的 Windows 版本typedef 原本落在 `#if defined(_WIN32)`
+外面，POSIX 版本才在 `#else` 里面。Windows 上 `#else` 整段被跳掉，照旧能编；Linux 上两份
+`typedef struct VCond` 同时可见，gcc 直接报 `redefinition of 'struct VCond'`——自举
+`selfhost/codegen.v` 在 Linux 上根本编不出来。现在两个 typedef 各自待在自己的条件分支里。
+教训：**给运行时加平台分支时，typedef 也必须一起进分支**，别只把函数挪进去；
+Windows 单侧回归发现不了这类问题，必须让 Linux 至少把 `funcs.c` 编一遍。
+
+**互斥量递归性：Windows 递归、POSIX 非递归（2026-12-14 记）**。运行时按平台直调原生原语：
+Windows 是 `CRITICAL_SECTION`（`Enter/Leave/TryEnter`），POSIX 是 `pthread_mutex` 默认属性。
+前者递归——同线程重复 `lock` 会成功、按次数 `unlock`；后者非递归，同线程二次 `lock` 就是死锁。
+`sync_basics` 原来恰好踩在差异上（`try_lock` 成功后没解锁直接 `lock()`），Windows 一直"过"，
+Linux 上整例挂死。现在用例补了解锁，**语言层面约定的语义是"互斥量不可重入"**：
+不要依赖 Windows 的递归行为写代码，将来的 GC/调度器要重入也只能走自建锁。
+
+**同一份 golden、两种换行（2026-12-14 记）**。Windows 的 stdout 文本模式把 `\n` 翻成 `\r\n`，
+用例若打印含 `\r\n` 的原始报文（HTTP 响应），golden 里就会混入**真实 CR**；工作树一侧统一成
+LF 后，Linux 对比永远差一个 `\r`。规矩：**用例打印多行结构化文本时，把 `\r\n` 转义成可见的
+`\r\n` 两个字面字符**，golden 就与平台无关；`tests/run_c_only_tests.py` 比较前也只做
+`\r\n → \n` 归一化，不会替你把 CR 抹掉。
+
 ## 测试
 
 `tests/c_only/threads/` 三个用例（优化开/关各跑一遍，计入 `make test-c-only`）：
@@ -136,6 +156,11 @@ condvar”的教训。
 
 这些用例刻意只打印结果、不打印线程 id 与完成顺序，保证输出逐字节可比对。
 稳定性另做过 20 次连跑（`thread_spawn` 与 `cond_var` 各 20 次，0 次失败）。
+
+2026-12-14 的 v0.5.0 全量回归里，`chan_ring` 的 `--no-opt`（TCC 32 位）在别的套件同时跑时
+卡死过一次（CPU 0.02 s、纯阻塞），进程被手动终止；单独重跑同一二进制 20 次全过。套件因此
+加了单例超时（`VLANG_CASE_TIMEOUT`，默认 120 s）：卡死现在报 `FAIL(timeout)` 而不是让整轮
+回归永远不结束。低概率、只在负载下出现的通道死锁仍待定位。
 
 ## 还没做
 

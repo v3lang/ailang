@@ -2,8 +2,10 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。当前发布版本为 0.4.0（自举闭环 + 编译缓存：
-F4 用自编译产物跑通 180 个语料、F5 三阶段 C 逐字节相同即编译器已是自身不动点、
+legacy 路径保持零 libc 依赖。当前发布版本为 0.5.0（P4 收口：JSON 值树、TCP/UDP、
+HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n` 标准库、结构化日志与
+请求 ID、`panic` 内建、JSON 1000 条往返用例与标准库公开 API 文档，`vlib` 共 17 个模块）；
+0.4.0 是自举闭环 + 编译缓存版本（F4 用自编译产物跑通语料、F5 三阶段 C 逐字节相同即编译器已是自身不动点、
 产物体积进 CI 门禁、新增内容寻址编译缓存把 `hello` 从 162 ms 压到 67 ms、
 `selfhost/codegen.v` 从 879 ms 压到 97 ms；运行时拆多翻译单元一项经实测否决）；
 0.3.1 是自举前置收口版本（多返回值、
@@ -16,15 +18,55 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.5.0] - 2026-12-14
 
-自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
-到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。此后补上 P3 的线程与
-同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器；P4 陆续落地 `vlib/json`、
-`maps`/`flag`/`log`、`vlib/net` UDP、`net.http` 客户端、`vlib/crypto` 与 `vlib/i18n`。
+P4 收口版本：数据（JSON 值树）、网络（TCP/UDP/HTTP 客户端与服务端）、标准库的
+`json`/`maps`/`flag`/`log`/`crypto`/`i18n` 与并发底座全部落地，并补上可观测性三件
+（结构化日志、请求 ID、`panic`）与标准库公开 API 文档。自举件在此版本升级为可用
+编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译到可执行文件；
+顺带把编译产物的 `argv` 语义修回与 V 一致。
 
 ### Added
 
+- **回归（v0.5.0 收口，2026-12-14，Windows TCC + GCC）**：C-only 320 项检查里 316
+  通过、4 项自证跳过（`sqlite_basic` 缺库、`udp_roundtrip` 首包被丢），96 个成功
+  用例各跑一遍优化开/关；词法器差分 450/450、AST 差分 425+25、C 生成差分 212/212
+  （0 个 `unsupported`）、模块 83/83、安全 6/6、IR 7/7、缓存 21/21、版本 4/4、
+  模块查找 5/5、自举驱动 19/19、conformance 19/19、体积门禁 `hello` 22,016 /
+  `fib` 25,600（+0.0%）、自举 F4/F5 212+2 且三阶段 C 逐字节不动点；`tests/` 下 387 个
+  `.v`，总回归 640 项。Linux 侧（4 GB 云主机，TCC 0.9.27 由 `scripts/setup_tools.py`
+  从源码自建 + gcc 13）同一批改动复跑：C-only 在 TCC 与 GCC 下都是 318 通过、2 跳过、
+  0 失败；模块 83/83、安全 6/6、IR 7/7、缓存 21/21、conformance 19/19、
+  词法器 450/450、AST 425+25；C 生成差分 211/212，唯一失败是 `selfhost/codegen.v`
+  自生成被 4 GB cgroup 终止（v0.4.0 基线在同一点同样 OOM，属 64 位内存下限而非本版
+  回归）。Linux 复跑另外抓出 7 个 Windows 单侧看不见的缺陷，见下方 `### Fixed`。
+
+- **结构化日志（P4-8a，2026-12-14）**：`vlib/log/structured.v` 给 `Logger` 加了
+  `Field{key,value}` 有序字段、`set_request_id`、文本行 `line_fields_at`/`emit` 与
+  JSON 行 `json_fields_at`/`emit_json`。两种形态共用同一份字段：文本是
+  `msg key=value`（值满足 `[A-Za-z0-9_-. :/@+,=]` 就不加引号，否则加引号并转义
+  `\" \\ \n \r \t`），JSON 把其余控制字节转成 `\u00XX` 并保字段顺序（允许重复键）。
+  带显式时间戳的 `*_at` 版本是纯函数，输出可金标准比对；`set_timestamps(false)` 时
+  JSON 的 `ts` 为空串、`prefix` 为空时整个成员省略。用例
+  `tests/c_only/stdlib/log_structured.v`。
+- **`panic` 内建与栈线索（P4-8b，2026-12-14）**：语义层登记 `panic(msg)` 为 `void`，
+  代码生成把当前函数名（方法与 lambda 也覆盖）一并烧进调用，运行时 `v_panic` 打印
+  `vlang: panic: <msg>` + `  at <函数名>` 并以退出码 2 结束，空消息打印
+  `(no message)`；`VLANG_PANIC_TRACE=1` 额外输出 3 条原始返回地址（未符号化，GCC
+  产物才有，TCC 打一行说明）。行号不做：源行号没有传到代码生成器，硬凑会给出
+  不可信的数字。`selfhost/codegen.v` 逐字镜像，`run_cgen_diff_tests.py` 211 例全绿；
+  用例 `tests/c_only/panics/panic_exit.v`（拉子进程触发，主进程比对 stderr）。
+- **JSON 1,000 条往返用例（P4-8c，2026-12-14）**：`tests/c_only/json/json_roundtrip1000.v`
+  造 1000 条嵌套记录（含转义引号、浮点、数组、嵌套对象、null），编码成 114 KB
+  文本再解析回树，逐字段核对 0 处错位、`id` 求和 499500、重编码长度一致；只打印
+  摘要与首尾两条抽样，TCC 与 GCC 输出逐字一致。
+- **标准库公开 API 文档（P4-8d，2026-12-14）**：`docs/stdlib.md` 覆盖 17 个模块的公开
+  签名、语义坑（切片是副本、`read_file` 失败返回空串、`Chan` 传 `i64` 位模式、闭包
+  捕获要写捕获列表等）、语言内建表与每个模块的可跑用例指路；README/README.en 挂链接。
+- **`net` 组可用环境变量换地址（2026-12-14）**：四个碰套接字的用例改读
+  `VLANG_TEST_HOST`，不设时仍是原来的 `127.0.0.1`；设了就由客户端连该地址、服务端绑
+  `0.0.0.0`，断言改成与主机无关（peer 串按 `ends_with(':port')` 比）。这样在
+  “回环入站被系统拦掉”的机器上也能把 `net` 组跑绿。
 - **`vlib/net/http` 服务端（P4 网络，2026-12-14）**：与客户端同模块的 `server.v`，
   复用 `Request`/`Response`/`Header`。解析与拼装全是纯函数（`parse_request`、
   `path`/`query_param`/`form_param`/`cookie`、`status_text`、`content_type_of`、
@@ -315,6 +357,52 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `s.len` 内部都要 `strlen(整串)`，逐字符扫一遍就是平方级（实测 437 KB 需要 15 s，
   2.9 MB 跑不完）。改为先用 C 层 `split('\n')` 切行（只在入口算一次长度），再逐行
   扫描，2.9 MB 降到约 12 s，自举三段因此重新可跑。
+
+### Fixed
+
+- **Linux 上 `funcs.c` 编不过：`VCond` 重复定义（2026-12-14）**：条件变量那段的
+  Windows `typedef struct VCond` 落在 `#if defined(_WIN32)` 外面，POSIX 版本才在
+  `#else` 里；Windows 侧 `#else` 整段被预处理器丢掉，所以一直没暴露，Linux 上两个
+  typedef 同时可见，gcc 直接报 `redefinition of 'struct VCond'`，自举
+  `selfhost/codegen.v` 连编译都过不去。现在两个 typedef 各自待在分支内。v0.4.0 的
+  代码同样有这个 bug（拿 231d346 打同一个补丁后编译才通过），属于 P3 引入、Linux
+  侧当时没跑到并发段所致。
+- **C-only 用例套件补单例超时（2026-12-14）**：`tests/run_c_only_tests.py` 原先对用例
+  进程没有任何时限，`chan_ring` 在 TCC 32 位下偶发死锁时整轮回归会永远停在那里
+  （CPU 0.02 s、纯阻塞，20 次单独重跑全过）。现在每个用例 120 s 上限
+  （`VLANG_CASE_TIMEOUT` 可改），超时报 `FAIL(timeout)` 并继续跑后面的用例。
+- **`strings.join` 由平方级改成 `O(n log n)`（2026-12-14）**：原实现逐个 `+` 累加，
+  运行时不回收内存（还没有 GC），于是每个中间串都留在堆上。新加的 1000 条 JSON
+  往返用例在 64 位 Linux 上因此把内存吃到 3.6 GB 被 OOM 杀掉；改成把区间对半切开
+  再拼之后同一用例峰值 **38 MB**，输出逐字节不变。`Builder.str()` 走同一个 `join`，
+  所以解析大文件、拼大响应的路径一起受益。
+- **生成 C 的前三行加了 POSIX 声明（2026-12-14）**：`#if !defined(_WIN32) &&
+  !defined(_POSIX_C_SOURCE)` / `#define _POSIX_C_SOURCE 200809L` / `#endif`。
+  严格 `-std=c99`（测试套件就是这么编的）下 `clock_gettime`、`CLOCK_MONOTONIC`、
+  `getaddrinfo`、`pthread_*` 都是隐藏的，`time`/`net` 相关用例在 Linux 上直接
+  `CLOCK_MONOTONIC undeclared`。三行放在所有 `#include` 之前，FFI 头文件也覆盖到；
+  `vtcc.py` 与 `selfhost/codegen.v` 逐字同步，C 生成差分不受影响。
+- **两个 runner 的 TCC 路径按平台取（2026-12-14）**：`run_cgen_diff_tests.py` 与
+  `run_ir_tests.py` 原先硬编码 `third/tcc/tcc.exe`，Linux 上一跑就 `FileNotFoundError`
+  或退回 PATH 里的 `tcc`。现在 win32 取 `tcc.exe`、其它平台取 `tcc`。
+- **监听 socket 在 POSIX 上设 `SO_REUSEADDR`（2026-12-14）**：`v_net_tcp_listen` 与
+  `v_net_udp_bind` 的 `bind` 之前补上 `SO_REUSEADDR`（只对非 Windows 生效）。
+  没有它时，同一个用例跑第二遍会撞上上一遍服务器端连接留下的 `TIME_WAIT`
+  （本地端口正是监听端口），Linux 上直接 `EADDRINUSE` → 用例输出
+  `listen_fail cannot bind socket`；Windows 的 `bind` 语义宽松，所以一直没暴露。
+- **缓存命中恢复出来的可执行文件补可执行位（2026-12-14）**：`vcache` 恢复主产物用
+  `copyfile`，它不带权限位，Linux 上 `run_cache_tests.py` 立刻
+  `PermissionError: [Errno 13]`。现在非 Windows 恢复后 `chmod 0o755`。
+- **`http_server` 用例把响应里的 CRLF 转义后再打印（2026-12-14）**：原来直接打印
+  原始响应，Windows 的 stdout 文本模式会把 `\n` 再翻成 `\r\n`，golden 里因此混进
+  真正的 CR；golden 一旦统一成 LF，Linux 对比就永远差一个 `\r`。现在响应里的
+  `\r\n` 一律打成可见的 `\r\n` 两个字面字符，golden 与平台无关，HTTP 报文格式
+  仍然被逐字节检查。
+- **`sync_basics` 用例里的重复加锁（2026-12-14）**：`try_lock()` 成功后连着
+  `lock()` 再 `unlock()`，同一个线程对非递归互斥量二次加锁。Windows 的
+  `CRITICAL_SECTION` 是递归的，所以一直"过"；POSIX 默认互斥量非递归，Linux 上
+  直接死锁（用例被新增的 120 s 超时判 `FAIL(timeout)`）。补上缺失的 `unlock()`，
+  用例表面不变；Windows 递归、POSIX 非递归这条差异记进 `docs/threads.md`。
 
 ## [0.4.0] - 2026-12-10
 

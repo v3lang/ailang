@@ -308,6 +308,13 @@ def restore(entry: Path, out: Path, replay: bool = True) -> str:
                 os.utime(target, None)
             except OSError:
                 pass
+            if os.name != "nt":
+                # A cached executable must come back executable; copyfile does
+                # not carry the mode over, only copy2 does.
+                try:
+                    os.chmod(target, 0o755)
+                except OSError:
+                    pass
         elif os.name != "nt":
             try:
                 os.chmod(target, 0o644)

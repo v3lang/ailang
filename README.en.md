@@ -745,7 +745,8 @@ tests/          regression tests, grouped by type:
                 declarations,control_flow,methods,diagnostics}/, modules/<case>/, ir/, negative/
 examples/       examples grouped by purpose: basics/, features/, advanced/, compiler/,
                 multi_file/ is the module project that needs multiple files (v.mod root)
-docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message catalog/translations)
+docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message catalog/translations),
+                stdlib.md (standard library API and examples)
 ```
 
 ## Bootstrap Progress
@@ -892,7 +893,8 @@ Manual verification of arrays, structs, file IO, and Windows argv:
   arm64/iOS is not supported.
 
 See [docs/i18n.md](docs/i18n.md) for the diagnostic message catalog and
-internationalization.
+internationalization. [docs/stdlib.md](docs/stdlib.md) lists every standard
+library module's public API with runnable examples.
 
 See [docs/v-basic.md](docs/v-basic.md) for syntax, [docs/DESIGN.md](docs/DESIGN.md)
 for implementation details, and [docs/platforms.md](docs/platforms.md) for the
