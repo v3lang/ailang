@@ -637,7 +637,15 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   `recv_from` 先收进 64 KB 暂存再截断，避免 Windows 丢包与 POSIX 截断的语义分叉。
   用例 `tests/c_only/net/udp_roundtrip.v`（25 行输出）
 - [ ] `net` 余项：连接池、取消（`context`）
-- [ ] `net.http` 服务端：路由之外的 header/cookie 回写、静态文件、gzip
+- [x] `net.http` 服务端（2026-12-14，gzip 未做）：同模块 `server.v`，`serve(host,port,handler)`
+  + `Server.run`/`serve_one`，handler 是实现 `handle(req) Response` 的结构体（`pub interface Handler`，因为字段不能存 interface/函数值）；
+  `parse_request`/`read_body` 与 `path`/`query_param`/`form_param`/`cookie` 取值，
+  `text`/`html`/`json`/`redirect`/`not_found`/`cookie` 回写，`static_response`
+  按扩展名给类型并过滤 `..`，`response_text` 补 `Content-Length`/`Content-Type`；
+  HTTP/1.1 默认 keep-alive。解析与拼装是纯函数，用例
+  `tests/c_only/stdlib/http_server.v` 不需要回环；示例 `examples/features/http_server.v`
+  起在 19420 端口，用 Python `http.client` 走局域网实测 200/404、类型、长度、Cookie、
+  查询串与表单全部正确（本机 127.0.0.1 入站被系统层拦截，见 Known issues）
 - [x] `net.http` 客户端（2026-12-14）：`import net.http`（模块目录 `vlib/net/http/`），
   `parse_url` + `Request`/`Response` + `get/post/send`；请求带 `Host`/`User-Agent`/
   `Accept`/`Connection: close`（有正文才发 `Content-Length`），响应按
@@ -846,3 +854,4 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 ---
 
 **一句话版本**：先把“一个前端 + C/TCC 默认后端 + release 优化 + GC + 网络/JSON/SQLite + veb 类框架 + 工具链”做成可部署的全栈 MVP，再用 V 0.5.2 差分测试逐项收敛；不要试图先补齐所有语法再写第一个页面。
+

@@ -1,0 +1,67 @@
+parse_err=[]
+method=GET proto=HTTP/1.1
+path=/hello
+query=name=ali&x=1
+name=ali x=1 none=[]
+cookie=dark first=abc none=[]
+host=example.com upper=example.com
+cl=[]
+post_err=[] wanted=13
+form=bo n=42 none=[]
+form_nonurlencoded=[]
+bad_err=malformed request line `BROKEN` method=[]
+two_space_err=[] url=/only-method
+header_err=malformed header line `NoColonHere`
+empty_err=empty request: client closed before request line ok=false
+status=OK|No Content|Found|Not Found|Internal Server Error|Unknown
+types=text/html; charset=utf-8 text/css; charset=utf-8 image/png text/csv; charset=utf-8 application/octet-stream
+path_of=/a/b / /
+param=2 []
+---json---
+HTTP/1.1 200 OK
+
+Server: vlang/0.4.0
+
+Content-Type: application/json; charset=utf-8
+
+Content-Length: 7
+
+Connection: close
+
+
+
+{"a":1}
+---404---
+HTTP/1.1 404 Not Found
+
+Server: vlang/0.4.0
+
+Content-Type: text/plain; charset=utf-8
+
+Content-Length: 9
+
+Connection: close
+
+
+
+not found
+---400---
+HTTP/1.1 400 Bad Request
+
+Server: vlang/0.4.0
+
+Content-Type: text/plain; charset=utf-8
+
+Content-Length: 4
+
+Connection: close
+
+
+
+boom
+redirect=HTTP/1.1 302 Found\r\nServer: vlang/0.4.0\r\nLocation: /login\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n
+two_cookies=HTTP/1.1 200 OK\r\nServer: vlang/0.4.0\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: a=1; Path=/; HttpOnly\r\nSet-Cookie: b=2; Path=/x; HttpOnly\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok
+static_status=404 body=not found
+static_type=text/plain; charset=utf-8
+static_missing=404 body=not found
+static_escape=404

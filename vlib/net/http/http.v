@@ -31,9 +31,12 @@ pub struct Request {
 pub mut:
 	method     string
 	url        string
-	headers    []Header
-	body       string
-	timeout_ms int
+	// 服务端侧：请求行里的协议版本（`HTTP/1.1`）与待读正文长度。
+	proto       string
+	body_wanted int
+	headers     []Header
+	body        string
+	timeout_ms  int
 }
 
 pub struct Response {

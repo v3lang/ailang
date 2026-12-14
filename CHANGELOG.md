@@ -25,6 +25,29 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`vlib/net/http` 服务端（P4 网络，2026-12-14）**：与客户端同模块的 `server.v`，
+  复用 `Request`/`Response`/`Header`。解析与拼装全是纯函数（`parse_request`、
+  `path`/`query_param`/`form_param`/`cookie`、`status_text`、`content_type_of`、
+  `response_text`、`static_response`），socket 只在 `serve_conn` 里出现，因此
+  没有回环也能单测。handler 是 `fn (Request) Response` 的函数值（`pub type Handler`
+  别名 + `serve(host, port, handler)`），闭包可以直接带着路由表进函数；`Server.run()`
+  是 accept 循环，`serve_one()` 处理一个连接便于嵌入。响应侧始终补 `Content-Length`
+  与 `Content-Type`，`Set-Cookie` 允许多条，`static_response` 按扩展名给类型并丢弃
+  `..` 段。HTTP/1.1 默认 keep-alive，收到 `Connection: close` 或对端关闭才收尾。
+  限制：请求正文只认 `Content-Length`（不收 chunked 请求），无 gzip、无 Date 头。
+  handler 走接口（`pub interface Handler { handle(req Request) Response }`）而不是
+  函数值：本子集的结构体字段既不能存 interface 值、也不能存带 `net.http.Request`
+  的函数类型，所以 `Server` 只持监听器，handler 作为 `run`/`serve_one` 的入参传入。
+  用例 `tests/c_only/stdlib/http_server.v`（46 行输出，TCC 与 GCC 逐字一致）；
+  示例 `examples/features/http_server.v` 起在 19420 端口，用 Python `http.client`
+  实测 200/404、`Content-Type`、`Content-Length`、`Set-Cookie`、查询串与表单参数
+  全部符合预期。
+- **回归**（HTTP 服务端批次）：非网络 C-only 300 项通过、2 项跳过（`sqlite_basic`
+  缺库）；词法器差分 445/445、AST 差分 420+25、C 生成差分 209/209、模块 83/83、
+  安全 6/6、IR 7/7、缓存 21/21、版本 4/4、模块查找 5/5、自举驱动 19/19、
+  conformance 19/19、体积门禁 `hello` 22,016 / `fib` 25,600（+0.0%）全绿；
+  `tests/` 下 385 个 `.v`，总回归 634 项。`net` 组 12 项仍待回环恢复后复跑。
+
 - **`vlib/i18n` 多语对照文案表（P4 标准库，2026-12-14）**：整张表是一份 CSV，
   第一列 key、其余列 locale，表头写语言名，**同一句话的各语种并排在同一行**——
   这是为了人工对照与查漏：`missing()` 逐条列出空格（`key<TAB>locale`）、
@@ -243,7 +266,15 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `V: <missing>`（每次文件不同、重跑即绿），属内存压力下的环境抖动。
 - `tests/c_only/net` 的用例依赖本机回环 TCP。若回环异常（监听已建立、对端却收不到
   SYN，2026-12-14 在 Windows 本机出现过一次），该组表现为**卡住**而不是失败；
-  这类故障与代码无关，重启或换机后复跑即可。
+  这类故障与代码无关，重启或换机后复跑即可。当天用三段对照定性：V 客户端连
+  Python 服务端成功、Python 客户端连 V 服务端超时、V 连 V 也超时，而**纯 gcc
+  编的 C 监听程序在 `127.0.0.1` 上同样收不到连接**、把服务端改绑 `0.0.0.0` 后从
+  局域网地址连接完全正常——因此判定为操作系统/安全软件层的回环入站拦截。
+- 局部变量名不能与运行时辅助函数撞名：C 生成器把局部变量写成 `v_<name>`，
+  名字取 `eq`/`add`/`neg` 之类会与 `v_eq`/`v_add`/`v_neg` 撞车，报错停在 C 行号上
+  （`function pointer expected`）。改名即可（本次把 `sep` 而不是 `eq` 用在新代码里）。
+  曾尝试在 sem 阶段按名字直接拒绝，但自举解析器自己就用 `neg`/`sub` 做局部名，
+  一刀切会把自举编译打断，故只记档不做检查。
 
 ### Changed
 

@@ -16,6 +16,11 @@ pub const msg_err_content_length = 'invalid content-length `{value}`'
 pub const msg_err_chunk_head = 'chunked body: missing chunk size line'
 pub const msg_err_chunk_size = 'chunked body: invalid chunk size `{line}`'
 
+// 服务端（server.v）。
+pub const msg_err_bind = 'cannot listen on {host}: {why}'
+pub const msg_err_empty_request = 'empty request: client closed before request line'
+pub const msg_err_request_line = 'malformed request line `{line}`'
+
 pub fn fill(tpl string, key string, val string) string {
 	return tpl.replace('{' + key + '}', val)
 }
