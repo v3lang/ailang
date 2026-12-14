@@ -171,6 +171,18 @@ mut:
 	has_ret bool
 	err     string
 	unsup   string
+	// pos 是最近访问的节点起点（字节偏移），err_pos 是报错瞬间的快照；-1 表示未知。
+	pos     int
+	err_pos int
+	// 结构体名 -> 声明起点，供嵌入检查之类“按名字找声明”的诊断用。
+	sdpos   map[string]int
+}
+
+// at_node 把一个节点的起点记为当前位置（pos < 0 时保持原值）。
+fn (mut c Checker) at_node(n vparse.Node) {
+	if n.pos >= 0 {
+		c.pos = n.pos
+	}
 }
 
 fn child(n vparse.Node, tag string) vparse.Node {
@@ -357,12 +369,14 @@ fn ends_with_at(t string, needle string) bool {
 fn (mut c Checker) fail_fe(msg string) {
 	if c.err == '' {
 		c.err = msg
+		c.err_pos = c.pos
 	}
 }
 
 fn (mut c Checker) fail_sem(msg string) {
 	if c.err == '' {
 		c.err = sem_prefix + msg
+		c.err_pos = c.pos
 	}
 }
 
@@ -825,6 +839,7 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			if cd.tag != 'const' {
 				continue
 			}
+			c.at_node(cd)
 			name := cd.text
 			if c.has_const[name] {
 				c.fail_fe(fill1(msg_dup_const, 'name', name))
@@ -882,6 +897,7 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			if sd.tag != 'struct' {
 				continue
 			}
+			c.at_node(sd)
 			name := sd.text
 			if c.has_sfield[name] {
 				c.fail_fe(fill1(msg_dup_struct, 'name', name))
@@ -911,6 +927,7 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			c.has_sfield[name] = true
 			c.nf[name] = names.len
 			c.smod[name] = '<main>'
+			c.sdpos[name] = sd.pos
 		}
 	}
 	// 方法：只记返回类型与方法名，用来判“已知方法”与接收者类型不对。
@@ -1000,6 +1017,7 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			if ad.tag != 'alias' {
 				continue
 			}
+			c.at_node(ad)
 			name := ad.text
 			t := child(ad, 'type')
 			if t.tag == 'none' || t.text == '' {
@@ -1037,6 +1055,7 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			if fd.tag != 'fn' {
 				continue
 			}
+			c.at_node(fd)
 			name := fd.text
 			mut pnames := []string{}
 			for p in fd.kids {
@@ -1100,6 +1119,10 @@ fn (mut c Checker) check_embed(root string, parent string, stack []string) {
 				path << x
 			}
 			path << parent
+			spawn := c.sdpos[parent]
+			if spawn >= 0 {
+				c.pos = spawn
+			}
 			c.fail_sem(fill1(msg_sem_embed_cycle, 'path', strings.join(path, ' -> ')))
 			return
 		}
@@ -1119,6 +1142,10 @@ fn (mut c Checker) check_embed(root string, parent string, stack []string) {
 		}
 		ft := c.field_type_of(parent, f)
 		if !c.has_sfield[ft] {
+			pp := c.sdpos[parent]
+			if pp >= 0 {
+				c.pos = pp
+			}
 			c.fail_sem(fill2(msg_sem_embed_type, 'struct', parent, 'field', f))
 			return
 		}
@@ -1185,6 +1212,7 @@ fn (mut c Checker) check_consts(tree vparse.Node) {
 			if cd.tag != 'const' {
 				continue
 			}
+			c.at_node(cd)
 			name := cd.text
 			if cd.kids.len < 1 {
 				continue
@@ -1246,6 +1274,14 @@ fn (mut c Checker) check_consts(tree vparse.Node) {
 				chain << name
 			}
 			chain.sort()
+			// 位置取文件里最后一条常量声明（Python 侧报的是“最后访问到的那条”）。
+			for b2 in kids_tagged(tree, 'consts') {
+				for c2 in b2.kids {
+					if c2.tag == 'const' && c2.pos > c.pos {
+						c.pos = c2.pos
+					}
+				}
+			}
 			c.fail_sem(fill1(msg_const_cycle, 'chain', strings.join(chain, ' -> ')))
 			return
 		}
@@ -3200,6 +3236,9 @@ fn (mut c Checker) stmt(st vparse.Node) {
 	if c.err != '' {
 		return
 	}
+	if st.pos >= 0 {
+		c.pos = st.pos
+	}
 	if st.tag == 'expr' {
 		if st.kids.len > 0 {
 			t := c.expr_type(st.kids[0])
@@ -3844,6 +3883,11 @@ fn (mut c Checker) fn_body(fd vparse.Node) {
 	if name.starts_with('C.') {
 		return
 	}
+	// 函数级位置：语句之外的诊断（缺 return、参数重名等）报在函数头上，
+	// 与 Python 侧 `func_spans` 的口径一致。
+	if fd.pos >= 0 {
+		c.pos = fd.pos
+	}
 	c.ret = c.fn_ret[name]
 	c.scope = map[string]string{}
 	c.has_var = map[string]bool{}
@@ -4168,6 +4212,7 @@ fn (mut c Checker) check_ffi(tree vparse.Node) {
 			if fd.tag != 'fn' || !fd.text.starts_with('C.') {
 				continue
 			}
+			c.at_node(fd)
 			pt := child(fd, 'ptypes')
 			for pk in pt.kids {
 				if pk.tag != 'ptype' {
@@ -4189,7 +4234,17 @@ fn (mut c Checker) check_ffi(tree vparse.Node) {
 }
 
 // check 返回 (诊断, 未覆盖的构造)。诊断已带/不带 `sem: ` 前缀，与参照实现同形。
-pub fn check(tree vparse.Node, src_path string) (string, string) {
+// diag_line 把诊断拼成 `<file>:<line>:<col>: vc: error: ...`；
+// 位置未知（pos < 0）时退回不带位置的旧格式。
+pub fn diag_line(src string, src_path string, diag string, pos int) string {
+	if pos < 0 || pos > src.len {
+		return src_path + ': vc: error: ' + diag
+	}
+	line, col := vparse.line_col(src, pos)
+	return src_path + ':' + str(line) + ':' + str(col) + ': vc: error: ' + diag
+}
+
+pub fn check(tree vparse.Node, src_path string) (string, string, int) {
 	mut c := Checker{
 		fn_params:  map[string]string{}
 		fn_np:      map[string]int{}
@@ -4241,6 +4296,9 @@ pub fn check(tree vparse.Node, src_path string) (string, string) {
 		cur_mod:    'main'
 		mod_fn:     map[string]bool{}
 		mpub:       map[string]bool{}
+		sdpos:      map[string]int{}
+		pos:        -1
+		err_pos:    -1
 	}
 	modname := child(tree, 'module').text
 	if modname != '' {
@@ -4248,15 +4306,15 @@ pub fn check(tree vparse.Node, src_path string) (string, string) {
 	}
 	c.collect(tree)
 	if c.err != '' {
-		return c.err, ''
+		return c.err, '', c.err_pos
 	}
 	c.check_ffi(tree)
 	if c.err != '' {
-		return c.err, ''
+		return c.err, '', c.err_pos
 	}
 	c.collect_imports(tree, src_path)
 	if c.err != '' {
-		return c.err, ''
+		return c.err, '', c.err_pos
 	}
 	for blk in kids_tagged(tree, 'fns') {
 		for fd in blk.kids {
@@ -4265,9 +4323,9 @@ pub fn check(tree vparse.Node, src_path string) (string, string) {
 			}
 			c.fn_body(fd)
 			if c.err != '' {
-				return c.err, ''
+				return c.err, '', c.err_pos
 			}
 		}
 	}
-	return '', c.unsup
+	return '', c.unsup, -1
 }

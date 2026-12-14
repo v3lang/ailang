@@ -830,14 +830,14 @@ fn type_slot(tag string) int {
 // subst_slot 替换单个类型槽：lit 文本、list 里的逐个 lit，或继续递归。
 fn subst_slot(n vparse.Node, b vtypes.Binds) vparse.Node {
 	if n.tag == 'lit' || n.tag == 'int' {
-		return vparse.Node{tag: n.tag, text: vtypes.subst(n.text, b), has: n.has, kids: n.kids}
+		return vparse.Node{tag: n.tag, text: vtypes.subst(n.text, b), has: n.has, kids: n.kids, pos: n.pos}
 	}
 	if n.tag == 'list' {
 		mut kids := []vparse.Node{}
 		for k in n.kids {
 			kids << subst_slot(k, b)
 		}
-		return vparse.Node{tag: 'list', text: n.text, has: n.has, kids: kids}
+		return vparse.Node{tag: 'list', text: n.text, has: n.has, kids: kids, pos: n.pos}
 	}
 	return subst_node(n, b)
 }
@@ -858,7 +858,7 @@ fn subst_node(n vparse.Node, b vtypes.Binds) vparse.Node {
 		}
 		i = i + 1
 	}
-	return vparse.Node{tag: n.tag, text: n.text, has: n.has, kids: kids}
+	return vparse.Node{tag: n.tag, text: n.text, has: n.has, kids: kids, pos: n.pos}
 }
 
 fn subst_body(body []vparse.Node, b vtypes.Binds) []vparse.Node {
@@ -924,21 +924,21 @@ fn (mut g G) ctif_nested(st vparse.Node, b vtypes.Binds) vparse.Node {
 	for i < st.kids.len {
 		k := st.kids[i]
 		if st.tag == 'block' && i == 0 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b), pos: k.pos}
 		} else if st.tag == 'if' && i == 1 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b), pos: k.pos}
 		} else if st.tag == 'if' && i == 2 && k.tag != 'nil' {
 			kids << g.ctif_nested(k, b)
 		} else if st.tag == 'for' && i == 3 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b), pos: k.pos}
 		} else if st.tag == 'forin' && i == 2 {
-			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b)}
+			kids << vparse.Node{tag: k.tag, text: k.text, has: k.has, kids: g.select_ctif(k.kids, b), pos: k.pos}
 		} else {
 			kids << g.ctif_nested(k, b)
 		}
 		i = i + 1
 	}
-	return vparse.Node{tag: st.tag, text: st.text, has: st.has, kids: kids}
+	return vparse.Node{tag: st.tag, text: st.text, has: st.has, kids: kids, pos: st.pos}
 }
 
 // owner_base 取 `Name[T]` 的 `Name` 部分。
@@ -4601,9 +4601,9 @@ fn compile_to_c(src_path string, out_path string, opt bool) (int, []string) {
 	// 语义检查（自举第二步）：口径与 Python 侧 `sem.py` 一致；检查器覆盖不到的
 	// 构造返回 unsupported，此时按“不检查”继续生成，绝不因为缺口拒掉合法程序。
 	tree := vparse.dump_program(p)
-	diag, unsup := vsem.check(tree, src_path)
+	diag, unsup, dpos := vsem.check(tree, src_path)
 	if unsup == '' && diag != '' {
-		eprintln(src_path + ': vc: error: ' + diag)
+		eprintln(vsem.diag_line(src, src_path, diag, dpos))
 		return 2, deps
 	}
 	mut g := G{

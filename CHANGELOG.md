@@ -22,6 +22,30 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **自举件的语义诊断补齐 `line:col`（第四步 S4，2026-12-15）**：`vparse.Node` 新增
+  `pos int`（源文件字节偏移，`-1` 为未知），九个构造器补 `pos: -1`，新增
+  `stamp(n, pos)` 与 `line_col(src, offset)`（逐字节扫 `chr(10)`，返回 1 起的行/列）。
+  打点走"入口"而不是全量 span：`parse_stmt()`/`parse_expr()` 先记 `token_pos()` 再
+  `stamp()` 内层结果，节点位置 = 该语句/表达式的第一个 token；声明不是
+  `parse_stmt` 产出的节点，因此另记 `Parser.dpos`（`struct:/gstruct:/iface:/enum:/fn:/
+  gfn:/method:/const:/alias:` + 名字 → 起点+1），由 `dump_program` 造节点时打点。
+  `vsem.Checker` 新增 `pos`/`err_pos`/`sdpos`：`stmt()`、`fn_body()` 与常量/别名/函数
+  /FFI/结构体循环入口把位置快照进 `c.pos`，`fail_fe`/`fail_sem` 再把快照写进
+  `err_pos`（`-1` 时退回原来不带位置的格式）；`check()` 改返回三元
+  `(diag, unsup, pos)`，新增 `vsem.diag_line()` 统一拼
+  `<file>:<line>:<col>: vc: error: <msg>`，`selfhost/codegen.v` 与 `selfhost/sem.v`
+  都改走它。位置透传补齐 8 处节点字面量（`codegen` 的 `subst`/`select_ctif`/四个
+  ctif 展开/list 重建、`vmodules.ex`、`viropt.rebuild`），AST 差分不受影响（`dump`
+  不输出 `pos`）。`tests/run_sem_diff_tests.py` 加 `--check-pos`：116 条拒绝
+  **same=115 / diff=0 / quirk=1**，唯一 quirk 是 `p := unsafe { voidptr('x') }`
+  （Python 侧该语句的 span 落在 unsafe 操作数上，自举报真正的语句起点），已在脚本里
+  列 `POS_QUIRKS` 并写明原因。同一脚本新增 `--max-mismatch N`，`make test-sem` 与
+  `scripts/ci_linux.sh` 改走 `--check-pos --max-mismatch 2`：把两条历史「同判定、
+  首条错文不同」钉成基线（出现第三条即失败），位置差异则零容忍——门禁因此从
+  「已知红」变成真正能拦住回归的绿灯。种子重生成 **5,276,072 字节 / SHA-256 `1B1F4C3AB1B9…`**，
+  `build_selfhost.ps1` 三步全绿、`run_selfhost_compile_tests.py` 33 项全过、体积门禁
+  `hello` 22,016 / `fib` 25,600（+0.0%）。
+
 - **`bootstrap/stage1.c`：构建链不再需要 Python（2026-12-14）**：把 `vtcc.py --no-opt`
   对 `selfhost/codegen.v` 的输出（3,124,129 字节）随仓库提交，配 `build_selfhost.sh` /
   `build_selfhost.ps1` 与 `make bootstrap` / `make bootstrap-check`：种子 C →

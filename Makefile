@@ -85,7 +85,7 @@ test-compile: $(BIN)
 	python3 ./tests/run_selfhost_compile_tests.py
 
 test-sem: $(BIN)
-	python3 ./tests/run_sem_diff_tests.py
+	python3 ./tests/run_sem_diff_tests.py --check-pos --max-mismatch 2
 
 test-size: $(BIN)
 	python3 ./tests/run_size_gate.py

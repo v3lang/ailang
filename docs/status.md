@@ -877,8 +877,13 @@ fn main() {
   种子与不动点比对走默认路径），`selfhost/vcache` 提供默认开启的 SHA-256 内容寻址
   构建缓存（`--no-cache`/`--cache-dir`/`--cache-stats`/`--cache-clear`）。
   `-O` 对编译器自身只省千分之一量级，别把它当瘦身手段。
-- 位置信息：`vparse` 的 AST 无 span，自举件的语义诊断只有 `<file>: vc: error: <msg>`，
-  没有 `line:col`；补齐要先把 span 模型加进 AST（S3 之后）。
+- 位置信息（第四步 S4）：`vparse.Node` 带 `pos`（源文件字节偏移，`-1` 为未知），
+  自举件的语义诊断与 Python 侧同形 `<file>:<line>:<col>: vc: error: sem: ...`。
+  打点在 `parse_stmt`/`parse_expr` 入口（节点位置 = 第一个 token），声明位置另记
+  `Parser.dpos` 并在 `dump_program` 打点；`vsem` 在 `stmt()`/`fn_body()`/各声明循环
+  入口快照位置，`fail_*` 时把快照存进 `err_pos`。
+  差分：`tests/run_sem_diff_tests.py --check-pos` 比 line:col，116 条拒绝里
+  `same=115 / diff=0 / quirk=1`。
 - 内存：`selfhost/codegen.v` 的 64 位自举峰值本就在 4 GB 量级（`vsem` 接入后还要多建
   一遍 AST dump），4 GB 机器会被 OOM kill，与 Python 驱动路径同一已知限制；
   脚本此时打印提示并以非 0 退出。
@@ -980,8 +985,8 @@ HTTP 服务端模块、纯函数用例与示例后为 445/445，P4-8 的 panic/�
 等五个用例后为 450/450）。
 `make test-ast`（F2 AST dump 差分）同理不计入 634：`selfhost/parse.v` 与
 `tests/dump_ast.py` 的树形输出逐行比对同一批 `.v`（0.4.0 时 428 个），425 例一致、25 例是
-两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置，
-位置信息依赖 Python 侧的 `id(node)`，留到有稳定 span 模型之后再进差分）。
+两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置：dump
+本身不输出 `pos`，位置由 `make test-sem --check-pos` 单独比，见上）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 633 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
 参考 C 源码再逐字节比对，F3-6 收官后 200 个文件全部一致、0 个 `unsupported`

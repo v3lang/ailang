@@ -49,9 +49,12 @@ PATH 上的 `tcc`/`gcc` 找。
   `build_selfhost.ps1` 在 stage1→bin 与 `hello` 冒烟两步显式加 `--no-cache`，
   避免缓存命中把不动点问题盖住。需要更小的产物时用 `bin/vlang -O`，对编译器自身
   只省千分之一量级（见 `CHANGELOG.md` 的 S3 条目）。
-- **诊断不带位置**：`vparse` 的 AST 没有 span，自举报的语义诊断只有
-  `<file>: vc: error: <msg>`，没有 `line:col`（Python 侧有）。补齐位置要先把
-  span 模型加进 AST，排在 S2 之后。
+- **诊断带位置**（第四步 S4）：`vparse.Node` 有 `pos`（源文件字节偏移，`-1`
+  表示未知），自举报的语义诊断与 Python 侧同形：
+  `<file>:<line>:<col>: vc: error: sem: ...`。位置口径是"语句起点 / 表达式起点 /
+  声明起点"，与 Python 的 `at(span)` 一致；唯一已知差异是
+  `p := unsafe { cast(x) }` 这类语句（Python 的 span 落在 unsafe 操作数上，
+  自举报语句真正的起点），差分脚本把它列进 `POS_QUIRKS`。
 - **不含第三方二进制**：`third/` 只入库 README，C 编译器请用系统自带的，
   或先跑 `scripts/setup_tools.py`。
 - **平台中立**：同一份种子在 Windows 与 Linux 上由 `vtcc.py` 复算都是同一串字节

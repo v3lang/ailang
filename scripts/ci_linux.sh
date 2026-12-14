@@ -60,7 +60,9 @@ TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
 
 echo "== semantic checks: vsem vs sem.py ($CC_KIND) =="
 # The reference side is the Python compiler, so this suite needs python3.
-python3 tests/run_sem_diff_tests.py --cc "$CC_KIND"
+# --check-pos also diffs line:col; --max-mismatch pins the two long-standing
+# "same verdict, different first error" cases so a third one still fails CI.
+python3 tests/run_sem_diff_tests.py --cc "$CC_KIND" --check-pos --max-mismatch 2
 
 echo "== self-hosted one-step compile driver ($CC_KIND) =="
 # The suite picks its C compiler from $TCC (or third/tcc), same as the other

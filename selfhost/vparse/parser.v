@@ -38,42 +38,73 @@ pub mut:
 	text string
 	has  bool
 	kids []Node
+	// pos 是节点起点在源文件里的字节偏移，-1 表示未知。只有解析器用 stamp()
+	// 打过点的节点才有值；dump 不输出它，所以 AST 差分契约不受影响。
+	pos  int
 }
 
 pub fn n0(tag string) Node {
-	return Node{tag: tag, text: '', has: false, kids: []Node{}}
+	return Node{tag: tag, text: '', has: false, kids: []Node{}, pos: -1}
 }
 
 pub fn nl(tag string, text string) Node {
-	return Node{tag: tag, text: text, has: true, kids: []Node{}}
+	return Node{tag: tag, text: text, has: true, kids: []Node{}, pos: -1}
 }
 
 pub fn nk(tag string, kids []Node) Node {
-	return Node{tag: tag, text: '', has: false, kids: kids}
+	return Node{tag: tag, text: '', has: false, kids: kids, pos: -1}
 }
 
 pub fn n1(tag string, a Node) Node {
-	return Node{tag: tag, text: '', has: false, kids: [a]}
+	return Node{tag: tag, text: '', has: false, kids: [a], pos: -1}
 }
 
 pub fn n2(tag string, a Node, b Node) Node {
-	return Node{tag: tag, text: '', has: false, kids: [a, b]}
+	return Node{tag: tag, text: '', has: false, kids: [a, b], pos: -1}
 }
 
 pub fn n3(tag string, a Node, b Node, c Node) Node {
-	return Node{tag: tag, text: '', has: false, kids: [a, b, c]}
+	return Node{tag: tag, text: '', has: false, kids: [a, b, c], pos: -1}
 }
 
 pub fn n4(tag string, a Node, b Node, c Node, d Node) Node {
-	return Node{tag: tag, text: '', has: false, kids: [a, b, c, d]}
+	return Node{tag: tag, text: '', has: false, kids: [a, b, c, d], pos: -1}
 }
 
 pub fn nl1(tag string, text string, a Node) Node {
-	return Node{tag: tag, text: text, has: true, kids: [a]}
+	return Node{tag: tag, text: text, has: true, kids: [a], pos: -1}
 }
 
 pub fn nl2(tag string, text string, a Node, b Node) Node {
-	return Node{tag: tag, text: text, has: true, kids: [a, b]}
+	return Node{tag: tag, text: text, has: true, kids: [a, b], pos: -1}
+}
+
+// stamp 给节点打上起点字节偏移。解析器在语句/表达式入口调用它，
+// 所以一个节点的 pos 指向它**第一个 token**，语义诊断据此报 line:col。
+pub fn stamp(n Node, pos int) Node {
+	mut m := n
+	m.pos = pos
+	return m
+}
+
+// line_col 把字节偏移换算成 1 起的行号与列号；越界偏移按文件末尾算。
+// 只在真正报诊断时调用，所以逐字节扫描的代价可以接受。
+pub fn line_col(src string, offset int) (int, int) {
+	mut line := 1
+	mut start := 0
+	mut i := 0
+	mut limit := offset
+	if limit > src.len {
+		limit = src.len
+	}
+	for i < limit {
+		if segstr(src, i, i + 1) == chr(10) {
+			line = line + 1
+			start = i + 1
+		}
+		i = i + 1
+	}
+	return line, offset - start + 1
 }
 
 // ---------------------------------------------------------------- declarations
@@ -573,6 +604,13 @@ pub mut:
 	pattern_depth   int
 	uses_unsafe     bool
 
+	// 声明起点：键形如 `struct:Foo`、`fn:main`、`method:Foo.bar`，值是
+	// 起点字节偏移 + 1（0 表示“没记过”）。声明不是 `parse_stmt` 产出的
+	// Node，所以位置单独记在这里，`dump_program` 造节点时再用它打点。
+	dpos map[string]int
+	// 当前声明的起点，由 `parse_program` 每一轮开头填好。
+	decl_pos int
+
 	// Scratch slots: the subset has no multi-return methods, so routines that
 	// need to hand back several values park them here.
 	sc_params   []string
@@ -607,6 +645,8 @@ pub fn new_parser(toks []vlex.Token) Parser {
 		gfns: []MethodDecl{}
 		consts_n: []string{}
 		consts_v: []Node{}
+		dpos: map[string]int{}
+		decl_pos: -1
 		import_aliases: []string{}
 		pub_funcs: []string{}
 		pub_structs: []string{}
@@ -640,6 +680,15 @@ pub fn (p Parser) tok_at(i int) vlex.Token {
 
 pub fn (p Parser) cur() vlex.Token {
 	return p.tok_at(p.pos)
+}
+
+// token_pos 是当前 token 的字节偏移，越界（文件末尾）返回 -1。
+// stamp 用它给节点打点；节点 pos 为 -1 时诊断不带位置。
+pub fn (p Parser) token_pos() int {
+	if p.pos >= p.toks.len {
+		return -1
+	}
+	return p.toks[p.pos].pos
 }
 
 pub fn (p Parser) at_kind(kind string) bool {
@@ -1068,6 +1117,7 @@ pub fn (mut p Parser) add_const(name string, node Node) bool {
 
 pub fn (mut p Parser) parse_const_item() {
 	name := p.take_id()
+	p.mark_decl('const:' + name)
 	p.take_p('=')
 	if p.bad {
 		return
@@ -1106,6 +1156,7 @@ pub fn (mut p Parser) parse_const_decl(public bool) {
 
 pub fn (mut p Parser) parse_type_item() {
 	name := p.take_id()
+	p.mark_decl('alias:' + name)
 	if p.struct_idx(name) >= 0 || p.enum_idx(name) >= 0 || p.alias_of(name) != ''
 		|| p.is_sum(name) {
 		p.fail_raw('duplicate type ' + name)
@@ -1188,6 +1239,7 @@ pub fn (mut p Parser) parse_type_decl(public bool) {
 pub fn (mut p Parser) parse_enum_decl(public bool) {
 	p.take_kw('enum')
 	name := p.take_id()
+	p.mark_decl('enum:' + name)
 	if p.enum_idx(name) >= 0 || p.struct_idx(name) >= 0 || p.alias_of(name) != ''
 		|| p.is_sum(name) {
 		p.fail_raw('duplicate enum ' + name)
@@ -1608,6 +1660,11 @@ pub fn (mut p Parser) parse_struct_decl(public bool) {
 		p.fail_raw('duplicate struct ' + name)
 		return
 	}
+	if p.at_p('[') {
+		p.mark_decl('gstruct:' + name)
+	} else {
+		p.mark_decl('struct:' + name)
+	}
 	mut tparams := []string{}
 	if p.at_p('[') {
 		p.parse_type_params()
@@ -1720,6 +1777,7 @@ pub fn (mut p Parser) parse_struct_decl(public bool) {
 pub fn (mut p Parser) parse_interface_decl(public bool) {
 	p.take_kw('interface')
 	name := p.take_id()
+	p.mark_decl('iface:' + name)
 	p.take_p('{')
 	mut methods := []IfaceMethod{}
 	mut seen := []string{}
@@ -1762,6 +1820,7 @@ pub fn (mut p Parser) parse_interface_decl(public bool) {
 	}
 }
 pub fn (mut p Parser) parse_fn_decl(name string, public bool) {
+	p.mark_decl('fn:' + name)
 	p.parse_params()
 	if p.bad {
 		return
@@ -1810,6 +1869,7 @@ pub fn (mut p Parser) parse_fn_decl(name string, public bool) {
 }
 
 pub fn (mut p Parser) parse_generic_func(name string, public bool) {
+	p.mark_decl('gfn:' + name)
 	p.parse_type_params()
 	if p.bad {
 		return
@@ -1900,6 +1960,7 @@ pub fn (mut p Parser) parse_method_decl(public bool) {
 		return
 	}
 	base, _, gen := generic_type_parts(stype)
+	p.mark_decl('method:' + stype + '.' + name)
 	if gen && p.gstruct_idx(base) >= 0 {
 		if didx.len > 0 {
 			p.fail_raw('generic method cannot have defaults')
@@ -1935,9 +1996,22 @@ pub fn (mut p Parser) parse_method_decl(public bool) {
 
 // ---------------------------------------------------------------- program
 
+// decl_start 取声明的起点偏移；没记过返回 -1。
+fn (p Parser) decl_start(key string) int {
+	return p.dpos[key] - 1
+}
+
+// mark_decl 记下一条声明的起点（`parse_program` 每轮开头填 decl_pos）。
+fn (mut p Parser) mark_decl(key string) {
+	if p.decl_pos >= 0 {
+		p.dpos[key] = p.decl_pos + 1
+	}
+}
+
 pub fn (mut p Parser) parse_program() {
 	p.parse_module_header()
 	for !p.bad && !p.at_kind('eof') {
+		p.decl_pos = p.token_pos()
 		if p.at_p('#') {
 			p.parse_include()
 			continue
@@ -2064,7 +2138,8 @@ pub fn (mut p Parser) parse_match_pattern() Node {
 }
 
 pub fn (mut p Parser) parse_stmt() Node {
-	return p.parse_stmt_inner()
+	start := p.token_pos()
+	return stamp(p.parse_stmt_inner(), start)
 }
 
 pub fn (mut p Parser) parse_stmt_inner() Node {
@@ -2375,7 +2450,8 @@ pub fn (p Parser) type_at(pos int) bool {
 // ---------------------------------------------------------------- expressions
 
 pub fn (mut p Parser) parse_expr() Node {
-	return p.parse_or()
+	start := p.token_pos()
+	return stamp(p.parse_or(), start)
 }
 
 pub fn (mut p Parser) parse_or() Node {
@@ -3097,13 +3173,15 @@ pub fn dump_program(p Parser) Node {
 
 	mut consts := n0('consts')
 	for name in sorted_copy(p.consts_n) {
-		consts.kids << nl1('const', name, p.consts_v[idx_of(p.consts_n, name)])
+		consts.kids << stamp(nl1('const', name, p.consts_v[idx_of(p.consts_n, name)]),
+			p.decl_start('const:' + name))
 	}
 	prog.kids << consts
 
 	mut aliases := n0('aliases')
 	for name in sorted_copy(p.aliases_n) {
-		aliases.kids << nl1('alias', name, nl('type', p.alias_of(name)))
+		aliases.kids << stamp(nl1('alias', name, nl('type', p.alias_of(name))),
+			p.decl_start('alias:' + name))
 	}
 	prog.kids << aliases
 
@@ -3133,7 +3211,7 @@ pub fn dump_program(p Parser) Node {
 			node.kids << nl1('member', decl.members[k], nl('value', str(decl.values[k])))
 			k++
 		}
-		enums.kids << node
+		enums.kids << stamp(node, p.decl_start('enum:' + name))
 	}
 	prog.kids << enums
 
@@ -3151,7 +3229,7 @@ pub fn dump_program(p Parser) Node {
 				' embed=' + b2s(field.embed)
 			node.kids << nl2('field', field.name, nl('type', field.typ), nl('meta', flags))
 		}
-		structs.kids << node
+		structs.kids << stamp(node, p.decl_start('struct:' + name))
 	}
 	prog.kids << structs
 
@@ -3169,7 +3247,7 @@ pub fn dump_program(p Parser) Node {
 		for field in decl.fields {
 			node.kids << nl1('field', field.name, nl('type', field.typ))
 		}
-		gstructs.kids << node
+		gstructs.kids << stamp(node, p.decl_start('gstruct:' + name))
 	}
 	prog.kids << gstructs
 
@@ -3197,7 +3275,7 @@ pub fn dump_program(p Parser) Node {
 			item.kids << nl('ret', method.ret)
 			node.kids << item
 		}
-		ifaces.kids << node
+		ifaces.kids << stamp(node, p.decl_start('iface:' + name))
 	}
 	prog.kids << ifaces
 
@@ -3220,7 +3298,7 @@ pub fn dump_program(p Parser) Node {
 		mut body := n0('body')
 		body.kids << nk('list', decl.body)
 		node.kids << body
-		fns.kids << node
+		fns.kids << stamp(node, p.decl_start('fn:' + name))
 	}
 	prog.kids << fns
 
@@ -3246,7 +3324,7 @@ pub fn dump_program(p Parser) Node {
 		mut body := n0('body')
 		body.kids << nk('list', decl.body)
 		node.kids << body
-		methods.kids << node
+		methods.kids << stamp(node, p.decl_start('method:' + owner + '.' + mname))
 	}
 	prog.kids << methods
 
@@ -3270,7 +3348,7 @@ pub fn dump_program(p Parser) Node {
 		mut body := n0('body')
 		body.kids << nk('list', decl.body)
 		node.kids << body
-		gmethods.kids << node
+		gmethods.kids << stamp(node, p.decl_start('method:' + owner + '.' + mname))
 	}
 	prog.kids << gmethods
 
@@ -3290,7 +3368,7 @@ pub fn dump_program(p Parser) Node {
 		mut body := n0('body')
 		body.kids << nk('list', decl.body)
 		node.kids << body
-		gfns.kids << node
+		gfns.kids << stamp(node, p.decl_start('gfn:' + name))
 	}
 	prog.kids << gfns
 

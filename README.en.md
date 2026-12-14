@@ -106,7 +106,8 @@ inside `selfhost/codegen.v`, so the bootstrapped compiler reports
 mismatched generic arguments and the like.
 `make test-sem` diffs it against `sem.py` over the corpus (331 files: 213 accept /
 116 reject / 0 unsupported / 2 same-verdict-different-first-error / 95 skipped,
-zero false rejections).
+zero false rejections). With `--check-pos` it also compares `line:col`: 115 of the
+116 rejections match position-for-position, 1 is a known quirk on the Python side.
 
 The bootstrapped compiler also has its own middle end and cache: `-O`/`--opt` turns on
 constant folding (off by default; the seed and every fixed-point comparison run the

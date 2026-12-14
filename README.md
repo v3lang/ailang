@@ -87,7 +87,8 @@ pwsh -NoProfile -File build_selfhost.ps1 -Check
 所以自举件对 `x int = 'abc'`、未知函数、私有字段、泛型实参不匹配等自己就能报
 `vc: error: sem: ...` 并以 2 退出。`make test-sem` 把它和 `sem.py` 在语料上对拍
 （331 个文件：213 accept / 116 reject / 0 unsupported / 2 条「同样拒绝、文案优先级
-不同」/ 95 skipped，误拒为 0）。
+不同」/ 95 skipped，误拒为 0）；加 `--check-pos` 还比 `line:col`，
+116 条拒绝里 115 条位置逐字相同、1 条是 Python 侧的已知怪癖。
 
 自举件自己也有中端与缓存：`-O`/`--opt` 打开常量折叠（默认关，种子与不动点比对都走
 默认路径），构建缓存默认开（`--no-cache`、`--cache-dir`、`--cache-stats`、

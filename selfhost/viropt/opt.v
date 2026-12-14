@@ -220,7 +220,7 @@ fn (mut o Opt) rebuild(n vparse.Node) vparse.Node {
 	if !changed {
 		return n
 	}
-	return vparse.Node{tag: n.tag, text: n.text, has: n.has, kids: kids}
+	return vparse.Node{tag: n.tag, text: n.text, has: n.has, kids: kids, pos: n.pos}
 }
 
 fn (mut o Opt) bin(n vparse.Node) vparse.Node {

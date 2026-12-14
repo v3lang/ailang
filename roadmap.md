@@ -725,6 +725,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] `tests/run_selfhost_compile_tests.py` 增加三项语义用例（19 → 24 项）
 - [ ] 位置信息要先给 AST 加 span 模型（S2 已完成欠检补齐，见下一节）
 
+
+
 ### 未发布增量：第二步 S3，`viropt`/`vcache` 的 V 版（2026-12-15）
 
 - [x] `selfhost/viropt`：`-O`/`--opt` 中端常量折叠（整数字面量四则/六比较、布尔
@@ -743,8 +745,36 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   ——编译器自身条件基本不是字面量，`-O` 不是瘦身手段，后续不要再指望它
 - [x] 种子重生成 5,241,791 字节 / SHA-256 `80B24D359DF3…`，`build_selfhost.ps1` 三步全绿、
   `hello` 22,016 / `fib` 25,600 门禁 +0.0%、`run_selfhost_compile_tests.py` 33 项全过
-- [ ] 下一步（第四步）：AST 加 span 模型，把 `line:col` 补进自举件的诊断；之后是
-  `-O` 与 GCC 组合的产物基准
+
+
+### 未发布增量：第四步 S4，AST span 与诊断位置（2026-12-15）
+
+目标：把 `line:col` 补进自举件的语义诊断，格式与 Python 侧 `sem.py` 对齐
+（`<file>:<line>:<col>: vc: error: sem: ...`）。
+
+- [x] `vparse.Node` 加 `pos int`（源文件字节偏移，`-1` 未知）；九个构造器补 `pos: -1`，
+  新增 `stamp(n, pos)`、`line_col(src, offset)`（逐字节扫 `\n`，返回 1 起的行/列）
+- [x] 打点走"入口"而不是全量 span：`parse_stmt()`/`parse_expr()` 先记
+  `token_pos()` 再 `stamp()` 内层结果，节点位置 = 该语句/表达式的第一个 token；
+  声明另记 `Parser.dpos`（键 `struct:/fn:/method:/const:/alias:/enum:/iface:/gstruct:/gfn:`），
+  `dump_program` 造节点时打点
+- [x] 节点字面量的位置透传：`codegen`（`subst`/`select_ctif`/ctif 展开/list 重建）、
+  `vmodules.ex`、`viropt.rebuild` 共 8 处补 `pos: 原节点.pos`，AST 差分不受影响
+  （`dump` 不输出 `pos`）
+- [x] `vsem.Checker` 加 `pos`/`err_pos`/`sdpos`：`stmt()`、`fn_body()`、常量/别名/函数/FFI/
+  结构体循环入口快照位置，`fail_fe`/`fail_sem` 把快照写进 `err_pos`（`-1` 时退回无位置）；
+  `check()` 返回三元 `(diag, unsup, pos)`，新增 `vsem.diag_line()` 统一拼诊断行
+- [x] `selfhost/codegen.v` 与 `selfhost/sem.v` 改用 `diag_line` 输出
+- [x] 差分门禁加 `--check-pos`：比 `line:col`，116 条拒绝 **same=115 / diff=0 / quirk=1**
+  （唯一 quirk 是 `p := unsafe { voidptr('x') }`，Python 侧的语句 span 落在 unsafe
+  操作数上，自举报真正的语句起点；已在脚本里列 `POS_QUIRKS` 并写明原因）
+- [x] 门禁补 `--max-mismatch N`：`make test-sem` 与 `scripts/ci_linux.sh` 改走
+  `--check-pos --max-mismatch 2`，把两条历史文案差异钉成基线（第三条即失败），
+  位置差异零容忍，脚本退出码从「恒 1」变成真正的绿灯
+- [x] 种子重生成 5,276,072 字节 / SHA-256 `1B1F4C3AB1B9…`（前缀）；
+  `build_selfhost.ps1` 三步全绿，`run_selfhost_compile_tests.py` 33 项全过，
+  `hello` 22,016 / `fib` 25,600 门禁 +0.0%
+- [ ] 下一步（第五步）：`-O` 与 GCC 组合的产物基准
 
 
 ### 未发布增量：第二步 S2，语义检查追平 Python（2026-12-15）

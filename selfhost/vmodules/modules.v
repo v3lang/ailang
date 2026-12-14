@@ -645,6 +645,7 @@ fn (mut r Resolver) ex_list(node vparse.Node) vparse.Node {
 		tag: node.tag
 		text: node.text
 		has: node.has
+		pos: node.pos
 		kids: kids
 	}
 }
