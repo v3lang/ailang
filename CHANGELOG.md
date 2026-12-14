@@ -21,10 +21,20 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
 到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。此后补上 P3 的线程与
 同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器；P4 陆续落地 `vlib/json`、
-`maps`/`flag`/`log`、`vlib/net` UDP 与 `net.http` 客户端。
+`maps`/`flag`/`log`、`vlib/net` UDP、`net.http` 客户端与 `vlib/crypto`。
 
 ### Added
 
+- **`vlib/crypto` 摘要与随机（P4 标准库，2026-12-14）**：`crypto.sha256.hexhash`、
+  `crypto.hmac.hex`/`verify`、`crypto.rand.hex` 三个子模块照官方命名分目录。
+  轮函数、填充、key 压缩、keyed digest 两轮计算都在运行时 `crt/funcs.c` 里，原因
+  直白：本子集完全没有位运算（`& | ^ ~`），纯 V 写不出摘要。随机源优先系统：
+  Windows 动态加载 `bcrypt.dll` 的 `BCryptGenRandom`（不新增链接依赖），其它平台
+  读 `/dev/urandom`；两者都拿不到时退回"时钟 + 计数器"混合，能区分值但不适合当密钥。
+  `hmac.verify` 长度不同立刻 false，其余按恒定工作量逐字节比较。用例
+  `tests/c_only/stdlib/crypto_hash.v`（15 行输出）：FIPS 180-4 与 RFC 4231 向量，
+  另加 1,000 字节 `'a'`（跨 16 个块）与 80 字节 key（走压缩分支）两例，期望值由
+  本机 Python `hashlib` 对照生成；随机行只断言长度/十六进制字符/两次不同。
 - **`vlib/net/http` HTTP/1.1 客户端（P4，2026-12-14）**：模块目录照官方命名落在
   `vlib/net/http/`（`import net.http`），由 `parse_url`、`Request`/`Response`、
   `get/post/send` 组成。`Url{scheme,host,port,path,query}` 只认 `http://`，
@@ -198,6 +208,12 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   缓存 21/21、版本 4/4、模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600 全绿；
   `tests/` 下 381 个 `.v`，总回归 628 项。自举 F4/F5 未在本轮复跑（语料含 `net` 用例，
   见 Known issues）。
+- **回归**（crypto 批次）：非网络 C-only 296 项通过、2 项跳过（`sqlite_basic` 缺库），
+  `net` 组 12 次调用仍待回环恢复后复跑；词法器差分 438/438、AST 差分 413+25、
+  C 生成差分 205/205、安全基线 6/6、模块 83/83、自举驱动契约 19/19、conformance 19/19、
+  IR 7/7、缓存 21/21、版本 4/4、模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600
+  全绿（运行时新增约 200 行摘要/随机代码全被裁剪掉，`bin/vlang` 编 `hello` 也是
+  22,016 字节）；`tests/` 下 382 个 `.v`，总回归 630 项。
 
 ### Known issues
 

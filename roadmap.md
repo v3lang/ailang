@@ -268,7 +268,9 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - `json2`：结构体 <-> JSON，编译期字段映射，错误定位；不依赖运行期反射。
 - `net`：TCP（已落地）+ UDP（已落地）；连接池、超时、取消；`net.http` 客户端/服务端。
 - TLS：mbedTLS 或 OpenSSL 绑定；证书加载、SNI、ALPN 基础。
-- 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`、`crypto`（哈希/HMAC/随机）。
+- 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`、`crypto`（哈希/HMAC/随机；
+  已落地 `crypto.sha256.hexhash`、`crypto.hmac.hex/verify`、`crypto.rand.hex`，轮函数在
+  `crt/funcs.c`，随机源走系统 API 且不新增链接依赖）。
 - i18n：翻译表、复数、模板插值、locale 协商。
 - 压缩：gzip/zstd（可先只做 gzip）。
 - 诊断与可观测：结构化日志、请求 ID、panic 捕获/堆栈。

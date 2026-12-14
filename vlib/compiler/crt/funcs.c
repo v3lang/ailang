@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <time.h>
 
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -2803,6 +2804,211 @@ static char *v_str_from_cp(long long cp) {
         out[3] = (char)(0x80 | (cp & 0x3F));
         out[4] = 0;
     }
+    return out;
+}
+
+/* ------------------------------------------------------- sha256 & hmac
+ * Digest and keyed digest live here rather than in the library written in the
+ * language itself: the subset has no bitwise operators at all, so the round
+ * function cannot be expressed in it.  Everything is one-shot over a C string,
+ * which means a body cannot carry a NUL byte; keys longer than one block are
+ * hashed down first, as the keyed-digest spec requires. */
+
+typedef struct {
+    unsigned int h[8];
+    unsigned long long total;
+    unsigned char buf[64];
+    unsigned int used;
+} VHash;
+
+static unsigned int v_hash_rotr(unsigned int x, int n) {
+    return (x >> n) | (x << (32 - n));
+}
+
+static void v_hash_block(VHash *s, const unsigned char *p) {
+    static const unsigned int k[64] = {
+        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u,
+        0x923f82a4u, 0xab1c5ed5u, 0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+        0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u, 0xe49b69c1u, 0xefbe4786u,
+        0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u,
+        0x06ca6351u, 0x14292967u, 0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+        0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u, 0xa2bfe8a1u, 0xa81a664bu,
+        0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au,
+        0x5b9cca4fu, 0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+        0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+    };
+    unsigned int w[64];
+    unsigned int a, b, c, d, e, f, g, hh, t1, t2, s0, s1, ch, maj;
+    int i;
+    for (i = 0; i < 16; i++) {
+        w[i] = ((unsigned int)p[i * 4] << 24) | ((unsigned int)p[i * 4 + 1] << 16) |
+               ((unsigned int)p[i * 4 + 2] << 8) | (unsigned int)p[i * 4 + 3];
+    }
+    for (i = 16; i < 64; i++) {
+        s0 = v_hash_rotr(w[i - 15], 7) ^ v_hash_rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        s1 = v_hash_rotr(w[i - 2], 17) ^ v_hash_rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = s->h[0]; b = s->h[1]; c = s->h[2]; d = s->h[3];
+    e = s->h[4]; f = s->h[5]; g = s->h[6]; hh = s->h[7];
+    for (i = 0; i < 64; i++) {
+        s1 = v_hash_rotr(e, 6) ^ v_hash_rotr(e, 11) ^ v_hash_rotr(e, 25);
+        ch = (e & f) ^ ((~e) & g);
+        t1 = hh + s1 + ch + k[i] + w[i];
+        s0 = v_hash_rotr(a, 2) ^ v_hash_rotr(a, 13) ^ v_hash_rotr(a, 22);
+        maj = (a & b) ^ (a & c) ^ (b & c);
+        t2 = s0 + maj;
+        hh = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    s->h[0] += a; s->h[1] += b; s->h[2] += c; s->h[3] += d;
+    s->h[4] += e; s->h[5] += f; s->h[6] += g; s->h[7] += hh;
+}
+
+static void v_hash_init(VHash *s) {
+    s->h[0] = 0x6a09e667u; s->h[1] = 0xbb67ae85u; s->h[2] = 0x3c6ef372u; s->h[3] = 0xa54ff53au;
+    s->h[4] = 0x510e527fu; s->h[5] = 0x9b05688cu; s->h[6] = 0x1f83d9abu; s->h[7] = 0x5be0cd19u;
+    s->total = 0;
+    s->used = 0;
+}
+
+static void v_hash_update(VHash *s, const unsigned char *p, long long n) {
+    long long i = 0;
+    if (n < 0) n = 0;
+    s->total += (unsigned long long)n;
+    while (i < n) {
+        unsigned int room = 64 - s->used;
+        long long take = (n - i) < (long long)room ? (n - i) : (long long)room;
+        memcpy(s->buf + s->used, p + i, (size_t)take);
+        s->used += (unsigned int)take;
+        i += take;
+        if (s->used == 64) {
+            v_hash_block(s, s->buf);
+            s->used = 0;
+        }
+    }
+}
+
+static void v_hash_final(VHash *s, unsigned char out[32]) {
+    unsigned long long bits = s->total * 8ULL;
+    unsigned char one = 0x80;
+    unsigned char zero = 0;
+    unsigned char lenb[8];
+    int i;
+    v_hash_update(s, &one, 1);
+    while (s->used != 56) v_hash_update(s, &zero, 1);
+    for (i = 0; i < 8; i++) lenb[i] = (unsigned char)((bits >> (56 - 8 * i)) & 0xFF);
+    v_hash_update(s, lenb, 8);
+    for (i = 0; i < 8; i++) {
+        out[i * 4] = (unsigned char)((s->h[i] >> 24) & 0xFF);
+        out[i * 4 + 1] = (unsigned char)((s->h[i] >> 16) & 0xFF);
+        out[i * 4 + 2] = (unsigned char)((s->h[i] >> 8) & 0xFF);
+        out[i * 4 + 3] = (unsigned char)(s->h[i] & 0xFF);
+    }
+}
+
+static char *v_hash_hex(const unsigned char *digest, long long nbytes) {
+    static const char *digits = "0123456789abcdef";
+    char *out = (char *)v_alloc(nbytes * 2 + 1);
+    long long i;
+    for (i = 0; i < nbytes; i++) {
+        out[i * 2] = digits[(digest[i] >> 4) & 0xF];
+        out[i * 2 + 1] = digits[digest[i] & 0xF];
+    }
+    out[nbytes * 2] = 0;
+    return out;
+}
+
+static void v_hash_str(VHash *s, const char *text) {
+    const char *t = text ? text : "";
+    v_hash_update(s, (const unsigned char *)t, (long long)strlen(t));
+}
+
+static char *v_sha256_hex(const char *text) {
+    VHash s;
+    unsigned char digest[32];
+    v_hash_init(&s);
+    v_hash_str(&s, text);
+    v_hash_final(&s, digest);
+    return v_hash_hex(digest, 32);
+}
+
+static char *v_hmac_sha256_hex(const char *key, const char *text) {
+    unsigned char block[64];
+    unsigned char inner[64];
+    unsigned char outer[64];
+    unsigned char digest[32];
+    VHash s;
+    const char *k = key ? key : "";
+    long long klen = (long long)strlen(k);
+    int i;
+    memset(block, 0, sizeof block);
+    if (klen > 64) {
+        v_hash_init(&s);
+        v_hash_update(&s, (const unsigned char *)k, klen);
+        v_hash_final(&s, digest);
+        memcpy(block, digest, 32);
+    } else {
+        memcpy(block, k, (size_t)klen);
+    }
+    for (i = 0; i < 64; i++) {
+        inner[i] = (unsigned char)(block[i] ^ 0x36);
+        outer[i] = (unsigned char)(block[i] ^ 0x5C);
+    }
+    v_hash_init(&s);
+    v_hash_update(&s, inner, 64);
+    v_hash_str(&s, text);
+    v_hash_final(&s, digest);
+    v_hash_init(&s);
+    v_hash_update(&s, outer, 64);
+    v_hash_update(&s, digest, 32);
+    v_hash_final(&s, digest);
+    return v_hash_hex(digest, 32);
+}
+
+/* Random bytes, as lowercase hex.  The system source is preferred (bcrypt on
+ * Windows, /dev/urandom elsewhere); if it cannot be reached the fallback only
+ * mixes the clock and a static counter, which is good enough to keep values
+ * distinct but is not suitable for secrets. */
+static char *v_random_hex(long long n) {
+    unsigned char *raw;
+    char *out;
+    long long i;
+    int have = 0;
+    if (n < 0) n = 0;
+    if (n > 4096) n = 4096;
+    raw = (unsigned char *)v_alloc(n + 1);
+    memset(raw, 0, (size_t)(n + 1));
+#if defined(_WIN32)
+    if (n > 0) {
+        void *lib = v_dyn_open("bcrypt.dll");
+        if (lib) {
+            typedef long(__stdcall * VGenRandom)(void *, unsigned char *, unsigned long, unsigned long);
+            VGenRandom fn = (VGenRandom)v_dyn_sym(lib, "BCryptGenRandom");
+            if (fn && fn(NULL, raw, (unsigned long)n, 2UL) == 0) have = 1;
+            v_dyn_close(lib);
+        }
+    }
+#else
+    if (n > 0) {
+        FILE *f = fopen("/dev/urandom", "rb");
+        if (f) {
+            if ((long long)fread(raw, 1, (size_t)n, f) == n) have = 1;
+            fclose(f);
+        }
+    }
+#endif
+    if (!have) {
+        static unsigned long long counter = 0;
+        unsigned long long seed = (unsigned long long)time(NULL) ^ ((unsigned long long)clock() << 21) ^ (++counter << 40);
+        for (i = 0; i < n; i++) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            raw[i] = (unsigned char)((seed >> 33) & 0xFF);
+        }
+    }
+    out = v_hash_hex(raw, n);
     return out;
 }
 
