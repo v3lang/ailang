@@ -623,7 +623,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 100 并发连接 echo 服务稳定：`tests/c_only/net/tcp_echo100.v`（100 客户端 × 1 往返，`ok=100 handled=100`）
 - [x] 通过 FFI 调用 SQLite 打开/查询/关闭：`vlib/sqlite`（`open_lib`/`exec`/`query_int`/`query_text`/`close`），用例 `tests/c_only/ffi/sqlite_basic.v`（库缺失时打印 `SKIP:`，由 `run_c_only_tests.py` 记跳过）
 
-### v0.5.0 — 数据、网络与标准库（P4，进行中）
+### v0.5.0 — 数据、网络与标准库（P4，已发布 2026-12-14）
 
 - [x] `json` 值树 + 解析 + 编码（P4-1，2026-12-13）：`vlib/json` 的 `parse`/`encode`、
   `Value`（`get/has/keys/len/at/push/set`）与构造器；对象用“键数组 + 值数组”保住插入顺序，
@@ -678,6 +678,18 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   1000 条嵌套记录编码 114 KB、解析回树后逐字段核对 0 处错位，重编码长度一致；TCC 与 GCC 输出一致）
 - [x] 标准库公开 API 文档 + 示例（2026-12-14，`docs/stdlib.md`：17 个模块的公开签名、语义坑、
   可跑用例指路，外加语言内建表；README/README.en 已挂链接）
+
+本版明确顺延（保持未勾选，按“没有证据不得打勾”）：
+
+- `json2` 结构体双向映射（其实测结论见 P4-1：纯 V 做不通，要先有编译期反射）
+- `net` 余项：连接池、取消（`context`）
+- TLS：证书加载、SNI、ALPN 基础
+- gzip（zstd 可延后）
+- HTTP 客户端访问 HTTPS；服务端 JSON API/静态文件/gzip
+
+另有两项已知限制，随 v0.5.0 一起记录但不阻塞发布：`chan_ring` 在套件内偶发 120 s 超时
+（单跑不复现），64 位自举 `selfhost/codegen.v` 峰值约 3.7 GB（4 GB 机器 OOM，v0.4.0 基线
+同样如此），后者由 P5 的 GC v1 解决。
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 
