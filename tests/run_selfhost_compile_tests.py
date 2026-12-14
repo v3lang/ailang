@@ -13,6 +13,8 @@ a user would:
 * product size matches the `vcc` path (the runtime is trimmed, not inlined whole)
 * a module project compiles and runs
 * diagnostics: parse error exits 3, unknown flag exits 2, missing input exits 2
+* semantics: the checker ported to `selfhost/vsem` rejects a mistyped declaration
+  and an unknown function with exit 2 (and no executable)
 * `-v` prints the version from `vlib/compiler/version.py`
 
 Usage::
@@ -237,6 +239,24 @@ def main() -> int:
         h.check("unknown_flag_exit2", r.returncode == 2, str(r.returncode))
         r = h.run([str(exe)])
         h.check("missing_input_exit2", r.returncode == 2, str(r.returncode))
+
+        # 8b. semantics: the checker ported from sem.py rejects these with exit 2
+        typed = work / "typed.v"
+        typed.write_text("fn main() {\n\tx int = 'abc'\n\tprintln(x)\n}\n",
+                         encoding="utf-8")
+        r = h.run([str(exe), str(typed), "-o", str(work / rexe("typed"))])
+        h.check("sem_type_error_exit2", r.returncode == 2, str(r.returncode))
+        h.check("sem_type_error_message",
+                "cannot assign string to `x` of type int" in r.stderr,
+                r.stderr.strip())
+        h.check("sem_type_error_no_exe", not (work / rexe("typed")).exists())
+
+        unknown = work / "unknown.v"
+        unknown.write_text("fn main() {\n\tnope(1)\n}\n", encoding="utf-8")
+        r = h.run([str(exe), str(unknown), "-o", str(work / rexe("unknown"))])
+        h.check("sem_unknown_fn_exit2", r.returncode == 2, str(r.returncode))
+        h.check("sem_unknown_fn_message",
+                "unknown function `nope`" in r.stderr, r.stderr.strip())
 
         r = h.run([str(exe), "-v"])
         want = "vlang " + expected_version()

@@ -860,17 +860,24 @@ fn main() {
 
 ## 无 Python 起步（C 种子）
 
-- `bootstrap/stage1.c` 是 `vtcc.py --no-opt selfhost/codegen.v` 的输出（3,124,129 字节），
-  已入库；`build_selfhost.sh` / `build_selfhost.ps1`（`make bootstrap`）把它编成
-  `bin/vlang-stage1`，再让这台编译器编自己出 `bin/vlang`——**第一次构建不再需要 Python**。
+- `bootstrap/stage1.c` 是 `vtcc.py --no-opt selfhost/codegen.v` 的输出（3,592,559 字节，
+  SHA-256 `318D2DFE090A…`），已入库；`build_selfhost.sh` / `build_selfhost.ps1`
+  （`make bootstrap`）把它编成 `bin/vlang-stage1`，再让这台编译器编自己出 `bin/vlang`
+  ——**第一次构建不再需要 Python**。
 - 判据是不动点：每一步都用 `-c` 重算 C，与种子逐字节比较；种子平台中立
   （Windows 与 Linux 复算同一串字节），`.gitattributes` 用 `-text` 保护换行。
   CI 额外用 `vtcc.py` 复算一次（"C seed drift check"）防止改了 `selfhost/` 忘重生成。
-- 覆盖范围只到播种：`selfhost/` 没有 `sem.py` 的对应物，`x int = 'abc'`、未定义函数这类
-  错误自举件仍静默放行（最终由 C 编译器报错）。语义检查仍只在 Python 侧，
-  移植 `sem.py` → `selfhost/vsem` 是“完全摆脱 Python”的下一步。
-- 内存：`selfhost/codegen.v` 的 64 位自举峰值约 3.7 GB，4 GB 机器会被 OOM kill，
-  与 Python 驱动路径同一已知限制；脚本此时打印提示并以非 0 退出。
+- 语义检查已进自举件（第二步 S1）：`selfhost/vsem` 是 `sem.py` 的 `Analyzer` 的 V 版本，
+  由 `selfhost/codegen.v` 在 parse 之后调用，`x int = 'abc'`、未知函数、参数 arity/类型、
+  不可变赋值、缺 return 等报 `vc: error: sem: ...` 并以 2 退出；覆盖不到的构造
+  返回 unsupported 时按“不检查”继续生成。差分门禁 `make test-sem`（已进 CI）当前
+  331 个语料 accept=203 / reject=18 / unsupported=20 / mismatch=90 / skipped=95，
+  误拒为 0，90 个 mismatch 全是 S2 待补的欠检。
+- 位置信息：`vparse` 的 AST 无 span，自举件的语义诊断只有 `<file>: vc: error: <msg>`，
+  没有 `line:col`；补齐要先把 span 模型加进 AST（S2 之后）。
+- 内存：`selfhost/codegen.v` 的 64 位自举峰值本就在 4 GB 量级（`vsem` 接入后还要多建
+  一遍 AST dump），4 GB 机器会被 OOM kill，与 Python 驱动路径同一已知限制；
+  脚本此时打印提示并以非 0 退出。
 
 ## 与旧端的关系
 

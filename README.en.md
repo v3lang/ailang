@@ -100,10 +100,13 @@ Every step compares the regenerated C against the seed byte for byte, so a stale
 seed (changed `selfhost/` without regenerating) fails loudly. CI recomputes the
 same C with `vtcc.py --no-opt` as a drift guard.
 
-The seed only covers seeding: `selfhost/` has no counterpart of `sem.py` yet, so
-semantic checks still live on the Python side; dropping Python entirely also
-requires porting `sem.py` to `selfhost/vsem`. Boundaries and regeneration
-commands: [`bootstrap/README.md`](bootstrap/README.md).
+The seed also carries the checker: `selfhost/vsem` (the V port of `sem.py`) runs
+inside `selfhost/codegen.v`, so the bootstrapped compiler reports
+`vc: error: sem: ...` for `x int = 'abc'`, unknown functions and the like.
+`make test-sem` diffs it against `sem.py` over the corpus (331 files: 203 accept /
+18 reject / 20 unsupported / 90 known under-checks / 95 skipped, zero false
+rejections). Boundaries and regeneration commands:
+[`bootstrap/README.md`](bootstrap/README.md).
 
 ## Toolchain Setup (new machine)
 

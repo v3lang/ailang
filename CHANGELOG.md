@@ -31,7 +31,23 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   （Linux 复算与 Windows 生成的字节相同），`.gitattributes` 用 `-text` 禁止换行转换。
   CI 增加 "C seed drift check"（`vtcc.py` 复算 + `cmp`）与一次免 Python 构建。
   已知边界：`selfhost/` 仍无 `sem.py` 的对应物，语义检查只在 Python 侧；
-  4 GB 机器上编译 `selfhost/codegen.v` 会被 OOM kill（既有已知限制）。
+  4 GB 机器上编译 `selfhost/codegen.v` 会被 OOM kill（既有已知限制）。（该边界已在
+  下一条解决。）
+
+- **`selfhost/vsem`：语义检查移植进自举件（第二步 S1，2026-12-14）**：
+  `sem.py` 的 `Analyzer` 重写成 V（声明表、作用域栈、参数 arity 与类型、不可变赋值、
+  missing return、方法调用与 `Struct.new` 自动构造器、struct/interface 接收者判定），
+  文案全部走 `selfhost/vsem/messages.v`。接进 `selfhost/codegen.v` 后，自举件对
+  `x int = 'abc'`、未知函数等报 `vc: error: sem: ...` 并以 2 退出；覆盖不到的构造
+  返回 unsupported 时按“不检查”继续生成，不误拒合法程序。新增 `selfhost/sem.v`
+  （同一套检查的 CLI）与差分门禁 `tests/run_sem_diff_tests.py`（`make test-sem`，
+  已进 CI）：331 个语料 accept=203 / reject=18 / unsupported=20 / mismatch=90 /
+  skipped=95，**误拒为 0**，90 个 mismatch 全是 S2 待补的欠检（泛型参数、sum type
+  构造与 match、闭包捕获、函数值调用、const 表达式、defer 嵌套、enum 运算等）。
+  差分只比 `vc: error: ` 之后的正文——`vparse` 的 AST 没有 span，位置信息排在 S2 之后。
+  种子随之重生成（3,592,559 字节，SHA-256 `318D2DFE090A…`），不动点复验通过，
+  `bin/vlang` 由 4,496,896 涨到 5,254,144 字节；`make test-compile` 增加三项语义用例
+  （19 → 24 项）。
 
 ## [0.5.0] - 2026-12-14
 

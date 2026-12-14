@@ -15,6 +15,9 @@
 | `vmodules/modules.v` | `module vmodules`：`modules.py` 的 `Loader`/`Resolver` 重写，负责 `v.mod` 校验、模块查找、声明合并与名字限定 | 随 `test-cgen` 的 import 用例验证 |
 | `vmodules/messages.v` | `module vmodules`：全部模块诊断文案（`pub const` 与 `fill`/`fill2`），不内联错误串 | 随 `test-cgen` 一起验证 |
 | `vtypes/types.v` | `module vtypes`：泛型单态化所需的纯文本工具（`mangle_type`/`mangle_instance`/`subst`/`Binds`/`Unifier`/`name_at`） | 随 `test-cgen` 的泛型用例验证 |
+| `vsem/sem.v` | `module vsem`：`vlib/compiler/sem.py` 的 `Analyzer` 重写（第二步 S1），`pub fn check(tree) (diag, unsupported)` | `make test-sem` |
+| `vsem/messages.v` | `module vsem`：语义诊断全部文案与 `fill1..4`，不内联错误串 | 随 `test-sem` 验证 |
+| `sem.v` | CLI 包装：`vlex` → `vparse` → `vparse.dump_program` → `vsem.check`，退出码 2=诊断 3=解析错 4=未覆盖 5=读文件失败 | `make test-sem` |
 
 约定：
 
@@ -75,12 +78,48 @@ stage3.c = stage2 selfhost/codegen.v
   `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致。
 - `make test-compile`（`tests/run_selfhost_compile_tests.py`）单独看 `bin/vlang`
   的命令行契约：默认命名、`-o`/`-c`/`-k`、中间文件清理、与 Python 侧的 C 与裁剪
-  `funcs.c` 逐字节对拍、产物字节数、模块工程、错误退出码与 `-v`，共 19 项。
+  `funcs.c` 逐字节对拍、产物字节数、模块工程、错误退出码、语义诊断与 `-v`，共 24 项。
 
 产物大小由 `make test-size` 看住：`hello` 22,016 字节、`fib` 25,600 字节
 （Windows TCC），基线写进 `tests/size_baseline.json`，超基线 2% 或超硬上限即红。
 单二进制仍带全部运行时（单翻译单元），拆成 per-function 的目标在 v0.4.0 的
 “运行时多翻译单元 + 静态库缓存”一项里。
+
+## 语义检查（`vsem`，第二步 S1）
+
+`selfhost/vsem` 是 `vlib/compiler/sem.py` 里 `Analyzer` 的 V 重写，已经接进
+`selfhost/codegen.v`：自举件在 parse 之后、生成 C 之前先做一遍语义检查，
+`x int = 'abc'`、未知函数、参数 arity/类型、不可变赋值、缺 return 这类错误
+现在由自举件自己报，退出码 2，`hello` 之类的合法程序照旧出可执行文件。
+
+```
+vlang bad.v            # -> bad.v: vc: error: sem: cannot assign string to `x` of type int
+vlang bad.v            # -> bad.v: vc: error: sem: unknown function `nope`
+```
+
+差分口径（`make test-sem`，`tests/run_sem_diff_tests.py`）：
+
+- 语料是 `examples/` + `tests/` + `selfhost/` 下 ≤256 KiB 的 `.v`，共 331 个。
+- 参照是 `vtcc.py --no-opt <file>` 的首条诊断：成功即“应接受”，首条以 `sem: `
+  开头即“应按同一句话拒绝”。参照在模块加载/parse/codegen 阶段就拒绝的记为 skip
+  （95 个）——那属于前端措辞差异，S1 不判。
+- **只比 `vc: error: ` 之后的正文**：`vparse` 的 AST 没有 span，V 侧给不出
+  `line:col`，位置进差分要等稳定 span 模型。
+- V 侧退出码 4（覆盖缺口）单列 unsupported，不算失配；退出码 3 是 `vparse`
+  抢先报 parse error，也是已知的前端措辞差异。
+
+当前数字（2026-12-14，Windows TCC）：**331 cases，accept=203 / reject=18 /
+unsupported=20 / mismatch=90 / skipped=95**。90 个 mismatch 全是
+`got=<exit 0>`，即“参照拒绝、我们放行”的**欠检**，都是 S2 的内容：泛型参数、
+sum type 构造、闭包捕获、函数值调用、const 表达式与循环、default 参数引用、
+defer 嵌套、enum 运算与方法、match 分支类型与穷尽。**误拒为 0**：没有任何
+参照接受的程序被我们拒掉，所以接进生成路径不会伤到合法程序。
+
+检查器覆盖不到的构造（`match`、`defer`、interface 方法签名等）返回 unsupported，
+`codegen.v` 此时按“不检查”继续生成——宁可少报，也不误拒。
+
+`selfhost/sem.v` 是同一套检查的 CLI（`sem <file>.v`）：诊断 2、parse 错 3、
+未覆盖 4、读文件失败 5，供差分驱动与手工探针使用。
 
 ## 无 Python 起步（C 种子）
 
@@ -92,7 +131,5 @@ stage3.c = stage2 selfhost/codegen.v
 - 种子是 `selfhost/codegen.v` 的 `--no-opt` 产物。改了这个文件、它依赖的
   `vdriver`/`vlex`/`vparse`/`vtrim`/`vmodules`/`vtypes`、或者 `crt/funcs.c` /
   `crt/messages.h`，就必须在**同一个提交**里重生成种子；CI 用 `vtcc.py` 复算一次做防漂移。
-- 种子只到“播种”为止：语义检查（`sem.py`）还没有 V 版，所以自举件对 `x int = 'abc'`
-  这类错误静默放行，最终由 C 编译器报错。把 `sem.py` 移植成 `selfhost/vsem` 是
-  摆脱 Python 的下一步。
+- 种子只到“播种”为止：语义检查由 `selfhost/vsem` 负责（见下一节），自举件已经在做。
 - 边界、编译器发现顺序与重生成命令见 `bootstrap/README.md`。

@@ -16,6 +16,7 @@ import vmodules
 import vtypes
 import vdriver
 import vtrim
+import vsem
 
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
@@ -4591,6 +4592,14 @@ fn compile_to_c(src_path string, out_path string) int {
 	if p.bad {
 		eprintln('codegen: parse error: ' + p.errtxt)
 		return 3
+	}
+	// 语义检查（自举第二步）：口径与 Python 侧 `sem.py` 一致；检查器覆盖不到的
+	// 构造返回 unsupported，此时按“不检查”继续生成，绝不因为缺口拒掉合法程序。
+	tree := vparse.dump_program(p)
+	diag, unsup := vsem.check(tree)
+	if unsup == '' && diag != '' {
+		eprintln(src_path + ': vc: error: ' + diag)
+		return 2
 	}
 	mut g := G{
 		includes: p.includes

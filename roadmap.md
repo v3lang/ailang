@@ -694,7 +694,7 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 ### 未发布增量：C 种子起步，构建链摆脱 Python（2026-12-14）
 
 - [x] 提交 `bootstrap/stage1.c`：`vtcc.py --no-opt selfhost/codegen.v` 的输出
-  （3,124,129 字节）。有了它，“种子 C → vlang → vlang 编自己”不再需要 Python
+  （S1 前 3,124,129 字节，接入 `vsem` 后 3,592,559 字节）。有了它，“种子 C → vlang → vlang 编自己”不再需要 Python
 - [x] `build_selfhost.sh`（POSIX）/ `build_selfhost.ps1`（Windows）+ `make bootstrap` /
   `make bootstrap-check`：种子编成 `bin/vlang-stage1`，它编自己出 `bin/vlang`，
   每一步用 `-c` 重算 C 并与种子逐字节比较；`--cc` 指定 C 编译器，
@@ -703,12 +703,29 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   字节，仓库只存一份；`.gitattributes` 用 `bootstrap/*.c -text` 禁止换行转换
 - [x] CI 接线：`scripts/ci_linux.sh` 增加 "C seed drift check"（`vtcc.py` 复算 + `cmp`）
   与一次免 Python 构建（种子 → `bin/vlang` → `hello` 冒烟）
-- [x] 实测：Windows TCC 0.9.27 与 w64devkit GCC 15.2 全链通过（stage1 与 `bin/vlang`
-  都是 4,496,896 字节、不动点成立、`hello` 输出 `hello, world`）；Linux 上种子可编、
-  其生成的 `hello.v` C 与 `vtcc.py` 逐字节一致。4 GB 云主机在“编 `selfhost/codegen.v`”
-  这一步仍被 OOM kill（与 Python 驱动路径同一已知限制）
-- [ ] 第二步（未开始）：把 `sem.py` 移植成 `selfhost/vsem` —— 自举件目前没有语义检查
-  （`x int = 'abc'` 静默放行），这是“完全摆脱 Python”的最大缺口；顺带补 `viropt`/`vcache`
+- [x] 实测：Windows TCC 0.9.27 与 w64devkit GCC 15.2 全链通过（不动点成立、`hello`
+  输出 `hello, world`）；Linux 上种子可编、其生成的 `hello.v` C 与 `vtcc.py` 逐字节一致。
+  4 GB 云主机在“编 `selfhost/codegen.v`”这一步仍被 OOM kill（与 Python 驱动路径同一已知限制）
+
+### 未发布增量：第二步 S1，语义检查移植进自举件（2026-12-14）
+
+- [x] `selfhost/vsem`：`sem.py` 的 `Analyzer` 重写成 V（声明表、作用域栈、
+  arity/类型检查、不可变赋值、missing return、方法调用与自动构造器、
+  interface/struct 接收者判定），诊断文案全部走 `selfhost/vsem/messages.v`
+- [x] `selfhost/sem.v`：同一套检查的 CLI（诊断 2 / parse 3 / 未覆盖 4 / 读文件 5）
+- [x] 接进 `selfhost/codegen.v`：parse 之后跑一遍检查，`x int = 'abc'`、未知函数等
+  由自举件自己报 `vc: error: sem: ...` 并以 2 退出；覆盖不到的构造返回 unsupported
+  时按“不检查”继续，绝不误拒合法程序
+- [x] 差分门禁 `tests/run_sem_diff_tests.py`（`make test-sem`，已进 CI）：331 个语料，
+  **accept=203 / reject=18 / unsupported=20 / mismatch=90 / skipped=95，误拒为 0**；
+  mismatch 全是“参照拒绝我们放行”的欠检，属 S2
+- [x] 种子随之重生成（3,592,559 字节，SHA-256 `318D2DFE090A…`），不动点复验通过；
+  `bin/vlang` 由 4,496,896 涨到 5,254,144 字节
+- [x] `tests/run_selfhost_compile_tests.py` 增加三项语义用例（19 → 24 项）
+- [ ] S2（下一步）：补齐 90 个欠检项——泛型参数、sum type 构造与 match 收窄/穷尽、
+  闭包捕获、函数值调用、const 表达式、default 参数引用、defer 嵌套、enum 运算与方法；
+  位置信息要先给 AST 加 span 模型
+- [ ] 第三步：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

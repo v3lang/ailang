@@ -1,7 +1,7 @@
 # bootstrap — 无 Python 起步的 C 种子
 
-`stage1.c` 是 `selfhost/codegen.v` 的 C 输出（`vtcc.py --no-opt` 生成，3,124,129 字节，
-SHA-256 `BE5CAE0DC71C…`）。把它连同仓库里的运行时交给任意 C 编译器，就能得到第一台
+`stage1.c` 是 `selfhost/codegen.v` 的 C 输出（`vtcc.py --no-opt` 生成，3,592,559 字节，
+SHA-256 `318D2DFE090A…`）。把它连同仓库里的运行时交给任意 C 编译器，就能得到第一台
 自举编译器；这台编译器再编自己，得到的 C 必须与种子逐字节相同。**整条路径不需要 Python。**
 
 ```
@@ -38,16 +38,21 @@ PATH 上的 `tcc`/`gcc` 找。
   （`vtcc.py` 会把裁剪后的 `funcs.c`/`messages.h` 写在输出 C 旁边，所以
   `bootstrap/funcs.c`、`bootstrap/messages.h` 一旦出现就是再生副产物，已在 `.gitignore` 里。）
 - **种子不做运行时裁剪**：`rt_trim` 的作用是压小**产物体积**，种子编出来的
-  `bin/vlang-stage1` 带整份运行时（Windows TCC 4,496,896 字节），语义不受影响；
+  `bin/vlang-stage1` 带整份运行时（Windows TCC 5,254,144 字节），语义不受影响；
   它产出的用户程序照常裁剪（`hello` 22,016 字节）。
-- **播种阶段没有语义检查**：`selfhost/` 还没有 `sem.py` 的对应物。`x int = 'abc'`
-  这类错误在 Python 侧由 `sem.py` 报 `vc: error: sem: ...`，自举件目前静默放行
-  （类型不通时最终由 C 编译器报错）。移植 `sem.py` 是"完全摆脱 Python"的第二步。
+- **语义检查已经在内**：`selfhost/vsem`（`sem.py` 的移植，第二步 S1）已接进
+  `selfhost/codegen.v`，所以种子编出来的编译器会报 `vc: error: sem: ...`
+  （`x int = 'abc'`、未知函数等；退出码 2）。检查器覆盖不到的构造返回
+  unsupported，此时按“不检查”继续生成，不拒合法程序。
+- **诊断不带位置**：`vparse` 的 AST 没有 span，自举报的语义诊断只有
+  `<file>: vc: error: <msg>`，没有 `line:col`（Python 侧有）。补齐位置要先把
+  span 模型加进 AST，排在 S2 之后。
 - **不含第三方二进制**：`third/` 只入库 README，C 编译器请用系统自带的，
   或先跑 `scripts/setup_tools.py`。
 - **平台中立**：同一份种子在 Windows 与 Linux 上由 `vtcc.py` 复算都是同一串字节
   （2026-12-14 实测），所以仓库只存一份，CI 在 Linux 上就能校验它。
-- **内存**：`selfhost/codegen.v` 的 64 位自举峰值约 3.7 GB，4 GB 的机器会被 OOM kill
+- **内存**：`selfhost/codegen.v` 的 64 位自举峰值本就在 4 GB 量级（`vsem` 接入后还要
+  多建一遍 AST dump，只会更高），4 GB 的机器会被 OOM kill
   （与 Python 驱动路径同一已知限制，见 `roadmap.md`）；脚本会打印提示而不是静默失败。
 
 ## 什么时候要重生成
