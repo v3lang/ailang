@@ -1,4 +1,5 @@
 import net
+import os
 import runtime
 import sync
 import thread
@@ -7,9 +8,25 @@ import time
 // 100 并发 echo：一个监听线程串行 accept 并给每个连接开一条处理线程，
 // 100 个客户端线程各自连接、发一行、校验收到的回显。
 // 只打印总数，线程调度顺序不影响期望输出。
+// 默认走回环；设 VLANG_TEST_HOST 走局域网地址（本机拦回环时用）。
 
 const clients = 100
 const port = 19093
+
+fn test_host() string {
+	h := os.getenv('VLANG_TEST_HOST')
+	if h == '' {
+		return '127.0.0.1'
+	}
+	return h
+}
+
+fn test_bind_host() string {
+	if test_host() == '127.0.0.1' {
+		return '127.0.0.1'
+	}
+	return '0.0.0.0'
+}
 
 fn handle_conn(c net.TcpConn, handled sync.Counter) {
 	c.set_timeout(5000)
@@ -20,7 +37,7 @@ fn handle_conn(c net.TcpConn, handled sync.Counter) {
 }
 
 fn serve(handled sync.Counter, ready sync.Counter) {
-	l := net.listen('127.0.0.1', port)
+	l := net.listen(test_bind_host(), port)
 	if !l.ok() {
 		println('listen_fail ' + l.err())
 		return
@@ -40,11 +57,11 @@ fn serve(handled sync.Counter, ready sync.Counter) {
 }
 
 fn client(id int, okc sync.Counter, wg sync.WaitGroup) {
-	mut c := net.connect('127.0.0.1', port)
+	mut c := net.connect(test_host(), port)
 	mut tries := 0
 	for !c.ok() && tries < 200 {
 		time.sleep_ms(5)
-		c = net.connect('127.0.0.1', port)
+		c = net.connect(test_host(), port)
 		tries++
 	}
 	if !c.ok() {
@@ -107,3 +124,4 @@ fn main() {
 	okc.free()
 	wg.free()
 }
+

@@ -472,7 +472,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 312 通过、2 跳过（Windows TCC 与 GCC 同结果；其中 `net` 组 12 项待回环恢复后复跑）、模块专项 83/83 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 310 通过、4 跳过（Windows TCC 与 GCC 同结果；跳过的是缺 sqlite3 库与 UDP 入站被丢两项，用例自打印 `SKIP:`，`net` 组用 `VLANG_TEST_HOST` 连局域网地址复跑）、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
 对拍 Python 版，全仓库 445 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
@@ -621,7 +621,7 @@ docs/           DESIGN.md、v-basic.md、types.md、platforms.md、i18n.md（消
 make test        # 解释器 20 + AOT 25 + token 35 + AST 31 + 功能 11 + 负例 9 + vgen 24 + 平台 6 + 消息 12 + 版本 4 + 模块查找 5 = 182
 make test-tcc    # C/TCC 23 项（需要 tcc；TCC=gcc 可先用 gcc 验证生成 C）
 make test-ir     # IR 优化 7 项（6 个语义用例 + --no-opt 一致性；需要 tcc）
-make test-c-only # C-only 292 项（82 个成功用例 × 优化开关 + 128 个诊断用例；缺平台库时记跳过）
+make test-c-only # C-only 314 项（93 个成功用例 × 优化开关 + 128 个诊断用例；缺平台库或本机丢 UDP 入站时记跳过）
 make test-modules # 模块 83 项（32 个成功用例 × 优化开关 + 19 个加载/可见性诊断）
 make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官方 V 的 CI）
 make test-lexer  # 词法器差分：全仓库 428 个 .v 的 token 流与 Python 侧一致
@@ -718,6 +718,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
 ## 许可
 
 本项目采用 [MIT License](LICENSE)。Copyright (c) 2026 VioceWang。
+
 
 
 

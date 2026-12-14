@@ -270,6 +270,14 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   Python 服务端成功、Python 客户端连 V 服务端超时、V 连 V 也超时，而**纯 gcc
   编的 C 监听程序在 `127.0.0.1` 上同样收不到连接**、把服务端改绑 `0.0.0.0` 后从
   局域网地址连接完全正常——因此判定为操作系统/安全软件层的回环入站拦截。
+  同一台机上 UDP 更狠一步：绑 `0.0.0.0` 后发往本机局域网地址的首个数据报收不到，
+  所以 `udp_roundtrip` 在 `VLANG_TEST_HOST` 模式下自己打印 `SKIP:` 退出。
+- 本机 git 的 https 也有一个独立坑：自带 libcurl 是 `AsynchDNS`（解析线程）构型，
+  在本机每次真实域名解析都卡满约 21 秒再报 `getaddrinfo() thread failed to start`，
+  而系统 `curl.exe`、python、OpenSSH 解析同域名都是毫秒级；另外
+  `C:\Program Files\Git\etc\gitconfig` 写着 `http.sslbackend=openssl`，但该安装只
+  带 `schannel`。临时处置：全局 `http.sslBackend=schannel` +
+  `http.curloptResolve` 钉 IP（`.scratch/git-repin.ps1` 可重钉），长期办法是换 SSH 远程。
 - 局部变量名不能与运行时辅助函数撞名：C 生成器把局部变量写成 `v_<name>`，
   名字取 `eq`/`add`/`neg` 之类会与 `v_eq`/`v_add`/`v_neg` 撞车，报错停在 C 行号上
   （`function pointer expected`）。改名即可（本次把 `sep` 而不是 `eq` 用在新代码里）。
@@ -278,6 +286,12 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Changed
 
+- **`net` 组可以用 `VLANG_TEST_HOST` 换个地址复跑**：`tcp_echo`、`tcp_echo100`、
+  `http_client`、`udp_roundtrip` 四个碰套接字的用例改成先读环境变量——不设就是原来
+  的 `127.0.0.1`（服务端也只绑回环），设了就客户端连该地址、服务端绑 `0.0.0.0`；
+  断言只看端口不看地址（peer 串按 `ends_with(':port')` 比），所以期望输出与主机无关。
+  本机因此第一次把 `net` 组真跑了一遍：TCP 与 HTTP 10 项全过，UDP 两项自证跳过。
+  C-only 最新实测 314 项检查里 310 通过、4 跳过（另一个跳过是缺 sqlite3 库）。
 - **POSIX 链接补 `-lpthread`**：`vcc.py`、`selfhost/vdriver` 的 `build_cmd`、
   `tests/run_module_tests.py` 一起加；Windows 路径不变。
 - **开发期临时文件收进项目**：探针 `.v`、生成的 C、一次性 exe 与 git 临时索引统一放

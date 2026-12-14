@@ -1,5 +1,6 @@
 import net
 import net.http
+import os
 import runtime
 import strings
 import sync
@@ -9,8 +10,24 @@ import time
 // HTTP 客户端对着本地假服务器跑五种响应：Content-Length、chunked、
 // 关连接定界、404 带原因短语、POST 回显请求行；再验四种错误路径。
 // 服务器串行 accept，客户端串行发，编号一一对应。
+// 默认走回环；设 VLANG_TEST_HOST 走局域网地址（本机拦回环时用）。
 
 const port = 19107
+
+fn test_host() string {
+	h := os.getenv('VLANG_TEST_HOST')
+	if h == '' {
+		return '127.0.0.1'
+	}
+	return h
+}
+
+fn test_bind_host() string {
+	if test_host() == '127.0.0.1' {
+		return '127.0.0.1'
+	}
+	return '0.0.0.0'
+}
 
 fn dec(text string) int {
 	mut value := 0
@@ -104,7 +121,7 @@ fn reply(c net.TcpConn, plan int) {
 }
 
 fn serve(ready sync.Counter) {
-	l := net.listen('127.0.0.1', port)
+	l := net.listen(test_bind_host(), port)
 	if !l.ok() {
 		println('listen_fail ' + l.err())
 		return
@@ -134,7 +151,7 @@ fn main() {
 	}
 
 	// 1) Content-Length + 多个 Set-Cookie
-	r1 := http.get('http://127.0.0.1:${port}/a?x=1&y=2')
+	r1 := http.get('http://${test_host()}:${port}/a?x=1&y=2')
 	println('r1 ${r1.status} ${r1.reason} ok=${r1.ok()}')
 	println('r1 ctype=${r1.header('content-type')} demo=${r1.header('X-Demo')}')
 	println('r1 body=${r1.body} len=${r1.bytes_read}')
@@ -142,19 +159,19 @@ fn main() {
 	println('r1 cookies=${cookies.len} first=${cookies[0]}')
 
 	// 2) chunked 分块 + trailer
-	r2 := http.get('http://127.0.0.1:${port}/stream')
+	r2 := http.get('http://${test_host()}:${port}/stream')
 	println('r2 ${r2.status} err=[${r2.err}] body=${r2.body} len=${r2.bytes_read}')
 
 	// 3) 既无长度也无 chunked：读到对端关连接
-	r3 := http.get('http://127.0.0.1:${port}/close')
+	r3 := http.get('http://${test_host()}:${port}/close')
 	println('r3 ${r3.status} body=${r3.body}')
 
 	// 4) 404 不是 ok()，但连接与解析都成功
-	r4 := http.get('http://127.0.0.1:${port}/missing')
+	r4 := http.get('http://${test_host()}:${port}/missing')
 	println('r4 ${r4.status} ${r4.reason} ok=${r4.ok()} reached=${r4.reached()} body=${r4.body}')
 
 	// 5) POST：头 + 正文都发出去了，服务器回显请求行与正文
-	r5 := http.post('http://127.0.0.1:${port}/submit', 'hello=world')
+	r5 := http.post('http://${test_host()}:${port}/submit', 'hello=world')
 	println('r5 ${r5.status} body=${r5.body}')
 
 	server.join()
@@ -164,8 +181,9 @@ fn main() {
 	println('r6 status=${r6.status} err=${r6.err}')
 	r7 := http.get('ftp://example.com/')
 	println('r7 err=${r7.err}')
-	r8 := http.get('127.0.0.1:${port}/a')
+	r8 := http.get('${test_host()}:${port}/a')
 	println('r8 err=${r8.err}')
 
 	ready.free()
 }
+

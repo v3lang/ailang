@@ -617,7 +617,7 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
 Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
-C-only 312 passed with 2 skipped (Windows TCC and GCC agree; the 12 `net` cases await a loopback rerun) and modules 83/83 are green
+C-only 310 passed with 4 skipped (Windows TCC and GCC agree; the skips are a missing sqlite3 library and dropped inbound UDP, each case self-reports `SKIP:`; the `net` group was rerun against a LAN address via `VLANG_TEST_HOST`) and modules 83/83 are green
 on all four toolchains;
 `make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
 the Python one token by token over all 445 `.v` files (445/445);
@@ -790,7 +790,7 @@ docs/           DESIGN.md, v-basic.md, types.md, platforms.md, i18n.md (message 
 make test        # interpreter 20 + AOT 25 + token 35 + AST 31 + features 11 + negative 9 + vgen 24 + platform 6 + messages 12 + version 4 + module lookup 5 = 182
 make test-tcc    # C/TCC 23 items (requires tcc; TCC=gcc can validate generated C with gcc first)
 make test-ir     # IR optimization 7 items (6 semantic cases + --no-opt consistency; requires tcc)
-make test-c-only # C-only 292 checks (82 success cases × optimization on/off + 128 diagnostic cases; 2 skipped when a platform lib is missing)
+make test-c-only # C-only 314 checks (93 success cases × optimization on/off + 128 diagnostic cases; skips self-report a missing platform lib or dropped inbound UDP)
 make test-modules # modules 65 items (23 success cases × optimization on/off + 19 load/visibility diagnostics)
 make test-conformance # 16 official V 0.5.2 cases, golden-only by default
 pwsh -File build_win.ps1   # native Windows build of bin\v001.exe
@@ -902,6 +902,7 @@ platform matrix and verification boundaries.
 
 This project is licensed under the [MIT License](LICENSE).
 Copyright (c) 2026 VioceWang.
+
 
 
 

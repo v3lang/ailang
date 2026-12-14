@@ -887,7 +887,7 @@ fn main() {
 | `make test` | 199 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 17 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 93 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC 上 312 项通过、2 项跳过（`sqlite_basic` 缺库，缺库时用例打印 `SKIP:`）。其中非网络 300 项为本轮实测，`net` 组 12 项（含两个 HTTP 用例）因本机回环 TCP 故障待复跑 |
+| `make test-c-only` | 93 个成功用例各跑优化开关；128 个诊断/告警用例；Windows TCC 上 314 项检查里 310 项通过、4 项跳过（`sqlite_basic` 缺库、`udp_roundtrip` 在绑定时入站报文被丢，两者都打印 `SKIP:` 自证）。`net` 组 10 项经局域网地址实测通过 |
 | `make test-safety` | 6 | 安全基线：数组/字符串下标、切片越界、除零必须 abort（退出码 2 + 目录文案）；map 缺键读零值、64 位整数按补码回绕必须有确定输出 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
 | `make test-lexer` | 445 | `selfhost/lex.v` 对拍 `front.py`：全仓库 445 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
@@ -899,7 +899,8 @@ fn main() {
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 314 + 83 + 19 + 6 = 634` 项（其中 `net` 组 12 项待复跑）；`tests/` 下共 385 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 314 + 83 + 19 + 6 = 634` 项（`net` 组已按上文改用
+`VLANG_TEST_HOST` 复跑，314 项里 310 通过、4 项自证跳过）；`tests/` 下共 385 个 `.v` 文件。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
 不计入 634。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
@@ -908,12 +909,18 @@ C-only 298/298（另 2 项 sqlite 缺库跳过）、模块 83/83、`make test`�
 求值顺序修复后 Windows 上 TCC 与 GCC 的 C-only 都是 302 通过、2 跳过、0 失败；
 加入两个 HTTP 用例、crypto 与 i18n 用例、HTTP 服务端纯函数用例后 Windows TCC 为
 312 通过、2 跳过，Linux 那几个数字待下一次在 Linux 上复跑后刷新。
-注意 `net` 组依赖本机回环 TCP：本机 2026-12-14 出现过"监听已建立但对端 SYN 收不到"
+注意 `net` 组默认连 `127.0.0.1`：本机 2026-12-14 出现过"监听已建立但对端 SYN 收不到"
 的回环故障。当天用三段对照把它钉死为**环境**问题而不是运行时问题：同一台机上
 V 客户端连 Python 服务端成功、Python 客户端连 V 服务端超时、V 客户端连 V 服务端
 也超时；而**不经 V、纯 gcc 编的 C 监听程序在 `127.0.0.1` 上同样收不到连接**；
 把服务端改绑 `0.0.0.0` 后从局域网地址（`192.168.1.128`）连接一切正常。
-所以该组在本机表现为卡死而不是失败，换机或重启后再复跑。本轮非网络 298 项、词法器/AST/C 生成差分、模块、安全、IR、
+为此四个碰套接字的用例（`tcp_echo`、`tcp_echo100`、`http_client`、`udp_roundtrip`）
+改成读环境变量 `VLANG_TEST_HOST`：不设就是原来的 `127.0.0.1`，设了就连那个地址、
+服务端改绑 `0.0.0.0`，断言只看端口不看地址，期望输出与主机无关。
+本机用 `VLANG_TEST_HOST=192.168.1.128` 复跑：TCP 与 HTTP 的 10 项全部通过，
+只剩 `udp_roundtrip` 跳过——绑 0.0.0.0 后发给本机局域网地址的**首个数据报**根本不到，
+重发一次仍不到，用例自己打印 `SKIP: inbound UDP datagrams are dropped`。
+所以该组在本机默认配置下仍表现为卡死而不是失败，换机或重启后再复跑。本轮非网络 300 项、词法器/AST/C 生成差分、模块、安全、IR、
 缓存、版本、查找、conformance、自举驱动、体积门禁均为实测。
 `make test-lexer`（F1 词法器差分）不在上面 634 项内：它把 `selfhost/lex.v` 与
 `tests/dump_tokens.py` 的输出逐行比对，覆盖全仓库 445 个 `.v`（0.4.0 时四条工具链均 428/428；
