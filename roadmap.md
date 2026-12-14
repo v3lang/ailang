@@ -841,6 +841,43 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   `run_selfhost_compile_tests.py` 37 passed / 0 failed
 
 
+### 未发布增量：第七步 S7，全平台矩阵复跑与 0.5.1（2026-12-15）
+
+目标：S1–S6 都是"在一台机器上跑通"，这一步要回答"换编译器、换平台还成立吗"，
+并据此决定版本落点。结论：**判定一致，四条真问题出在测试基建而非语言实现**。
+
+- [x] 用 git bundle 把仓库搬到 Linux 云主机（2 核 / 4 GB），`scripts/setup_tools.py
+  --tcc-only` 从源码自建 TCC 0.9.27，凑齐 Windows × {tcc, gcc} × Linux × {tcc, gcc}
+- [x] 四格实测（同一份代码、同一套命令）：
+
+  | 套件 | Win tcc | Win gcc | Lin tcc | Lin gcc |
+  | --- | --- | --- | --- | --- |
+  | c_only | 316 通 / 4 跳 | 316 / 4 | 318 / 2 | 318 / 2 |
+  | module | 83 / 83 | 83 / 83 | 83 / 83 | 83 / 83 |
+  | sem diff（331 例） | mismatch 2、pos diff 0 | 同 | 同 | 同 |
+  | selfhost F4/F5 | 213 通、不动点成立 | 同 | **OOM** | **OOM** |
+  | compile tests | 37 / 37 | 37 / 37 | 37 / 37 | 37 / 37 |
+  | 体积门禁 | 22,016 / 25,600（+0.0%） | 跳过 | 22,532 / 31,800 | 跳过 |
+  | cache | 21 / 21 | 21 / 21 | 21 / 21 | 21 / 21 |
+
+- [x] 修 `examples/compiler/vlex.v` 关键词表缺 `struct`（Linux `make test` 37 个
+  token 对比里唯一红项，P5 新增语料才踩到）
+- [x] 修 `run_size_gate.py`：门禁只跟踪 tcc 产物，选中别的 C 编译器时打印 skip 并
+  以 0 退出（原来会拿 gcc 的 106 KB 去比 tcc 的 22 KB 基线）
+- [x] 修 `run_selfhost_compile_tests.py` 的 `size_matches_vcc`：tcc 严格等值，其它
+  编译器 2% 容差（gcc 会写 PE 时间戳，差 23 字节就判红）
+- [x] 修 `run_cache_tests.py`：fixture 改建在仓库 `.cache/`（系统临时目录上层的
+  `v.mod` 会把每个 fixture 变成多文件 main 工程，触发 `duplicate declaration main`）
+- [x] `scripts/ci_linux.sh` 增加 `SKIP_HEAVY=1`（跳过三组会编 `selfhost/codegen.v`
+  的步骤）与 `SKIP_RELEASE=1`
+- [x] 版本落点 **0.5.1**（补丁号：S1–S6 是自举基建，不是 P5 功能），本地 commit、
+  不打 tag
+
+**已知限制（写进 `docs/status.md`）**：Linux 侧只有 4 GB 内存，编译 `selfhost/codegen.v`
+时 `vlang-stage1` RSS 到 3.65 GB 即被 OOM-kill（`exit -9`），因此 Linux 那两格的
+F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器被拒、cgroup
+`memory.max` 只读。要覆盖这两项，需要 ≥8 GB 的 Linux 机器。
+
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

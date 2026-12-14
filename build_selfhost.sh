@@ -16,7 +16,7 @@ cd "$ROOT"
 SEED=bootstrap/stage1.c
 SRC=selfhost/codegen.v
 CRT=vlib/compiler/crt
-TMP=${TMPDIR:-/tmp}
+TMP=$ROOT/.build/selfhost-$$
 CC=
 CHECK=0
 RELEASE=0
@@ -45,12 +45,14 @@ fi
 [ -f "$CRT/funcs.c" ] || { echo "error: missing runtime $CRT/funcs.c" >&2; exit 2; }
 
 mkdir -p bin
-# 种子拷到临时目录再编：生成的 C 里是 #include "funcs.c"，就近优先，
+# 种子拷到仓库内的全新子目录再编：生成的 C 里是 #include "funcs.c"，就近优先，
 # 这样运行时就只可能来自 vlib/compiler/crt，不会被同目录残留的旧副本顶掉。
+# 目录放在仓库里（.build/，已 gitignore），不往 /tmp 或 %TEMP% 写任何东西。
+mkdir -p "$TMP"
 SEED_SRC=$TMP/vlang-seed.$$.c
 SEED_CHECK=$TMP/vlang-seed-check.$$.c
 STAGE2_CHECK=$TMP/vlang-seed-stage2.$$.c
-trap 'rm -f "$SEED_SRC" "$SEED_CHECK" "$STAGE2_CHECK"' EXIT
+trap 'rm -f "$SEED_SRC" "$SEED_CHECK" "$STAGE2_CHECK"; rmdir "$TMP" 2>/dev/null || true' EXIT
 cp "$SEED" "$SEED_SRC"
 
 OOM_HINT='note: compiling selfhost/codegen.v peaks near 4 GB in a 64-bit build; a 4 GB box gets OOM-killed (known limitation, see roadmap.md)'

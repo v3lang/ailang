@@ -22,6 +22,8 @@ verify/vlang.linux
 
 # local scratch (probes, generated C, throwaway binaries)
 /.scratch/
+# per-build workspace for build_selfhost.ps1 / build_selfhost.sh (seed copies)
+/.build/
 *.tar.gz
 .DS_Store
 Thumbs.db

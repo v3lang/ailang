@@ -89,10 +89,12 @@ function Test-SameFile {
     return $true
 }
 
-# 种子拷到**全新**的临时子目录再编：生成的 C 里是 `#include "funcs.c"`，C 预处理器
-# 先找“包含者所在目录”，再找 `-I`。上一次构建用 `-c` 留在 %TEMP% 根下的 funcs.c
+# 种子拷到**全新**的子目录再编：生成的 C 里是 `#include "funcs.c"`，C 预处理器
+# 先找“包含者所在目录”，再找 `-I`。上一次构建用 `-c` 留在同一目录根下的 funcs.c
 # 会把运行时的正确副本顶掉，症状是种子编译时报 `undefined symbol: v_ffi_*`。
-$tmpDir = Join-Path $env:TEMP "vlang-selfbuild-$PID"
+# 目录建在仓库里（.build\，已 gitignore），不往 %TEMP% 写任何东西——系统临时目录
+# 上层的 v.mod 还曾把测试夹具变成“多文件 main 工程”（见 CHANGELOG 的 S7 条目）。
+$tmpDir = Join-Path $root ".build\selfhost-$PID"
 New-Item -ItemType Directory -Force $tmpDir | Out-Null
 $seedCopy = Join-Path $tmpDir 'seed.c'
 $seedCheck = Join-Path $tmpDir 'seed-check.c'

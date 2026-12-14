@@ -1,6 +1,6 @@
 简体中文 | [English](README.en.md)
 
-# vlang — V 语言最小实现（v0.4.0，C/TCC 默认）
+# vlang — V 语言最小实现（v0.5.1，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -8,20 +8,22 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.4.0**（自举闭环 + 编译缓存：F4 用自编译产物跑通 180 个语料，
-F5 三阶段 C 逐字节相同即编译器已是自身不动点，产物体积进 CI 门禁，新增内容寻址
-编译缓存把 `hello` 从 162 ms 压到 67 ms、`selfhost/codegen.v` 从 879 ms 压到 97 ms；
-再往前 v0.3.1 收口了自举前置的多返回值、默认/可变参数、文件系统与分配器抽象，
-以及 F1/F2/F3 三条自举差分；批次 D 语言核心的 sum type、泛型函数/结构体、
-`$if T is` 编译期分派、函数值与闭包）。未发布的增量已经让自举件变成可用编译器：
-`bin/vlang hello.v` 一步出可执行文件，产物与 `vcc.py` 路径字节数相同。
+当前开发版本为 **v0.5.1**（自举基建的全平台矩阵复跑：Windows/Linux × TCC/GCC
+四格重跑 S1–S6 的套件，判定一致，修掉词法器关键词表、产物体积门禁与 gcc 产物
+比对的四处测试基建缺陷。语言与标准库内容仍是 v0.5.0 的 P4 收口：JSON 值树、
+TCP/UDP、HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n`
+标准库、结构化日志与请求 ID、`panic` 内建，`vlib` 共 17 个模块；再往前 v0.4.0
+是自举闭环 + 编译缓存，v0.3.1 是自举前置的多返回值、默认/可变参数与分配器抽象，
+批次 D 收口了 sum type、泛型函数/结构体、`$if T is` 编译期分派、函数值与闭包）。
+自举件已是可用编译器：`bin/vlang hello.v` 一步出可执行文件，产物与 `vcc.py`
+路径字节数相同；`-Release`/`--release` 用 gcc `-O2` 产出 3,458,090 字节的优化版。
 解释器仍是 tree-walking：读源码 → 词法 →
 递归下降建 AST → 遍历执行；C 后端直接复用同一 AST。
 
 命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
 
 ```sh
-./vlang.sh -v          # vlang 0.4.0
+./vlang.sh -v          # vlang 0.5.1
 ./vlang.sh examples/basics/hello.v
 ```
 

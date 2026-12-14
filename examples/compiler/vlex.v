@@ -39,6 +39,7 @@ fn kw(s string) int {
 	if s == 'false' { return 8 }
 	if s == 'break' { return 9 }
 	if s == 'continue' { return 10 }
+	if s == 'struct' { return 11 }
 	return 0
 }
 

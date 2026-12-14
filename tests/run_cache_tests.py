@@ -59,8 +59,27 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def sandbox_root() -> Path:
+    """Where to create the throwaway project tree.
+
+    A `v.mod` anywhere above the temp directory turns that ancestor into the
+    project root, and the loader then compiles every sibling `.v` of the entry
+    into module `main` — two fixtures with their own `main` collide as
+    "duplicate declaration".  System temp on some machines really does carry a
+    stray `v.mod` from an unrelated project, so build under the repo's cached
+    scratch instead: the repository itself has no `v.mod`, which keeps these
+    fixtures project-less.
+    """
+    root = ROOT / ".cache"
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+    except OSError:
+        return Path(tempfile.gettempdir())
+
+
 def main() -> int:
-    with tempfile.TemporaryDirectory(prefix="vlang-cache-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="vlang-cache-", dir=sandbox_root()) as tmp:
         work = Path(tmp).resolve()
         cache = work / "cache"
         out_dir = work / "out"

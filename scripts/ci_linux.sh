@@ -5,6 +5,10 @@
 #   CC_KIND=gcc bash scripts/ci_linux.sh
 #
 # Requirements: binutils (as/ld), make, python3, gcc, and tcc for CC_KIND=tcc.
+#
+# SKIP_HEAVY=1 drops the three groups that compile selfhost/codegen.v (they peak
+# near 4 GB, so a 4 GB runner gets OOM-killed); SKIP_RELEASE=1 drops only the
+# extra -O2 build.
 set -euo pipefail
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -56,7 +60,13 @@ python3 tests/run_ast_diff_tests.py
 python3 tests/run_cgen_diff_tests.py --cc "$CC_KIND"
 
 echo "== self-hosting fixed point + corpus ($CC_KIND) =="
-TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
+# Compiling selfhost/codegen.v peaks near 4 GB, so a 4 GB box gets OOM-killed.
+# Set SKIP_HEAVY=1 there; every other group still runs.
+if [ "${SKIP_HEAVY:-0}" != "1" ]; then
+    TCC="$CC" python3 tests/run_selfhost_tests.py --cc "$CC_KIND"
+else
+    echo "skipped: selfhost fixed point + corpus (SKIP_HEAVY=1, needs ~4 GB free)"
+fi
 
 echo "== semantic checks: vsem vs sem.py ($CC_KIND) =="
 # The reference side is the Python compiler, so this suite needs python3.
@@ -75,17 +85,25 @@ TCC="$CC" python3 tests/run_size_gate.py
 echo "== C seed drift check ($CC_KIND) =="
 # bootstrap/stage1.c must stay byte-identical to what Python generates today,
 # otherwise the committed seed descends from a different compiler.
-python3 vlib/compiler/vtcc.py selfhost/codegen.v -o bin/seed-regen.c --no-opt
-cmp bin/seed-regen.c bootstrap/stage1.c
+if [ "${SKIP_HEAVY:-0}" != "1" ]; then
+    python3 vlib/compiler/vtcc.py selfhost/codegen.v -o bin/seed-regen.c --no-opt
+    cmp bin/seed-regen.c bootstrap/stage1.c
+else
+    echo "skipped: C seed drift check (SKIP_HEAVY=1, needs ~4 GB free)"
+fi
 
 echo "== Python-free bootstrap ($CC_KIND) =="
 # Seed C -> first self-hosted compiler -> itself, with no Python in the loop.
-./build_selfhost.sh --cc "$CC"
+if [ "${SKIP_HEAVY:-0}" != "1" ]; then
+    ./build_selfhost.sh --cc "$CC"
+else
+    echo "skipped: Python-free bootstrap (SKIP_HEAVY=1, needs ~4 GB free)"
+fi
 
 echo "== release build: seed + compiler with -O2 ($CC_KIND) =="
 # Same three stages, but every C compile is optimised. Set SKIP_RELEASE=1 to
 # skip the extra minutes when iterating locally.
-if [ "${SKIP_RELEASE:-0}" != "1" ]; then
+if [ "${SKIP_HEAVY:-0}" != "1" ] && [ "${SKIP_RELEASE:-0}" != "1" ]; then
     ./build_selfhost.sh --release --cc "$CC"
     # The release compiler must behave like the debug one on a smoke program.
     bin/vlang examples/basics/hello.v -o bin/hello-release

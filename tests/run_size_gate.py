@@ -14,11 +14,18 @@ Usage:
     python tests/run_size_gate.py             # check
     python tests/run_size_gate.py --update    # accept current sizes
     python tests/run_size_gate.py --tolerance 0.05
+
+The gate tracks the default TCC product only: ``vcc.py`` follows ``$TCC``, so a
+gcc run would measure a ~4x larger binary against a TCC baseline and always go
+red.  When the selected C compiler is not TCC the gate prints a skip line and
+exits 0; the gcc product is measured by ``tests/run_selfhost_opt_bench.py``
+instead.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -49,12 +56,26 @@ def build(src: str, out_exe: Path, flags: list[str]) -> int:
     return out_exe.stat().st_size
 
 
+def selected_cc() -> Path | None:
+    """The C compiler ``vcc.py`` will use: $TCC first, then third/tcc."""
+    env = os.environ.get("TCC")
+    if env:
+        return Path(env)
+    local = ROOT / "third" / "tcc" / ("tcc.exe" if sys.platform == "win32" else "tcc")
+    return local if local.is_file() else None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--update", action="store_true", help="rewrite the baseline")
     ap.add_argument("--tolerance", type=float, default=0.02,
                     help="allowed growth over the baseline (default 2%%)")
     args = ap.parse_args()
+
+    cc = selected_cc()
+    if cc is not None and not cc.name.lower().startswith("tcc"):
+        print(f"size gate: skipped ({cc.name} selected; the gate tracks the TCC product)")
+        return 0
 
     baseline: dict[str, int] = {}
     if BASELINE.exists():

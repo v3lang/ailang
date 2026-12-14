@@ -1,6 +1,6 @@
 English | [简体中文](README.md)
 
-# vlang — Minimal V Language Implementation (v0.4.0, C/TCC by default)
+# vlang — Minimal V Language Implementation (v0.5.1, C/TCC by default)
 
 The default compilation path is **shared front end → C99 → TinyCC**: `vc.py` lexes
 and parses the source into an AST, `vtcc.py` lowers it to C, and the `vcc` driver
@@ -10,9 +10,18 @@ libc-free x86-64 runtime in GNU as (Intel syntax)** is also maintained for Linux
 static ELF, Windows PE32+, and experimental BSD / macOS targets. It serves the
 interpreter and the freestanding legacy mode.
 
-The current development version is **v0.4.0** (self-hosting closed loop plus a build cache: F4 re-runs the 180-file corpus with the self-compiled binary, F5 reaches a byte-identical three-stage fixed point, product size is gated in CI, and the content-addressed cache cuts `hello` from 162 ms to 67 ms and `selfhost/codegen.v` from 879 ms to 97 ms; before that v0.3.1 closed out the self-hosting prerequisites — multiple return values, default/variadic parameters, filesystem and allocator abstraction — and the F1/F2/F3 self-hosting diffs; batch D language core: sum types,
-generic functions and structs, `$if T is` compile-time dispatch, function values
-and closures). The interpreter is still
+The current development version is **v0.5.1** (full matrix re-run of the self-hosting
+foundation: the S1–S6 suites were replayed across Windows/Linux × TCC/GCC, all four
+cells agree, and four test-harness defects were fixed — a missing `struct` keyword in
+the V lexer, a size gate that compared gcc products against tcc baselines, a
+byte-identical size check that gcc cannot satisfy, and a cache suite poisoned by a
+stray `v.mod` above the system temp directory. Language and stdlib content is still
+the v0.5.0 P4 close-out: JSON value tree, TCP/UDP, HTTP client and server,
+`json`/`maps`/`flag`/`log`/`crypto`/`i18n`, structured logging with request IDs and
+the `panic` builtin, 17 `vlib` modules; before that v0.4.0 was the self-hosting loop
+plus build cache, v0.3.1 the prerequisites (multiple return values, default/variadic
+parameters, allocator abstraction) and batch D the language core (sum types, generics,
+`$if T is`, function values and closures). The interpreter is still
 tree-walking: read source → lex → recursive-descent AST → walk and evaluate.
 The C backend reuses the same AST directly.
 
@@ -20,7 +29,7 @@ The command-line entry point is `vlang`, and the version has a single source in
 `vlib/compiler/version.py`:
 
 ```sh
-./vlang.sh -v          # vlang 0.4.0
+./vlang.sh -v          # vlang 0.5.1
 ./vlang.sh examples/basics/hello.v
 ```
 

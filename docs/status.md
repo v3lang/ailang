@@ -1,6 +1,6 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.5.0（2026-12-14）。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.5.1（2026-12-15）。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
 最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体、
@@ -937,7 +937,7 @@ fn main() {
 | `make test-ast` | 425 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，425 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
 | `make test-cgen` | 212 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：212 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
 | `make test-selfhost` | 212 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 212 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
-| `make test-compile` | 19 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v` |
+| `make test-compile` | 37 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v`；S5 起另加 `--cc-opt` 白名单、开关确实到达 C 编译器、产物可运行、`-O0`/`-O2` 缓存不串味 |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
@@ -961,6 +961,17 @@ AST 425+25 一致；C 生成差分 211/212，唯一失败是 `selfhost/codegen.v
 不是本版回归；32 位 TCC 产物在 2 GB 内可完成）。
 Linux 复跑额外暴露并修掉 7 个 Windows 单侧看不见的缺陷，见 `CHANGELOG.md` 的
 `### Fixed` 与本文件末段。
+v0.5.1（S7）把 S1–S6 的自举基建在**四格**上重跑：Windows × {tcc, gcc} 与
+Linux × {tcc, gcc}，同一份代码、同一套命令。两格的判定一致，差异只出现在
+"逐字节相等"这类只有 tcc 才成立的检查上：C-only 316/4（Linux 318/2）、模块 83/83、
+sem diff 331 例错配 2、C 生成差分 212/212、selfhost 驱动 37/37、缓存 21/21；
+Windows 另跑三个 PowerShell 套件（20/20、11/11、23/23）。Linux 那两格的
+F4/F5、种子漂移与免 Python 自举**跑不完**：编 `selfhost/codegen.v` 时
+`vlang-stage1` 的 RSS 到 3.65 GB 就被 4 GB cgroup 杀掉（`exit -9`），容器内
+`swapon` 被拒、`memory.max` 只读——这是内存下限而不是判定差异，`scripts/ci_linux.sh`
+为此加了 `SKIP_HEAVY=1`。四格复跑逼出四个测试基建缺陷（vlex 关键词表漏 `struct`、
+体积门禁在非 tcc 下拿 gcc 产物比 tcc 基线、`size_matches_vcc` 对 gcc 的 PE 时间戳
+过严、缓存套件被系统临时目录上层的 `v.mod` 毒化），均见 `CHANGELOG.md`。
 注意 `net` 组默认连 `127.0.0.1`：本机 2026-12-14 出现过"监听已建立但对端 SYN 收不到"
 的回环故障。当天用三段对照把它钉死为**环境**问题而不是运行时问题：同一台机上
 V 客户端连 Python 服务端成功、Python 客户端连 V 服务端超时、V 客户端连 V 服务端
@@ -1029,7 +1040,7 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 `docs/build-cache.md`。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
-`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.5.0`，并拒绝多余的版本参数。
+`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.5.1`，并拒绝多余的版本参数。
 `tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
 优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2

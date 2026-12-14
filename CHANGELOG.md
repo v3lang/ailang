@@ -1,8 +1,11 @@
+
 # Changelog
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。当前发布版本为 0.5.0（P4 收口：JSON 值树、TCP/UDP、
+legacy 路径保持零 libc 依赖。当前发布版本为 0.5.1（自举基建矩阵复跑：Windows/Linux ×
+tcc/gcc 四格全跑一遍，修掉词法器关键词表、体积门禁与 gcc 产物比对三处可复现性问题；
+语言与标准库内容仍是 0.5.0 的 P4 收口：JSON 值树、TCP/UDP、
 HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n` 标准库、结构化日志与
 请求 ID、`panic` 内建、JSON 1000 条往返用例与标准库公开 API 文档，`vlib` 共 17 个模块）；
 0.4.0 是自举闭环 + 编译缓存版本（F4 用自编译产物跑通语料、F5 三阶段 C 逐字节相同即编译器已是自身不动点、
@@ -18,9 +21,43 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.5.1] - 2026-12-15
 
 ### Added
+
+- **全平台矩阵复跑与 0.5.1 版本落点（第七步 S7，2026-12-15）**：把 S1–S6 的自举基建
+  在 **Windows × {tcc, gcc}** 与 **Linux × {tcc, gcc}** 四格上重跑了一遍，用同一份代码、
+  同一套命令做对照。结论是**两个 C 编译器给出同一套判定**，差异只出现在"逐字节相等"
+  这类只有 tcc 才成立的检查上（见下）：
+
+  | 套件 | Windows tcc | Windows gcc | Linux tcc | Linux gcc |
+  | --- | --- | --- | --- | --- |
+  | `run_c_only_tests.py` | 316 通过 / 4 跳过 | 316 / 4 | 318 / 2 | 318 / 2 |
+  | `run_module_tests.py` | 83 / 83 | 83 / 83 | 83 / 83 | 83 / 83 |
+  | `run_sem_diff_tests.py --check-pos` | 331 例，mismatch 2，pos diff 0 | 同 | 同 | 同 |
+  | `run_selfhost_tests.py`（F4/F5） | 213 语料通过、不动点成立 | 同 | **OOM**（见下） | **OOM** |
+  | `run_selfhost_compile_tests.py` | 37 / 37 | 37 / 37 | 37 / 37 | 37 / 37 |
+  | `run_size_gate.py` | hello 22,016 / fib 25,600（+0.0%） | 跳过（非 TCC） | 22,532 / 31,800 | 跳过 |
+  | `run_cache_tests.py` | 21 / 21 | — | 待补 | — |
+
+  Windows 侧另外把三个 PowerShell 套件（`run_win_tests`、`run_win_feature_tests`、
+  `run_tcc_tests`）也跑了一遍，Linux 侧跑的是 `make test` + `ci_linux.sh` 的前半段
+  （解释器/平台/消息目录/test-tcc/test-ir/三条差分）。**Linux 云主机只有 4 GB 内存**，
+  编 `selfhost/codegen.v` 时 `vlang-stage1` 的 RSS 到 3.65 GB 就被 OOM-kill（exit -9），
+  所以 Linux 那两格的 F4/F5 与种子漂移检查跑不完——这是内存限制，不是判定差异；
+  `scripts/ci_linux.sh` 因此新增 `SKIP_HEAVY=1`（跳过硬三组）与 `SKIP_RELEASE=1`。
+
+- **`scripts/ci_linux.sh` 的 `SKIP_HEAVY` 开关（S7）**：编 `selfhost/codegen.v` 的三组
+  （F4/F5 不动点、种子漂移、免 Python 自举）在 4 GB 机器上会被 OOM-kill，加开关后
+  其余分组照跑，跳过的每组都打印一行说明。发布构建（`-O2`）同时受 `SKIP_HEAVY`
+  与 `SKIP_RELEASE` 管。
+
+- **构建工作目录收进仓库（S7）**：`build_selfhost.ps1` 与 `build_selfhost.sh` 原来把
+  种子副本写到 `%TEMP%` / `/tmp` 下的 `vlang-selfbuild-*`，现在改到仓库内的
+  `.build/selfhost-<pid>`（`.gitignore` 已加 `/.build/`），构建结束后自删。
+  除了"文件只放项目目录"这条约定，系统临时目录上层的 `v.mod` 也确实会把工具骗成
+  "多文件工程"（见 `### Fixed` 最后一条）。`sh -n` 校验通过，Windows 侧三次构建
+  （种子复现 + 不动点 + hello 冒烟）全绿，`bin/vlang.exe` 仍是 7,649,280 字节。
 
 - **发布构建开关 `-Release`/`--release`（第六步 S6，2026-12-15）**：`build_selfhost.ps1`
   与 `build_selfhost.sh` 新增发布模式——默认改用 gcc（有 gcc 就不选 tcc）、种子编译
@@ -161,6 +198,32 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   0 unsupported / 216 skipped（Python 侧拒绝的语料）、两二进制输出 2/2 一致**。
 
 ### Fixed
+
+- **词法器关键词表漏了 `struct`（S7，Linux `make test` 红）**：`examples/compiler/vlex.v`
+  的 `kw()` 只认到 `continue`，`struct` 被当成标识符，于是 `tests/compare_tokens.sh`
+  在 `examples/features/http_server.v` 上差了第 5 个 token（ASM 侧 `kind=5 val=11`、
+  V 侧 `kind=1 val=struct`）。补上 `if s == 'struct' { return 11 }` 后 **37/37 全绿**
+  （这个文件是 P5 才加入语料，之前没有用例踩到）。Windows 侧因为没有
+  `compare_tokens.sh` 的入口，长期没暴露。
+
+- **体积门禁在 gcc 格子里必然误报（S7）**：`run_size_gate.py` 走 `vcc.py`，而 `vcc.py`
+  认 `$TCC`；gcc 格子把 `$TCC` 指向 gcc 时，它拿 gcc 产物（106,036 / 108,251 字节）
+  去比 tcc 基线（22,016 / 25,600），必然 +380%。门禁现在先看选中的 C 编译器，
+  非 TCC 直接打印 `size gate: skipped (gcc selected; the gate tracks the TCC product)`
+  并以 0 退出——门禁的定义就是"默认 tcc 产物不许变胖"，gcc 产物由
+  `run_selfhost_opt_bench.py` 量。
+
+- **`size_matches_vcc` 只在 tcc 下成立（S7）**：`run_selfhost_compile_tests.py` 第 6 项
+  要求自举驱动的 hello 产物与 `vcc.py` 的逐字节同尺寸。tcc 产物是可复现的，gcc 会
+  写 PE 时间戳并做节对齐，两个路径差 23 字节（106,013 vs 106,036）就判红。现在
+  tcc 下仍要求**严格相等**，其它编译器改用 2% 容差（与体积门禁同一口径）。
+
+- **编译缓存套件被临时目录上层的 `v.mod` 污染（S7）**：本机 `F:\Temp\v.mod`（一个
+  无关项目留下的）让 `_find_project_root` 把 `F:\Temp` 当成项目根，于是 temp 里的
+  每个 fixture 都被当成"多文件 main 工程"，`hello.v` 与 `mod_app.v` 两个 `main` 撞成
+  `duplicate declaration main`，21 个用例里 13 个红。缓存套件现在把 fixture 建在
+  仓库的 `.cache/` 下（仓库本身没有 `v.mod`），根因与规避都写在了 `sandbox_root()`
+  的注释里。
 
 - **`-O` 编出的自举件自己崩（2026-12-15）**：`viropt` 把 `mut i := 1` 的值常量传播进
   `for i < args.len` 的条件，条件被焊成 `1 < args.len` 恒真，循环跑到 `args[2]` 越界

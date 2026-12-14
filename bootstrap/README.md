@@ -71,8 +71,9 @@ make bootstrap-release                              # 同上
 
 - **不是独立文件**：生成的 C 第 5 行是 `#include "funcs.c"`，运行时取自
   `vlib/compiler/crt/funcs.c`（含 `messages.h`）。所以种子必须留在仓库里用，
-  单独拷走 `stage1.c` 编不过。脚本先把种子拷到临时目录再编，是为了让 `"funcs.c"`
-  只可能解析到 `vlib/compiler/crt`，不会被别的目录残留副本顶掉。
+  单独拷走 `stage1.c` 编不过。脚本先把种子拷到仓库内的 `.build/selfhost-<pid>`
+  再编，是为了让 `"funcs.c"` 只可能解析到 `vlib/compiler/crt`，不会被别的目录残留
+  副本顶掉；构建结束该目录自删，不往 `%TEMP%`/`/tmp` 写东西。
   （`vtcc.py` 会把裁剪后的 `funcs.c`/`messages.h` 写在输出 C 旁边，所以
   `bootstrap/funcs.c`、`bootstrap/messages.h` 一旦出现就是再生副产物，已在 `.gitignore` 里。）
 - **种子不做运行时裁剪**：`rt_trim` 的作用是压小**产物体积**，种子编出来的
@@ -102,6 +103,13 @@ make bootstrap-release                              # 同上
   限制，见 `roadmap.md`）；脚本会打印提示而不是静默失败。注意本项目运行时的数组
   切片 `arr[a..b]` 是**深拷贝**，别用它当栈弹出（`selfhost/vtrim` 曾因此在 7 万项
   队列上烧掉 23 GB）。
+- **矩阵复跑与 `SKIP_HEAVY`**（第七步 S7，v0.5.1）：同一份代码在
+  Windows/Linux × TCC/GCC 四格上重跑过 S1–S6 的套件，判定一致。Linux 那两格
+  编 `selfhost/codegen.v` 时 `vlang-stage1` 的 RSS 到 3.65 GB 就被 4 GB cgroup
+  杀掉（`exit -9`，容器内 `swapon` 被拒、`memory.max` 只读），所以
+  `scripts/ci_linux.sh` 提供 `SKIP_HEAVY=1` 跳过三组重步骤（F4/F5 不动点、
+  种子漂移、免 Python 自举），`SKIP_RELEASE=1` 单独跳发布构建；每组跳过都会打印
+  一行说明。要覆盖这三组，Linux 侧需要 ≥8 GB 内存。
 
 ## 什么时候要重生成
 
