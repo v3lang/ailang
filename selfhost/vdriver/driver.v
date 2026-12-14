@@ -17,6 +17,9 @@ pub mut:
 	emit_c      bool
 	keep_c      bool
 	cc          string
+	cc_opt      string
+	release     bool
+	cc_set      bool
 	opt         bool
 	no_cache    bool
 	cache_dir   string
@@ -67,6 +70,19 @@ pub fn parse_args(args []string) (Opts, string) {
 				return o, fill(msg_missing_value, 'flag', a)
 			}
 			o.cc = args[i]
+			o.cc_set = true
+		} else if a == '--cc-opt' {
+			i = i + 1
+			if i >= args.len {
+				return o, fill(msg_missing_value, 'flag', a)
+			}
+			bad := check_cc_opt(args[i])
+			if bad != '' {
+				return o, bad
+			}
+			o.cc_opt = args[i]
+		} else if a == '--release' {
+			o.release = true
 		} else if a.starts_with('-') {
 			return o, fill(msg_unknown_flag, 'flag', a)
 		} else {
@@ -97,6 +113,8 @@ pub fn usage_text() string {
 	lines << usage_cache_stats
 	lines << usage_cache_clear
 	lines << usage_cc
+	lines << usage_cc_opt
+	lines << usage_release
 	lines << usage_v
 	lines << usage_h
 	return strings.join(lines, '\n')
@@ -224,8 +242,13 @@ pub fn system_cmd(cmd string) int {
 // Windows 下补 -lws2_32，与 `vcc.py` 保持一致：`vlib/net` 走 winsock，
 // 不链这个导入库会报 `_WSAStartup@16` 未定义；没有 socket 调用的程序
 // 不会留下导入项，因此体积门禁不受影响。
-pub fn build_cmd(cc string, c_path string, out string) string {
-	mut cmd := quote(cc) + ' -o ' + quote(out) + ' ' + quote(c_path)
+// cc_opt 只能是 check_cc_opt 放行的开关，拼串时不加引号。
+pub fn build_cmd(cc string, cc_opt string, c_path string, out string) string {
+	mut cmd := quote(cc) + ' -o ' + quote(out)
+	if cc_opt != '' {
+		cmd = cmd + ' ' + cc_opt
+	}
+	cmd = cmd + ' ' + quote(c_path)
 	if !looks_windows() {
 		cmd = cmd + ' -lm -lpthread'
 	} else {

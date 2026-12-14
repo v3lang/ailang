@@ -1,0 +1,188 @@
+{
+  "generated_at": "2026-12-15",
+  "platform": "win32",
+  "note": "Single-machine snapshot; timings are not portable, sizes are.",
+  "vlang": "D:\\vlang\\bin\\vlang.exe",
+  "cc": {
+    "tcc": "D:\\vlang\\third\\tcc\\tcc.exe",
+    "gcc": "D:\\vlang\\third\\pygcc\\py_win_x86_64_gcc\\data_pack\\w64devkit\\bin\\gcc.exe"
+  },
+  "results": {
+    "fib": {
+      "tcc": {
+        "build_s": 0.1214,
+        "exe_bytes": 24576,
+        "run_s": 0.4094,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.0
+      },
+      "tcc+fold": {
+        "build_s": 0.0996,
+        "exe_bytes": 24576,
+        "run_s": 0.4109,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.004
+      },
+      "gcc -O0": {
+        "build_s": 0.3173,
+        "exe_bytes": 107739,
+        "run_s": 0.1456,
+        "size_vs_tcc": 4.384,
+        "run_vs_tcc": 0.356
+      },
+      "gcc -O1": {
+        "build_s": 0.321,
+        "exe_bytes": 95846,
+        "run_s": 0.0803,
+        "size_vs_tcc": 3.9,
+        "run_vs_tcc": 0.196
+      },
+      "gcc -O2": {
+        "build_s": 0.337,
+        "exe_bytes": 96334,
+        "run_s": 0.0256,
+        "size_vs_tcc": 3.92,
+        "run_vs_tcc": 0.062
+      },
+      "gcc -Os": {
+        "build_s": 0.3186,
+        "exe_bytes": 94219,
+        "run_s": 0.0644,
+        "size_vs_tcc": 3.834,
+        "run_vs_tcc": 0.157
+      }
+    },
+    "strings": {
+      "tcc": {
+        "build_s": 0.0887,
+        "exe_bytes": 24576,
+        "run_s": 0.0718,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.0
+      },
+      "tcc+fold": {
+        "build_s": 0.1042,
+        "exe_bytes": 24576,
+        "run_s": 0.0676,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 0.941
+      },
+      "gcc -O0": {
+        "build_s": 0.2897,
+        "exe_bytes": 107181,
+        "run_s": 0.0627,
+        "size_vs_tcc": 4.361,
+        "run_vs_tcc": 0.873
+      },
+      "gcc -O1": {
+        "build_s": 0.2962,
+        "exe_bytes": 95810,
+        "run_s": 0.0688,
+        "size_vs_tcc": 3.899,
+        "run_vs_tcc": 0.958
+      },
+      "gcc -O2": {
+        "build_s": 0.3205,
+        "exe_bytes": 95786,
+        "run_s": 0.064,
+        "size_vs_tcc": 3.898,
+        "run_vs_tcc": 0.892
+      },
+      "gcc -Os": {
+        "build_s": 0.3161,
+        "exe_bytes": 94219,
+        "run_s": 0.0732,
+        "size_vs_tcc": 3.834,
+        "run_vs_tcc": 1.019
+      }
+    },
+    "arrays": {
+      "tcc": {
+        "build_s": 0.0953,
+        "exe_bytes": 26624,
+        "run_s": 0.0293,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.0
+      },
+      "tcc+fold": {
+        "build_s": 0.0996,
+        "exe_bytes": 26624,
+        "run_s": 0.0278,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 0.946
+      },
+      "gcc -O0": {
+        "build_s": 0.2797,
+        "exe_bytes": 108821,
+        "run_s": 0.0208,
+        "size_vs_tcc": 4.087,
+        "run_vs_tcc": 0.708
+      },
+      "gcc -O1": {
+        "build_s": 0.3214,
+        "exe_bytes": 96013,
+        "run_s": 0.0167,
+        "size_vs_tcc": 3.606,
+        "run_vs_tcc": 0.571
+      },
+      "gcc -O2": {
+        "build_s": 0.3453,
+        "exe_bytes": 96500,
+        "run_s": 0.0161,
+        "size_vs_tcc": 3.625,
+        "run_vs_tcc": 0.547
+      },
+      "gcc -Os": {
+        "build_s": 0.3401,
+        "exe_bytes": 94385,
+        "run_s": 0.0167,
+        "size_vs_tcc": 3.545,
+        "run_vs_tcc": 0.569
+      }
+    },
+    "maps": {
+      "tcc": {
+        "build_s": 0.0963,
+        "exe_bytes": 29696,
+        "run_s": 0.0257,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.0
+      },
+      "tcc+fold": {
+        "build_s": 0.0929,
+        "exe_bytes": 29696,
+        "run_s": 0.0264,
+        "size_vs_tcc": 1.0,
+        "run_vs_tcc": 1.028
+      },
+      "gcc -O0": {
+        "build_s": 0.2921,
+        "exe_bytes": 111156,
+        "run_s": 0.0222,
+        "size_vs_tcc": 3.743,
+        "run_vs_tcc": 0.866
+      },
+      "gcc -O1": {
+        "build_s": 0.3687,
+        "exe_bytes": 98692,
+        "run_s": 0.0197,
+        "size_vs_tcc": 3.323,
+        "run_vs_tcc": 0.769
+      },
+      "gcc -O2": {
+        "build_s": 0.393,
+        "exe_bytes": 98585,
+        "run_s": 0.0192,
+        "size_vs_tcc": 3.32,
+        "run_vs_tcc": 0.749
+      },
+      "gcc -Os": {
+        "build_s": 0.3625,
+        "exe_bytes": 96011,
+        "run_s": 0.0236,
+        "size_vs_tcc": 3.233,
+        "run_vs_tcc": 0.918
+      }
+    }
+  }
+}

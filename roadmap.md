@@ -727,7 +727,28 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 
 
 
-### 未发布增量：第二步 S3，`viropt`/`vcache` 的 V 版（2026-12-15）
+
+
+### 未发布增量：第二步 S2，语义检查追平 Python（2026-12-15）
+
+- [x] `selfhost/vsem` 补齐 S1 欠检的 90 项：类型相容/和类型转换、`match` 重复模式与
+  enum/sum 穷尽、泛型函数与泛型结构体字面量的形参绑定、闭包捕获、函数值调用、
+  `const` 表达式、default 参数、`defer` 嵌套与作用域、enum 运算与 `str`、
+  interface 实现、多返回值、容器/方法可变性、`$if T is` 上下文、`voidptr`/unsafe、
+  `C.*` 参数类型白名单，以及跨模块 pub/private 字段与方法、跨文件类型限定
+- [x] 差分门禁结果：331 个语料 **accept=213 / reject=116 / unsupported=0 /
+  mismatch=2 / skipped=95，误拒 0**；2 条 mismatch 都是「同样拒绝、文案优先级不同」
+  （AST dump 的 `fns` 按名字排序，Python 按声明序检查）
+- [x] `tests/run_selfhost_compile_tests.py` 24 项全过；`hello`/`fib` 体积门禁 +0.0%
+- [x] 修 `selfhost/vtrim` 的平方级队列弹出（数组切片深拷贝导致 23 GB 峰值），
+  种子重生成 5,060,904 字节 / SHA-256 `0AE808E54009…`，免 Python 链三步全绿
+- [x] 运行时 `v_map_new_t`：空类型化 map 字面量的默认值标签不再退化成 int
+- [x] 下一步（第三步）：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
+  （已完成，见下一节 S3）
+
+
+
+### 未发布增量：第三步 S3，`viropt`/`vcache` 的 V 版（2026-12-15）
 
 - [x] `selfhost/viropt`：`-O`/`--opt` 中端常量折叠（整数字面量四则/六比较、布尔
   `&& || == !=`、一元 `-`/`!`；`if` 常量条件剪枝、`return/break/continue` 之后删不可达），
@@ -745,6 +766,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   ——编译器自身条件基本不是字面量，`-O` 不是瘦身手段，后续不要再指望它
 - [x] 种子重生成 5,241,791 字节 / SHA-256 `80B24D359DF3…`，`build_selfhost.ps1` 三步全绿、
   `hello` 22,016 / `fib` 25,600 门禁 +0.0%、`run_selfhost_compile_tests.py` 33 项全过
+
+
 
 
 ### 未发布增量：第四步 S4，AST span 与诊断位置（2026-12-15）
@@ -774,25 +797,33 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 种子重生成 5,276,072 字节 / SHA-256 `1B1F4C3AB1B9…`（前缀）；
   `build_selfhost.ps1` 三步全绿，`run_selfhost_compile_tests.py` 33 项全过，
   `hello` 22,016 / `fib` 25,600 门禁 +0.0%
-- [ ] 下一步（第五步）：`-O` 与 GCC 组合的产物基准
+- [x] 下一步（第五步）：`-O` 与 GCC 组合的产物基准（已完成，见下一节 S5）
 
 
-### 未发布增量：第二步 S2，语义检查追平 Python（2026-12-15）
+### 未发布增量：第五步 S5，`-O` 与 GCC 组合的产物基准（2026-12-15）
 
-- [x] `selfhost/vsem` 补齐 S1 欠检的 90 项：类型相容/和类型转换、`match` 重复模式与
-  enum/sum 穷尽、泛型函数与泛型结构体字面量的形参绑定、闭包捕获、函数值调用、
-  `const` 表达式、default 参数、`defer` 嵌套与作用域、enum 运算与 `str`、
-  interface 实现、多返回值、容器/方法可变性、`$if T is` 上下文、`voidptr`/unsafe、
-  `C.*` 参数类型白名单，以及跨模块 pub/private 字段与方法、跨文件类型限定
-- [x] 差分门禁结果：331 个语料 **accept=213 / reject=116 / unsupported=0 /
-  mismatch=2 / skipped=95，误拒 0**；2 条 mismatch 都是「同样拒绝、文案优先级不同」
-  （AST dump 的 `fns` 按名字排序，Python 按声明序检查）
-- [x] `tests/run_selfhost_compile_tests.py` 24 项全过；`hello`/`fib` 体积门禁 +0.0%
-- [x] 修 `selfhost/vtrim` 的平方级队列弹出（数组切片深拷贝导致 23 GB 峰值），
-  种子重生成 5,060,904 字节 / SHA-256 `0AE808E54009…`，免 Python 链三步全绿
-- [x] 运行时 `v_map_new_t`：空类型化 map 字面量的默认值标签不再退化成 int
-- [x] 下一步（第三步）：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
-  （已完成，见上一节 S3）
+目标：给自举件的产物选型一个可复现的答案——`-O`（中端常量折叠）与 C 编译器的优化
+开关各值多少，编译器自己该用哪种编法。
+
+- [x] `vdriver` 新增 `--cc-opt <-O0|-O1|-O2|-O3|-Os|-g|-g0>`：开关转发给 C 编译器，
+  值走 `check_cc_opt` 白名单（命令最后是拼成一条 shell 串交给 `os.system`，
+  自由文本等于放行第二条命令），非法值报错并以 2 退出
+- [x] `--release`：未显式给 `--cc` 时改用 gcc，并补 `-O2`；显式参数优先
+- [x] 缓存键补 `ccopt=` 段，`-O0`/`-O2` 两个产物不会互相命中
+- [x] `tests/run_selfhost_opt_bench.py`（`make bench-selfhost`）：`{tcc, gcc
+  -O0/-O1/-O2/-Os} × {-O 关/开}` 四组负载，量构建时间、体积、运行时间；
+  `--json` 写快照到 `tests/benchmarks/selfhost_opt.json`
+- [x] `run_selfhost_compile_tests.py` 33 → 37 项：注入式 `--cc-opt` 被拒、开关确实
+  到达 C 编译器（记录 argv 的包装器）、产物可运行、`-O0`/`-O2` 缓存不串味
+- [x] 实测（Windows 11 / w64devkit GCC / TCC 0.9.27）：fib gcc -O2 25.6 ms vs tcc
+  409 ms（**快 16 倍**），体积 ×3.92；arrays ×0.55、maps ×0.75、strings ×0.89；
+  gcc 构建比 tcc 慢约 3 倍；`-O` 在任何一格都无可测变化（与 S3 结论一致）
+- [x] 编译器自身用 gcc -O2 编：3,458,090 B（tcc 7,649,280 B，小 2.2 倍），
+  编 `selfhost/codegen.v` 24.87 s → 16.74 s（快 1.49 倍），一次性构建 90.9 s
+- [x] 种子重生成 5,280,729 字节 / SHA-256 `B7AF3551C1BE…`，`build_selfhost.ps1` 三步
+  全绿、体积门禁 +0.0%、F4 213 passed、sem diff 与位置全绿
+
+
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

@@ -29,6 +29,37 @@ pwsh -NoProfile -File build_selfhost.ps1 -Check    # Windows 只校对
 `--cc <path>` / `-Cc <path>` 指定 C 编译器；默认按 `third\tcc` → w64devkit gcc →
 PATH 上的 `tcc`/`gcc` 找。
 
+## 产物选型：`-O` 与 C 编译器开关
+
+`bin/vlang` 的 `-O` 是**中端常量折叠**，与 C 编译器的 `-O2` 不是一回事。实测（S3、S5）：
+
+| 配置 | fib(32) 体积 / 运行 | 构建时间 | 说明 |
+|---|---|---|---|
+| tcc 默认 | 24,576 B / 409 ms | ~100 ms | 默认路径，体积门禁按它算 |
+| tcc `-O` | 24,576 B / 411 ms | ~100 ms | 折叠对编译器自身与小样例无感 |
+| gcc `-O2` | 96,334 B / 25.6 ms | ~340 ms | 计算密集负载快 16 倍，体积 ×3.9 |
+| gcc `-Os` | 94,219 B / 64.4 ms | ~320 ms | gcc 里最小，但比 `-O2` 慢 |
+
+分配密集的负载（`strings` 反复拼串）gcc 只快 11%——瓶颈在 `malloc`/拷贝，不在代码生成。
+所以：**迭代用 tcc（构建快、体积小），出成品用 `--release`**。
+
+```bash
+bin/vlang app.v --release -o app          # = --cc gcc --cc-opt -O2
+bin/vlang app.v --cc gcc --cc-opt -Os -o small
+make bench-selfhost                        # 复跑矩阵，写 tests/benchmarks/selfhost_opt.json
+```
+
+编译器自己也一样：把种子用 gcc -O2 编一遍得到 3,458,090 B 的 `bin/vlang`（tcc 版
+7,649,280 B），编 `selfhost/codegen.v` 从 24.87 s 降到 16.74 s，代价是一次性构建 90.9 s。
+
+```bash
+gcc -O2 -o bin/vlang-release bootstrap/stage1.c -I vlib/compiler/crt -lws2_32   # Windows
+gcc -O2 -o bin/vlang-release bootstrap/stage1.c -I vlib/compiler/crt -lm -lpthread  # Linux
+```
+
+`--cc-opt` 只放行 `-O0/-O1/-O2/-O3/-Os/-g/-g0`：命令行最后是拼成一条 shell 串交给
+`os.system`，自由文本等于放行第二条命令。
+
 ## 种子的边界
 
 - **不是独立文件**：生成的 C 第 5 行是 `#include "funcs.c"`，运行时取自

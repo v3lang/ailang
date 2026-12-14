@@ -22,6 +22,31 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`--cc-opt`/`--release` 与 GCC 优化产物基准（第五步 S5，2026-12-15）**：自举件的命令行
+  新增 `--cc-opt <-O0|-O1|-O2|-O3|-Os|-g|-g0>`（把开关原样转给 C 编译器）与 `--release`
+  （未显式给 `--cc` 时改用 gcc 并加 `-O2`）。开关走 `vdriver.check_cc_opt` 白名单：命令行
+  最后是拼成一条 shell 串交给 `os.system`，自由文本会被当成第二条命令，因此只放行已知
+  优化开关，其它值报 `unsupported --cc-opt value ...` 并以 2 退出。缓存键补 `ccopt=`
+  段，`-O0` 与 `-O2` 的产物不会互相顶替。
+  新增 `tests/run_selfhost_opt_bench.py`（`make bench-selfhost`）量 `{tcc 默认, gcc
+  -O0/-O1/-O2/-Os} × {-O 关, -O 开}` 四组工作负载的构建时间、产物体积与运行时间，快照
+  写入 `tests/benchmarks/selfhost_opt.json`。实测结论（Windows 11 / w64devkit GCC /
+  TCC 0.9.27）：
+
+  | 工作负载 | tcc 产物 | gcc -O2 产物 | 体积 | 运行 |
+  |---|---|---|---|---|
+  | fib(32) | 24,576 B / 409 ms | 96,334 B / 25.6 ms | ×3.92 | **×0.06（快 16 倍）** |
+  | arrays | 26,624 B / 29.3 ms | 96,500 B / 16.1 ms | ×3.62 | ×0.55 |
+  | maps | 29,696 B / 25.7 ms | 98,585 B / 19.2 ms | ×3.32 | ×0.75 |
+  | strings | 24,576 B / 71.8 ms | 95,786 B / 64.0 ms | ×3.90 | ×0.89 |
+
+  构建时间 tcc 约 95–121 ms、gcc 约 280–393 ms（慢 3 倍左右）；`-O`（常量折叠）在任何
+  一格都没有可测变化，与 S3 的结论一致——它不是性能手段。把编译器自身用 gcc -O2 编出来：
+  3,458,090 B（tcc 版 7,649,280 B，小 2.2 倍）、编 `selfhost/codegen.v` 的中位时间
+  24.87 s → 16.74 s（快 1.49 倍），代价是一次性构建 90.9 s（tcc 0.1 s）。
+  `run_selfhost_compile_tests.py` 新增四项（33 → 37）：注入式开关被拒、开关确实到达 C
+  编译器（用记录 argv 的包装器）、产物可运行、`-O0`/`-O2` 缓存互不串味。
+
 - **自举件的语义诊断补齐 `line:col`（第四步 S4，2026-12-15）**：`vparse.Node` 新增
   `pos int`（源文件字节偏移，`-1` 为未知），九个构造器补 `pos: -1`，新增
   `stamp(n, pos)` 与 `line_col(src, offset)`（逐字节扫 `chr(10)`，返回 1 起的行/列）。

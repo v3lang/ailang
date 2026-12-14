@@ -94,6 +94,11 @@ pwsh -NoProfile -File build_selfhost.ps1 -Check
 默认路径），构建缓存默认开（`--no-cache`、`--cache-dir`、`--cache-stats`、
 `--cache-clear`，默认根 `<repo>/.cache/build`）。`-O` 对编译器自身只省千分之一量级
 （C 少 569 字节），别指望它瘦身；缓存对「重复编同一个大文件」有效。
+
+出成品换 C 编译器的优化开关：`--release`（= `--cc gcc --cc-opt -O2`）或单独用
+`--cc-opt -O1/-O2/-O3/-Os`。同一份 `fib(32)`：tcc 24,576 B / 409 ms，gcc `-O2`
+96,334 B / 25.6 ms——**快 16 倍、体积 3.9 倍**；`make bench-selfhost` 复跑整套矩阵。
+迭代仍用 tcc（构建快 3 倍、产物小），发布用 `--release`。
 边界、缺点与重生成办法见 [`bootstrap/README.md`](bootstrap/README.md)。
 
 ## 工具链准备（新机器）
@@ -517,7 +522,7 @@ Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子�
 三段 C 逐字节相同（不动点，2026-12-10 验过），`bin/vlang` 对全语料的 202 个成功用例
 产出与 `vtcc.py --no-opt` 完全一致，`hello`/`fib` 编出的可执行文件运行输出也一致；
 这个自举出来的编译器已经是可用编译器：`bin/vlang hello.v` 一步出可执行文件
-（`-o`/`-c`/`-k`/`--cc`，产物与 `vcc.py` 路径字节数相同），`make test-compile` 19 项看住
+（`-o`/`-c`/`-k`/`--cc`/`--cc-opt`，产物与 `vcc.py` 路径字节数相同），`make test-compile` 37 项看住
 它的命令行契约；
 `make test-size` 把 `hello`/`fib` 的可执行文件体积记进 `tests/size_baseline.json`
 （Windows TCC：22,016 / 25,600 字节），超基线 2% 或超硬上限即红。C/TCC、`sem`、`modules`、`viropt` 与 Legacy AOT 共用
@@ -661,7 +666,7 @@ make test-lexer  # 词法器差分：全仓库 428 个 .v 的 token 流与 Pytho
 make test-ast    # AST 差分：420 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
 make test-cgen   # C 生成器差分：209 个 .v 与 vtcc.py --no-opt 逐字节一致
 make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 202 个语料（约 3 分钟）
-make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 19 项
+make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 37 项
 make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json
 make test-safety # 安全基线 6 项：越界/切片/除零报错退出码 2，整数 64 位回绕、map 缺键读 0
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe

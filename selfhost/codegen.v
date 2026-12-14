@@ -2466,8 +2466,10 @@ fn (g G) func_sig(decl vparse.FnDecl) string {
 
 fn (g G) proto_sig(decl vparse.FnDecl) string {
 	mut parts := []string{}
-	for p in decl.params {
+	mut i := 0
+	for i < decl.params.len {
 		parts << 'Value'
+		i++
 	}
 	for s in g.out_param_types(decl.ret) {
 		parts << s
@@ -3321,7 +3323,7 @@ fn (mut g G) expr(node vparse.Node) string {
 	if node.tag == 'maptyped' {
 		ptype := g.norm(lit_text(node.kids[0]))
 		pairs := node.kids[1].kids
-		kt, vt, ok := vparse.split_map_type(ptype)
+		kt, vt, _ := vparse.split_map_type(ptype)
 		if pairs.len == 0 {
 			// 空 map 无插入，默认零值标签只能在此显式给出。
 			return 'v_map_new_t(' + str(g.field_tag(vt)) + ')'
@@ -4105,7 +4107,7 @@ fn (mut g G) set_stmt(target vparse.Node, value vparse.Node) {
 			ttype = vparse.segfrom(bt, 2)
 			idx = g.expr(target.kids[1])
 		} else {
-			kt, vt, ok := vparse.split_map_type(bt)
+			kt, vt, _ := vparse.split_map_type(bt)
 			ttype = vt
 			idx = g.value_for(kt, target.kids[1])
 		}
@@ -4740,7 +4742,18 @@ fn main() {
 	// 缓存只覆盖“一步出 exe”：`-c`/`-k` 要留中间件，产物形态不同，走缓存会把
 	// 它们吞掉。
 	use_cache := vcache.enabled() && !opts.no_cache && !opts.emit_c && !opts.keep_c
-	cc := vdriver.find_cc(root, opts.cc)
+	mut cc_name := opts.cc
+	mut cc_opt := opts.cc_opt
+	if opts.release {
+		// --release 只补默认值：显式给的 --cc / --cc-opt 优先。
+		if !opts.cc_set {
+			cc_name = 'gcc'
+		}
+		if cc_opt == '' {
+			cc_opt = '-O2'
+		}
+	}
+	cc := vdriver.find_cc(root, cc_name)
 	mut key := ''
 	if use_cache {
 		mut opt_flag := '0'
@@ -4754,7 +4767,7 @@ fn main() {
 			src: opts.src
 			src_abs: vcache.abs_path(opts.src)
 			cwd: os.getwd()
-			flags: 'cc=' + cc + ';opt=' + opt_flag
+			flags: 'cc=' + cc + ';opt=' + opt_flag + ';ccopt=' + cc_opt
 		}
 		key = vcache.build_key(spec)
 		entry := vcache.lookup(cache_root, vcache.kind_exe, key)
@@ -4772,7 +4785,7 @@ fn main() {
 		println(vdriver.fill(vdriver.msg_written, 'path', c_path))
 		return
 	}
-	code := vdriver.system_cmd(vdriver.build_cmd(cc, c_path, out_path))
+	code := vdriver.system_cmd(vdriver.build_cmd(cc, cc_opt, c_path, out_path))
 	if code != 0 {
 		eprintln('vlang: ' + vdriver.fill(vdriver.msg_cc_failed, 'code', str(code)))
 		exit(6)

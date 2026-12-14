@@ -115,6 +115,12 @@ default path), and the content-addressed build cache is on by default (`--no-cac
 `--cache-dir`, `--cache-stats`, `--cache-clear`, root `<repo>/.cache/build`). Folding
 saves only a fraction of a percent on the compiler itself (569 bytes of C), so do not
 expect `-O` to shrink binaries; the cache pays off when recompiling the same large file.
+
+For shipping binaries, change the C compiler's optimization: `--release`
+(= `--cc gcc --cc-opt -O2`) or `--cc-opt -O1/-O2/-O3/-Os` on its own. Same `fib(32)`:
+tcc 24,576 B / 409 ms versus gcc `-O2` 96,334 B / 25.6 ms — **16x faster, 3.9x larger**;
+`make bench-selfhost` reruns the whole matrix. Keep tcc for the edit loop (3x faster
+builds, smaller output) and reach for `--release` when shipping.
 Boundaries and regeneration commands:
 [`bootstrap/README.md`](bootstrap/README.md).
 

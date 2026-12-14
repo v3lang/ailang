@@ -310,6 +310,56 @@ def main() -> int:
                 cleared.returncode == 0 and "removed 2 entries" in cleared.stdout,
                 cleared.stdout.strip())
 
+        # 8e. --cc-opt: whitelist, forwarding to the C compiler, cache separation
+        bad = h.run([str(exe), str(ROOT / "examples" / "basics" / "hello.v"),
+                     "-o", str(work / rexe("badopt")),
+                     "--cc-opt", "-O2; printf pwned"])
+        h.check("cc_opt_rejects_injection",
+                bad.returncode == 2 and "unsupported --cc-opt" in bad.stderr,
+                bad.stderr.strip()[:120])
+
+        # A wrapper records the argv it was handed, so forwarding is observable
+        # without depending on any particular C compiler flag.
+        args_log = work / "cc_args.txt"
+        if IS_WINDOWS:
+            wrapper = work / "wrapcc.bat"
+            wrapper.write_text(
+                f'@echo %* > "{args_log}"\r\n@"{h.cc}" %*\r\n', encoding="utf-8")
+        else:
+            wrapper = work / "wrapcc.sh"
+            wrapper.write_text(
+                f'#!/bin/sh\necho "$@" > "{args_log}"\nexec "{h.cc}" "$@"\n',
+                encoding="utf-8")
+            wrapper.chmod(0o755)
+        fwd_exe = work / rexe("fwd")
+        fwd = h.run([str(exe), str(ROOT / "examples" / "basics" / "hello.v"),
+                     "-o", str(fwd_exe), "--no-cache",
+                     "--cc", str(wrapper), "--cc-opt", "-O2"])
+        seen = args_log.read_text(encoding="utf-8", errors="replace") if args_log.is_file() else ""
+        fwd_run = h.run([str(fwd_exe)]) if fwd_exe.is_file() else None
+        h.check("cc_opt_forwarded", fwd.returncode == 0 and "-O2" in seen,
+                f"{seen.strip()[:120]} | {fwd.stderr.strip()[:120]}")
+        h.check("cc_opt_build_runs",
+                fwd_run is not None and fwd_run.stdout == "hello, world\n",
+                repr(fwd_run.stdout) if fwd_run else "no executable")
+
+        # -O0 and -O2 are different products: the cache key must separate them.
+        cache_dir2 = work / "cache_ccopt"
+        csrc2 = work / "ccopt"
+        csrc2.mkdir(exist_ok=True)
+        shutil.copy(ROOT / "examples" / "basics" / "hello.v", csrc2 / "o.v")
+        first = h.run([str(exe), str(csrc2 / "o.v"), "-o", str(work / rexe("o0")),
+                       "--cache-dir", str(cache_dir2), "--cc-opt", "-O0"])
+        second = h.run([str(exe), str(csrc2 / "o.v"), "-o", str(work / rexe("o2")),
+                        "--cache-dir", str(cache_dir2), "--cc-opt", "-O2"])
+        third = h.run([str(exe), str(csrc2 / "o.v"), "-o", str(work / rexe("o0b")),
+                       "--cache-dir", str(cache_dir2), "--cc-opt", "-O0"])
+        h.check("cc_opt_cache_separated",
+                first.returncode == 0 and "(cache)" not in first.stdout
+                and second.returncode == 0 and "(cache)" not in second.stdout
+                and third.returncode == 0 and "(cache)" in third.stdout,
+                f"{first.stdout.strip()} | {second.stdout.strip()} | {third.stdout.strip()}")
+
         r = h.run([str(exe), "-v"])
         want = "vlang " + expected_version()
         h.check("version_flag", r.returncode == 0 and r.stdout.strip() == want,

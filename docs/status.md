@@ -884,6 +884,13 @@ fn main() {
   入口快照位置，`fail_*` 时把快照存进 `err_pos`。
   差分：`tests/run_sem_diff_tests.py --check-pos` 比 line:col，116 条拒绝里
   `same=115 / diff=0 / quirk=1`。
+- 产物选型（第五步 S5）：`--cc-opt <-O0|-O1|-O2|-O3|-Os|-g|-g0>` 把开关转给 C 编译器，
+  `--release` 在未显式给 `--cc` 时改用 gcc 并加 `-O2`；缓存键含 `ccopt=` 段。
+  实测 `fib(32)`：tcc 24,576 B / 409 ms，gcc `-O2` 96,334 B / 25.6 ms（快 16 倍、
+  体积 3.9 倍）；分配密集负载（反复拼串）只快 11%，瓶颈不在代码生成。`-O` 常量折叠
+  在任何一格都没有可测变化。编译器自身用 gcc -O2 编：3,458,090 B（tcc 版 7,649,280 B）、
+  编 `selfhost/codegen.v` 24.87 s → 16.74 s，一次性构建 90.9 s。复跑
+  `make bench-selfhost`。
 - 内存：`selfhost/codegen.v` 的 64 位自举峰值本就在 4 GB 量级（`vsem` 接入后还要多建
   一遍 AST dump），4 GB 机器会被 OOM kill，与 Python 驱动路径同一已知限制；
   脚本此时打印提示并以非 0 退出。
@@ -1003,7 +1010,7 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 文件运行输出也逐字节相同。
 `make test-compile` 从另一头看同一个二进制：`bin/vlang hello.v` 直接出可执行
 文件，产物与 `vcc.py` 路径字节数相同（运行时按可达性裁过），`-c` 出的 C 与
-`vtcc.py --no-opt` 逐字节相同，共 19 项。
+`vtcc.py --no-opt` 逐字节相同，共 37 项（含 `--cc-opt` 转发与缓存分离）。
 `make test-size` 是体积门禁：`examples/basics/hello.v` 与 `fib.v` 经默认 TCC
 后端编出的可执行文件大小写进 `tests/size_baseline.json`（Windows:
 22,016 / 25,600 字节，v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），

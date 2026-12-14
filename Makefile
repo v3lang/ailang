@@ -99,6 +99,10 @@ bench: $(BIN)
 bench-gcc: $(BIN)
 	python3 ./tests/run_benchmarks.py --cc gcc
 
+# 自举件的 -O × C 优化开关矩阵（产物体积稳定，时间与机器相关，不进 CI 门禁）
+bench-selfhost: $(BIN)
+	python3 ./tests/run_selfhost_opt_bench.py
+
 win:
 	./build_win.sh
 
