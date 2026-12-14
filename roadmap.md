@@ -271,7 +271,10 @@ V 0.5.2 的关键面包括：模块与 `v.mod`、泛型、接口、sum type、Op
 - 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`、`crypto`（哈希/HMAC/随机；
   已落地 `crypto.sha256.hexhash`、`crypto.hmac.hex/verify`、`crypto.rand.hex`，轮函数在
   `crt/funcs.c`，随机源走系统 API 且不新增链接依赖）。
-- i18n：翻译表、复数、模板插值、locale 协商。
+- i18n：翻译表、复数、模板插值、locale 协商；已落地 `vlib/i18n`——一份 CSV 让
+  各语种并排（`key,en,zh,...`），`tr/tr_args/trn` 走 locale→基名→en→首个非空→key
+  的回退链，`missing/coverage/table` 负责查漏翻与人工对照，`negotiate` 读
+  `Accept-Language`；模板内插值仍由调用方在 `tr_args` 之后自己做。
 - 压缩：gzip/zstd（可先只做 gzip）。
 - 诊断与可观测：结构化日志、请求 ID、panic 捕获/堆栈。
 

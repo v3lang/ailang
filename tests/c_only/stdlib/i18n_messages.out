@@ -1,0 +1,45 @@
+true
+3
+6
+true
+Hello
+你好
+こんにちは
+你好
+Hello
+Bye, now
+Bye, now
+true
+nope
+欢迎 小明 来到 西安
+Welcome Ann to Xi an
+1 item
+3 items
+1 个条目
+say "hi"
+say "hi"
+说“你好”
+1
+farewell	ja
+en 6/6
+zh 6/6
+ja 5/6
+zh
+en
+key         | en                 | zh                | ja             
+------------+--------------------+-------------------+----------------
+greeting    | Hello              | 你好              | こんにちは     
+welcome     | Welcome {0} to {1} | 欢迎 {0} 来到 {1} | ようこそ {0} へ
+items|one   | {n} item           | {n} 个条目        | {n} 個         
+items|other | {n} items          | {n} 个条目        | {n} 個         
+farewell    | Bye, now           | 再见              | —             
+note        | say "hi"           | 说“你好”        | メモ           
+6
+true
+translation table is empty (no `key,<locale>...` header)
+header needs a key column plus at least one locale, got 1 column(s)
+row 3: duplicate key `k`
+row 2: empty key
+header line 1: duplicate locale `en`
+row 2: more cells than the header declares (extra 2)
+cannot read `no_such_table.csv`

@@ -21,10 +21,26 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
 到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。此后补上 P3 的线程与
 同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器；P4 陆续落地 `vlib/json`、
-`maps`/`flag`/`log`、`vlib/net` UDP、`net.http` 客户端与 `vlib/crypto`。
+`maps`/`flag`/`log`、`vlib/net` UDP、`net.http` 客户端、`vlib/crypto` 与 `vlib/i18n`。
 
 ### Added
 
+- **`vlib/i18n` 多语对照文案表（P4 标准库，2026-12-14）**：整张表是一份 CSV，
+  第一列 key、其余列 locale，表头写语言名，**同一句话的各语种并排在同一行**——
+  这是为了人工对照与查漏：`missing()` 逐条列出空格（`key<TAB>locale`）、
+  `coverage()` 给每列 `filled/total`、`table()` 按东亚字符双宽的规则打印对齐的
+  对照表（空格显示 `—`）。读取侧 `load_text`/`load_file` 返回 `(Catalog, err)`，
+  支持标准 CSV 引号与 `""` 转义、`#` 注释与空行、CRLF；重复 key、空 key、
+  列数超出表头、重复 locale、读不到文件都有带行号的文案（全部在
+  `vlib/i18n/messages.v`）。取词侧 `tr(locale,key)` 的回退链是
+  locale（`zh-CN` 退 `zh`）→ `en` → 第一个非空列 → key 本身，界面不会出现空白；
+  `tr_args` 填 `{0}`/`{1}`，`trn(locale,key,n)` 先找 `key|one`/`key|other`
+  再退回 `key`，都替换 `{n}`；`plural_suffix` 让中日韩越泰印尼永远走 `other`。
+  `negotiate(accept_language, supported, fallback)` 按出现顺序挑第一个受支持语言
+  （不解析 q 值权重）。用例 `tests/c_only/stdlib/i18n_messages.v`（48 行输出，
+  覆盖回退链、复数、插值、引号转义、7 条错误文案与整张对照表）；示例
+  `examples/features/{i18n_csv.v,messages.csv}` 是一份可运行的中英日对照表，
+  故意留一格 ja 演示 `missing()`。
 - **`vlib/crypto` 摘要与随机（P4 标准库，2026-12-14）**：`crypto.sha256.hexhash`、
   `crypto.hmac.hex`/`verify`、`crypto.rand.hex` 三个子模块照官方命名分目录。
   轮函数、填充、key 压缩、keyed digest 两轮计算都在运行时 `crt/funcs.c` 里，原因
@@ -214,6 +230,12 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   IR 7/7、缓存 21/21、版本 4/4、模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600
   全绿（运行时新增约 200 行摘要/随机代码全被裁剪掉，`bin/vlang` 编 `hello` 也是
   22,016 字节）；`tests/` 下 382 个 `.v`，总回归 630 项。
+- **回归**（i18n 批次）：非网络 C-only 298 项通过、2 项跳过（`sqlite_basic` 缺库），
+  `net` 组 12 次调用仍待回环恢复后复跑；词法器差分 442/442、AST 差分 417+25、
+  C 生成差分 207/207、模块 83/83、安全 6/6、IR 7/7、缓存 21/21、版本 4/4、
+  模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600（+0.0%）全绿；`tests/` 下
+  383 个 `.v`，总回归 632 项。示例 `examples/features/i18n_csv.v` 的三十六行输出
+  与对照表已人工核对（含一格故意留空）。
 
 ### Known issues
 
@@ -1334,3 +1356,4 @@ Ubuntu 22.04 上以 TCC 与 GCC 两档重跑）：
 - 无模块/`import`、`map`、浮点、全局变量、闭包。
 - 单文件 1 MiB、8192 token、16384 AST 节点、32 MiB 堆为硬上限。
 - Windows 源码中的路径建议用 `/`，避免 `\t`/`\n` 被当作转义。
+

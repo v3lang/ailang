@@ -1,0 +1,14 @@
+# 文案表：第一列是 key，其余列是语言；同一句话的各语种并排，缺格一眼可见。
+# `#` 开头是注释，空行忽略；含逗号的句子用双引号包住，内部引号写两次。
+# 最后一行故意留空 ja，用来演示 missing() 如何指出漏翻。
+key,en,zh,ja
+app.title,Field Notes,田野笔记,フィールドノート
+nav.home,Home,首页,ホーム
+nav.about,About,关于,概要
+greeting,Hello,你好,こんにちは
+welcome,Welcome {0} to {1},欢迎 {0} 来到 {1},ようこそ {0} へ
+cart.items|one,{n} item in cart,购物车里有 {n} 件商品,カートに {n} 点
+cart.items|other,{n} items in cart,购物车里有 {n} 件商品,カートに {n} 点
+error.network,"Network is unavailable, retry later",网络不可用，请稍后再试,ネットワークに接続できません
+footer.note,"Press ""Esc"" to exit",按“Esc”退出,「Esc」で終了
+beta.notice,Beta build,测试版,
