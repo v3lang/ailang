@@ -51,11 +51,18 @@ make bench-selfhost                        # 复跑矩阵，写 tests/benchmarks
 
 编译器自己也一样：把种子用 gcc -O2 编一遍得到 3,458,090 B 的 `bin/vlang`（tcc 版
 7,649,280 B），编 `selfhost/codegen.v` 从 24.87 s 降到 16.74 s，代价是一次性构建 90.9 s。
+这一步已经收进构建脚本，不用手拼命令：
 
 ```bash
-gcc -O2 -o bin/vlang-release bootstrap/stage1.c -I vlib/compiler/crt -lws2_32   # Windows
-gcc -O2 -o bin/vlang-release bootstrap/stage1.c -I vlib/compiler/crt -lm -lpthread  # Linux
+pwsh -NoProfile -File build_selfhost.ps1 -Release   # Windows
+./build_selfhost.sh --release                       # Linux / macOS
+make bootstrap-release                              # 同上
 ```
+
+`-Release`/`--release` 做三件事：默认改用 gcc（有 gcc 就不选 tcc）、种子的 C 编译用
+`-O2`（默认 `-O1`）、自编译那一步加 `--cc-opt -O2`。三阶段的**逐字节 C 比较照旧**——
+判据是生成的 C，不是可执行文件，所以优化不影响不动点。CI 的
+`scripts/ci_linux.sh` 会在免 Python 构建之后跑一次发布构建并冒烟（`SKIP_RELEASE=1` 可跳过）。
 
 `--cc-opt` 只放行 `-O0/-O1/-O2/-O3/-Os/-g/-g0`：命令行最后是拼成一条 shell 串交给
 `os.system`，自由文本等于放行第二条命令。

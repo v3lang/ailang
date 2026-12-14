@@ -22,6 +22,15 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **发布构建开关 `-Release`/`--release`（第六步 S6，2026-12-15）**：`build_selfhost.ps1`
+  与 `build_selfhost.sh` 新增发布模式——默认改用 gcc（有 gcc 就不选 tcc）、种子编译
+  从 `-O1` 换 `-O2`、自编译那一步补 `--cc-opt -O2`。三阶段的逐字节 C 比较照旧：
+  判据是生成的 C 而非可执行文件，所以优化不破坏不动点。实测 Windows 产物
+  **3,458,090 字节**（tcc 版 7,649,280，小 2.2 倍），三步全绿、`seed OK: B7AF3551C1BE`。
+  `make bootstrap-release` 是同一条命令；`scripts/ci_linux.sh` 在免 Python 构建之后
+  加跑一次发布构建 + 冒烟（`SKIP_RELEASE=1` 可跳过），Linux 侧的 `.sh` 只做了
+  `sh -n` 语法校验，未在本机执行。
+
 - **`--cc-opt`/`--release` 与 GCC 优化产物基准（第五步 S5，2026-12-15）**：自举件的命令行
   新增 `--cc-opt <-O0|-O1|-O2|-O3|-Os|-g|-g0>`（把开关原样转给 C 编译器）与 `--release`
   （未显式给 `--cc` 时改用 gcc 并加 `-O2`）。开关走 `vdriver.check_cc_opt` 白名单：命令行

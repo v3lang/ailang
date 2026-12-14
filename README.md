@@ -72,11 +72,13 @@ C 编译器，就能从它一路编出 `bin/vlang`，全程不碰 Python：
 ```sh
 make bootstrap          # 或 ./build_selfhost.sh
 make bootstrap-check    # 只校对种子，不产出 bin/vlang
+make bootstrap-release  # 发布构建：优先 gcc，种子与自身都用 -O2
 ```
 
 ```powershell
 pwsh -NoProfile -File build_selfhost.ps1
 pwsh -NoProfile -File build_selfhost.ps1 -Check
+pwsh -NoProfile -File build_selfhost.ps1 -Release   # 同上，产物约 3.5 MB、编译快约 1.5 倍
 ```
 
 三步：种子 C → `bin/vlang-stage1` → 它编自己出 `bin/vlang`；每一步都把重生成的 C 与

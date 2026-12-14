@@ -10,11 +10,17 @@
 
 .EXAMPLE
     pwsh -NoProfile -File build_selfhost.ps1 -Check
+
+.EXAMPLE
+    pwsh -NoProfile -File build_selfhost.ps1 -Release
+    发布构建：默认改用 gcc 并以 -O2 编种子与编译器自身（产物约 3.5 MB，
+    比 tcc 版小一半多、编译速度快约 1.5 倍，代价是几分钟的 C 优化时间）。
 #>
 [CmdletBinding()]
 param(
     [string]$Cc = '',
-    [switch]$Check
+    [switch]$Check,
+    [switch]$Release
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,19 +39,20 @@ if (-not (Test-Path -LiteralPath (Join-Path $crt 'funcs.c'))) { Write-Error "mis
 New-Item -ItemType Directory -Force (Join-Path $root 'bin') | Out-Null
 
 function Find-Cc {
-    param([string]$Explicit)
+    param([string]$Explicit, [switch]$PreferGcc)
     if ($Explicit) {
         if (-not (Test-Path -LiteralPath $Explicit)) { Write-Error "C compiler not found: $Explicit"; exit 2 }
         return (Resolve-Path -LiteralPath $Explicit).Path
     }
-    $candidates = @(
-        (Join-Path $root 'third\tcc\tcc.exe'),
-        (Join-Path $root 'third\pygcc\py_win_x86_64_gcc\data_pack\w64devkit\bin\gcc.exe')
-    )
+    $tcc = Join-Path $root 'third\tcc\tcc.exe'
+    $gcc = Join-Path $root 'third\pygcc\py_win_x86_64_gcc\data_pack\w64devkit\bin\gcc.exe'
+    # -Release 要的是优化产物：有 gcc 就先用 gcc，tcc 排在后面当退路。
+    $candidates = if ($PreferGcc) { @($gcc, $tcc) } else { @($tcc, $gcc) }
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c) { return $c }
     }
-    foreach ($name in @('gcc', 'tcc', 'cc')) {
+    $names = if ($PreferGcc) { @('gcc', 'cc', 'tcc') } else { @('gcc', 'tcc', 'cc') }
+    foreach ($name in $names) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
@@ -53,7 +60,10 @@ function Find-Cc {
     exit 2
 }
 
-$cc = Find-Cc -Explicit $Cc
+$cc = Find-Cc -Explicit $Cc -PreferGcc:$Release
+$seedOpt = if ($Release) { '-O2' } else { '-O1' }
+$selfOpt = @()
+if ($Release) { $selfOpt = @('--cc-opt', '-O2') }
 # w64devkit 的 gcc 需要同目录的 as 以及 System32 在 PATH 上；这里一次性补齐。
 $env:PATH = "$(Split-Path -Parent $cc);$env:PATH"
 if ($env:PATH -notlike '*C:\Windows\System32*') {
@@ -91,8 +101,8 @@ $stage2Check = Join-Path $tmpDir 'stage2-check.c'
 try {
     Copy-Item -LiteralPath $seed -Destination $seedCopy -Force
 
-    Invoke-Step "seed -> bin\vlang-stage1.exe ($cc)" {
-        & $cc -O1 -o $stage1 $seedCopy -I $crt -lws2_32
+    Invoke-Step "seed -> bin\vlang-stage1.exe ($cc $seedOpt)" {
+        & $cc $seedOpt -o $stage1 $seedCopy -I $crt -lws2_32
     }
 
     Invoke-Step 'stage1 regenerates its own C; it must equal the seed' {
@@ -104,7 +114,7 @@ try {
 
     if (-not $Check) {
         Invoke-Step 'stage1 compiles itself -> bin\vlang.exe' {
-            & $stage1 $src -o $final --cc $cc --no-cache
+            & $stage1 $src -o $final --cc $cc --no-cache @selfOpt
             if ($LASTEXITCODE -ne 0) { Write-Host $oomHint; exit 1 }
             $global:LASTEXITCODE = 0
         }
@@ -121,7 +131,10 @@ try {
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $global:LASTEXITCODE = 0
         }
-        Write-Host 'OK: bin\vlang.exe built from the C seed without Python'
+        $size = (Get-Item -LiteralPath $final).Length
+        $mode = if ($Release) { "release ($seedOpt)" } else { 'debug (tcc/-O1)' }
+        Write-Host "OK: bin\vlang.exe built from the C seed without Python" -ForegroundColor Green
+        Write-Host "    mode: $mode · $size bytes"
     }
     else {
         Write-Host 'seed OK: matches the C produced by its own compiler'

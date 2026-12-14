@@ -4,6 +4,7 @@
 #   ./build_selfhost.sh                  # 按 tcc -> gcc -> clang -> cc 找 C 编译器
 #   ./build_selfhost.sh --cc /usr/bin/gcc
 #   ./build_selfhost.sh --check          # 只校对种子：不产出 bin/vlang
+#   ./build_selfhost.sh --release        # 发布构建：优先 gcc，种子与自身都用 -O2
 #
 # 产物：bin/vlang-stage1（种子编出的第一台编译器）、bin/vlang（它编自己）。
 # 种子与重生成的 C 逐字节比较，见 bootstrap/README.md。
@@ -15,22 +16,27 @@ cd "$ROOT"
 SEED=bootstrap/stage1.c
 SRC=selfhost/codegen.v
 CRT=vlib/compiler/crt
+TMP=${TMPDIR:-/tmp}
 CC=
 CHECK=0
+RELEASE=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --cc) shift; [ $# -ge 1 ] || { echo "error: --cc needs a path" >&2; exit 2; }; CC=$1 ;;
         --cc=*) CC=${1#--cc=} ;;
         --check|-Check) CHECK=1 ;;
-        -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+        --release|-Release) RELEASE=1 ;;
+        -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
 done
 
+# --release 要优化产物：gcc 排在 tcc 前面。
 if [ -z "$CC" ]; then
-    for c in tcc gcc clang cc; do
+    if [ "$RELEASE" = 1 ]; then ORDER="gcc cc clang tcc"; else ORDER="tcc gcc clang cc"; fi
+    for c in $ORDER; do
         if command -v "$c" >/dev/null 2>&1; then CC=$c; break; fi
     done
 fi
@@ -39,7 +45,6 @@ fi
 [ -f "$CRT/funcs.c" ] || { echo "error: missing runtime $CRT/funcs.c" >&2; exit 2; }
 
 mkdir -p bin
-TMP=${TMPDIR:-/tmp}
 # 种子拷到临时目录再编：生成的 C 里是 #include "funcs.c"，就近优先，
 # 这样运行时就只可能来自 vlib/compiler/crt，不会被同目录残留的旧副本顶掉。
 SEED_SRC=$TMP/vlang-seed.$$.c
@@ -50,8 +55,9 @@ cp "$SEED" "$SEED_SRC"
 
 OOM_HINT='note: compiling selfhost/codegen.v peaks near 4 GB in a 64-bit build; a 4 GB box gets OOM-killed (known limitation, see roadmap.md)'
 
-echo "== seed -> bin/vlang-stage1 ($CC) =="
-"$CC" ${CFLAGS:--O1} -o bin/vlang-stage1 "$SEED_SRC" -I "$ROOT/$CRT"
+if [ "$RELEASE" = 1 ]; then SEED_CFLAGS=${CFLAGS:--O2}; else SEED_CFLAGS=${CFLAGS:--O1}; fi
+echo "== seed -> bin/vlang-stage1 ($CC $SEED_CFLAGS) =="
+"$CC" $SEED_CFLAGS -o bin/vlang-stage1 "$SEED_SRC" -I "$ROOT/$CRT"
 
 echo "== stage1 regenerates its own C; it must equal the seed =="
 if ! ./bin/vlang-stage1 -c "$SRC" -o "$SEED_CHECK"; then
@@ -66,7 +72,13 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 echo "== stage1 compiles itself -> bin/vlang =="
-if ! ./bin/vlang-stage1 "$SRC" -o bin/vlang --cc "$CC"; then
+if [ "$RELEASE" = 1 ]; then
+    SELF_FLAGS="--cc-opt -O2"
+else
+    SELF_FLAGS=""
+fi
+# shellcheck disable=SC2086
+if ! ./bin/vlang-stage1 "$SRC" -o bin/vlang --cc "$CC" $SELF_FLAGS; then
     echo "$OOM_HINT" >&2
     exit 1
 fi
@@ -82,4 +94,6 @@ echo "== smoke: bin/vlang builds hello =="
 ./bin/vlang examples/basics/hello.v -o bin/hello-bootstrap
 ./bin/hello-bootstrap
 
-echo "OK: bin/vlang built from the C seed without Python"
+MODE=debug
+[ "$RELEASE" = 1 ] && MODE="release ($SEED_CFLAGS)"
+echo "OK: bin/vlang built from the C seed without Python ($MODE, $(wc -c < bin/vlang | tr -d ' ') bytes)"

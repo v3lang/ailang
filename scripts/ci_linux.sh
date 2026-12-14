@@ -82,6 +82,16 @@ echo "== Python-free bootstrap ($CC_KIND) =="
 # Seed C -> first self-hosted compiler -> itself, with no Python in the loop.
 ./build_selfhost.sh --cc "$CC"
 
+echo "== release build: seed + compiler with -O2 ($CC_KIND) =="
+# Same three stages, but every C compile is optimised. Set SKIP_RELEASE=1 to
+# skip the extra minutes when iterating locally.
+if [ "${SKIP_RELEASE:-0}" != "1" ]; then
+    ./build_selfhost.sh --release --cc "$CC"
+    # The release compiler must behave like the debug one on a smoke program.
+    bin/vlang examples/basics/hello.v -o bin/hello-release
+    test "$(bin/hello-release)" = "hello, world"
+fi
+
 echo "== build cache =="
 # Each case uses its own VLANG_CACHE_DIR, so the repo cache stays untouched.
 TCC="$CC" python3 tests/run_cache_tests.py

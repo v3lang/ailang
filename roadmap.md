@@ -824,6 +824,23 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   全绿、体积门禁 +0.0%、F4 213 passed、sem diff 与位置全绿
 
 
+### 未发布增量：第六步 S6，发布构建开关（2026-12-15）
+
+目标：把 S5 里“编译器自身用 gcc -O2 编”从手拼命令变成可复现的一条命令，并进 CI。
+
+- [x] `build_selfhost.ps1 -Release`：默认改用 gcc（有 gcc 就不选 tcc）、种子 C 编译
+  `-O1` → `-O2`、自编译补 `--cc-opt -O2`；三阶段逐字节 C 比较不变（判据是 C，
+  不是可执行文件），末尾打印模式与产物体积
+- [x] `build_selfhost.sh --release`：同口径（`CFLAGS` 仍可覆盖种子编译开关）；
+  本机只有 Windows，`.sh` 用 `sh -n` 做了语法校验，未实际执行
+- [x] `make bootstrap-release`（`Makefile`）与 `scripts/ci_linux.sh` 的发布构建段：
+  免 Python 构建之后再跑一次 `--release` 并冒烟 hello，`SKIP_RELEASE=1` 可跳过
+- [x] Windows 实测：三步全绿、`seed OK: B7AF3551C1BE · 5280729 bytes`、产物
+  **3,458,090 字节**（tcc 版 7,649,280，小 2.2 倍）、`hello` 冒烟正常
+- [x] 发布构建就位后照样跑门禁：`run_size_gate.py` hello 22,016 / fib 25,600（+0.0%）、
+  `run_selfhost_compile_tests.py` 37 passed / 0 failed
+
+
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

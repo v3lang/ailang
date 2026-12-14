@@ -891,6 +891,10 @@ fn main() {
   在任何一格都没有可测变化。编译器自身用 gcc -O2 编：3,458,090 B（tcc 版 7,649,280 B）、
   编 `selfhost/codegen.v` 24.87 s → 16.74 s，一次性构建 90.9 s。复跑
   `make bench-selfhost`。
+- 发布构建（第六步 S6）：`build_selfhost.ps1 -Release` / `build_selfhost.sh --release`
+  （`make bootstrap-release`）把上面的选型收成一条命令——有 gcc 就用 gcc、种子与自身
+  都 `-O2`，三阶段逐字节 C 比较不变；CI 在免 Python 构建之后加跑一次并冒烟
+  （`SKIP_RELEASE=1` 跳过）。Windows 实测产物 3,458,090 字节，三步全绿。
 - 内存：`selfhost/codegen.v` 的 64 位自举峰值本就在 4 GB 量级（`vsem` 接入后还要多建
   一遍 AST dump），4 GB 机器会被 OOM kill，与 Python 驱动路径同一已知限制；
   脚本此时打印提示并以非 0 退出。

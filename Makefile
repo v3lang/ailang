@@ -113,6 +113,10 @@ win-ps:
 bootstrap:
 	./build_selfhost.sh
 
+# 发布构建：优先 gcc，种子与编译器自身都用 -O2（产物约 3.5 MB，快约 1.5 倍）
+bootstrap-release:
+	./build_selfhost.sh --release
+
 bootstrap-check:
 	./build_selfhost.sh --check
 

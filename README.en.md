@@ -88,11 +88,13 @@ Python:
 ```sh
 make bootstrap          # or ./build_selfhost.sh
 make bootstrap-check    # seed self-check only, no bin/vlang
+make bootstrap-release  # release build: prefers gcc, -O2 for seed and compiler
 ```
 
 ```powershell
 pwsh -NoProfile -File build_selfhost.ps1
 pwsh -NoProfile -File build_selfhost.ps1 -Check
+pwsh -NoProfile -File build_selfhost.ps1 -Release   # 3.5 MB binary, ~1.5x faster compile
 ```
 
 Three steps: seed C → `bin/vlang-stage1` → it compiles itself into `bin/vlang`.
