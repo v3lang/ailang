@@ -79,6 +79,32 @@ check runs `examples/basics/hello.v`; `-KeepRaw` keeps the pre-injection
 `bin/obj/v001.raw.exe` for link debugging. It requires Python and a prior
 `python scripts\setup_tools.py`.
 
+## C Seed Bootstrap (no Python)
+
+`bootstrap/stage1.c` is the committed C output of `selfhost/codegen.v`. With any
+C compiler on the machine, it builds `bin/vlang` all the way without touching
+Python:
+
+```sh
+make bootstrap          # or ./build_selfhost.sh
+make bootstrap-check    # seed self-check only, no bin/vlang
+```
+
+```powershell
+pwsh -NoProfile -File build_selfhost.ps1
+pwsh -NoProfile -File build_selfhost.ps1 -Check
+```
+
+Three steps: seed C → `bin/vlang-stage1` → it compiles itself into `bin/vlang`.
+Every step compares the regenerated C against the seed byte for byte, so a stale
+seed (changed `selfhost/` without regenerating) fails loudly. CI recomputes the
+same C with `vtcc.py --no-opt` as a drift guard.
+
+The seed only covers seeding: `selfhost/` has no counterpart of `sem.py` yet, so
+semantic checks still live on the Python side; dropping Python entirely also
+requires porting `sem.py` to `selfhost/vsem`. Boundaries and regeneration
+commands: [`bootstrap/README.md`](bootstrap/README.md).
+
 ## Toolchain Setup (new machine)
 
 `third/` holds the local toolchains and is excluded by `.gitignore`, so a fresh

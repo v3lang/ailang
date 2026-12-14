@@ -64,6 +64,29 @@ pwsh -NoProfile -File build_win.ps1 -Out bin\v001.exe -NoSmoke
 `bin/obj/v001.raw.exe`，便于排查链接问题。前提是 `python` 可用且已执行
 `python scripts\setup_tools.py`。
 
+## C 种子起步（无 Python）
+
+`bootstrap/stage1.c` 是 `selfhost/codegen.v` 的 C 输出，已经随仓库提交。只要机器上有
+C 编译器，就能从它一路编出 `bin/vlang`，全程不碰 Python：
+
+```sh
+make bootstrap          # 或 ./build_selfhost.sh
+make bootstrap-check    # 只校对种子，不产出 bin/vlang
+```
+
+```powershell
+pwsh -NoProfile -File build_selfhost.ps1
+pwsh -NoProfile -File build_selfhost.ps1 -Check
+```
+
+三步：种子 C → `bin/vlang-stage1` → 它编自己出 `bin/vlang`；每一步都把重生成的 C 与
+种子逐字节比较，所以种子一旦过期（改了 `selfhost/` 却没重生成）立刻显形。CI 同样会
+用 `vtcc.py --no-opt` 复算一次做防漂移校验。
+
+种子只解决“播种”：`selfhost/` 还没有 `sem.py` 的对应物，语义检查目前只在 Python 侧，
+要完全摆脱 Python 还需把 `sem.py` 移植成 `selfhost/vsem`。边界与重生成办法见
+[`bootstrap/README.md`](bootstrap/README.md)。
+
 ## 工具链准备（新机器）
 
 `third/` 是本地工具链目录，已被 `.gitignore` 排除，所以新克隆的仓库只有源码。

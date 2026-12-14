@@ -43,3 +43,6 @@ __pycache__/
 /third/include/*
 /third/lib/*
 /third/share/*
+# runtime copies vtcc.py writes next to the seed (build uses vlib/compiler/crt)
+/bootstrap/funcs.c
+/bootstrap/messages.h

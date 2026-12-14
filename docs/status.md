@@ -858,6 +858,20 @@ fn main() {
   调用自动 `del` 报 `mut method ... requires a mutable receiver`。显式方法按普通方法
   规则检查参数、返回和接收者可变性。
 
+## 无 Python 起步（C 种子）
+
+- `bootstrap/stage1.c` 是 `vtcc.py --no-opt selfhost/codegen.v` 的输出（3,124,129 字节），
+  已入库；`build_selfhost.sh` / `build_selfhost.ps1`（`make bootstrap`）把它编成
+  `bin/vlang-stage1`，再让这台编译器编自己出 `bin/vlang`——**第一次构建不再需要 Python**。
+- 判据是不动点：每一步都用 `-c` 重算 C，与种子逐字节比较；种子平台中立
+  （Windows 与 Linux 复算同一串字节），`.gitattributes` 用 `-text` 保护换行。
+  CI 额外用 `vtcc.py` 复算一次（"C seed drift check"）防止改了 `selfhost/` 忘重生成。
+- 覆盖范围只到播种：`selfhost/` 没有 `sem.py` 的对应物，`x int = 'abc'`、未定义函数这类
+  错误自举件仍静默放行（最终由 C 编译器报错）。语义检查仍只在 Python 侧，
+  移植 `sem.py` → `selfhost/vsem` 是“完全摆脱 Python”的下一步。
+- 内存：`selfhost/codegen.v` 的 64 位自举峰值约 3.7 GB，4 GB 机器会被 OOM kill，
+  与 Python 驱动路径同一已知限制；脚本此时打印提示并以非 0 退出。
+
 ## 与旧端的关系
 
 - 解释器 `bin/v001`、Legacy AOT `vcc-asm.sh`、`vgen` **不承诺**支持

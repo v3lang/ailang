@@ -691,6 +691,25 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 （单跑不复现），64 位自举 `selfhost/codegen.v` 峰值约 3.7 GB（4 GB 机器 OOM，v0.4.0 基线
 同样如此），后者由 P5 的 GC v1 解决。
 
+### 未发布增量：C 种子起步，构建链摆脱 Python（2026-12-14）
+
+- [x] 提交 `bootstrap/stage1.c`：`vtcc.py --no-opt selfhost/codegen.v` 的输出
+  （3,124,129 字节）。有了它，“种子 C → vlang → vlang 编自己”不再需要 Python
+- [x] `build_selfhost.sh`（POSIX）/ `build_selfhost.ps1`（Windows）+ `make bootstrap` /
+  `make bootstrap-check`：种子编成 `bin/vlang-stage1`，它编自己出 `bin/vlang`，
+  每一步用 `-c` 重算 C 并与种子逐字节比较；`--cc` 指定 C 编译器，
+  默认 `third\tcc` → w64devkit gcc → PATH
+- [x] 种子平台中立：同一份 `stage1.c` 在 Windows 与 Linux 上由 `vtcc.py` 复算都是同一串
+  字节，仓库只存一份；`.gitattributes` 用 `bootstrap/*.c -text` 禁止换行转换
+- [x] CI 接线：`scripts/ci_linux.sh` 增加 "C seed drift check"（`vtcc.py` 复算 + `cmp`）
+  与一次免 Python 构建（种子 → `bin/vlang` → `hello` 冒烟）
+- [x] 实测：Windows TCC 0.9.27 与 w64devkit GCC 15.2 全链通过（stage1 与 `bin/vlang`
+  都是 4,496,896 字节、不动点成立、`hello` 输出 `hello, world`）；Linux 上种子可编、
+  其生成的 `hello.v` C 与 `vtcc.py` 逐字节一致。4 GB 云主机在“编 `selfhost/codegen.v`”
+  这一步仍被 OOM kill（与 Python 驱动路径同一已知限制）
+- [ ] 第二步（未开始）：把 `sem.py` 移植成 `selfhost/vsem` —— 自举件目前没有语义检查
+  （`x int = 'abc'` 静默放行），这是“完全摆脱 Python”的最大缺口；顺带补 `viropt`/`vcache`
+
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 
 - [ ] veb 类框架：路由、路径/查询参数、中间件、Context、分组、404/405

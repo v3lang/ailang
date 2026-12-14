@@ -81,3 +81,18 @@ stage3.c = stage2 selfhost/codegen.v
 （Windows TCC），基线写进 `tests/size_baseline.json`，超基线 2% 或超硬上限即红。
 单二进制仍带全部运行时（单翻译单元），拆成 per-function 的目标在 v0.4.0 的
 “运行时多翻译单元 + 静态库缓存”一项里。
+
+## 无 Python 起步（C 种子）
+
+上面那条链的第一段（`stage1.c = vtcc.py --no-opt selfhost/codegen.v`）已经定住并入库：
+`bootstrap/stage1.c`。`./build_selfhost.sh`（POSIX）与 `build_selfhost.ps1`（Windows）
+把它接成 `stage1.c → bin/vlang-stage1 → bin/vlang`，中途用 `-c` 复算 C 与种子逐字节对拍，
+所以第一次构建不再需要 `vtcc.py`，也不需要 Python。
+
+- 种子是 `selfhost/codegen.v` 的 `--no-opt` 产物。改了这个文件、它依赖的
+  `vdriver`/`vlex`/`vparse`/`vtrim`/`vmodules`/`vtypes`、或者 `crt/funcs.c` /
+  `crt/messages.h`，就必须在**同一个提交**里重生成种子；CI 用 `vtcc.py` 复算一次做防漂移。
+- 种子只到“播种”为止：语义检查（`sem.py`）还没有 V 版，所以自举件对 `x int = 'abc'`
+  这类错误静默放行，最终由 C 编译器报错。把 `sem.py` 移植成 `selfhost/vsem` 是
+  摆脱 Python 的下一步。
+- 边界、编译器发现顺序与重生成命令见 `bootstrap/README.md`。

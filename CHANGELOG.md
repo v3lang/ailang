@@ -18,6 +18,21 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased]
+
+### Added
+
+- **`bootstrap/stage1.c`：构建链不再需要 Python（2026-12-14）**：把 `vtcc.py --no-opt`
+  对 `selfhost/codegen.v` 的输出（3,124,129 字节）随仓库提交，配 `build_selfhost.sh` /
+  `build_selfhost.ps1` 与 `make bootstrap` / `make bootstrap-check`：种子 C →
+  `bin/vlang-stage1` → 它编自己出 `bin/vlang`，每一步把 `-c` 重算的 C 与种子逐字节比较。
+  Windows TCC 0.9.27 与 w64devkit GCC 15.2 上全链通过（种子 → stage1 → stage2 不动点 →
+  `hello` 冒烟）；Linux 上种子可编、其生成的 C 与 `vtcc.py` 逐字节一致。种子平台中立
+  （Linux 复算与 Windows 生成的字节相同），`.gitattributes` 用 `-text` 禁止换行转换。
+  CI 增加 "C seed drift check"（`vtcc.py` 复算 + `cmp`）与一次免 Python 构建。
+  已知边界：`selfhost/` 仍无 `sem.py` 的对应物，语义检查只在 Python 侧；
+  4 GB 机器上编译 `selfhost/codegen.v` 会被 OOM kill（既有已知限制）。
+
 ## [0.5.0] - 2026-12-14
 
 P4 收口版本：数据（JSON 值树）、网络（TCP/UDP/HTTP 客户端与服务端）、标准库的

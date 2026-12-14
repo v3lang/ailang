@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-size test-cache tools tools-check run tokens aot vgen win win-ps bsd macos bench bench-gcc
+.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-size test-cache tools tools-check run tokens aot vgen win win-ps bootstrap bootstrap-check bsd macos bench bench-gcc
 
 tools:
 	python3 scripts/setup_tools.py
@@ -101,6 +101,13 @@ win:
 
 win-ps:
 	pwsh -NoProfile -ExecutionPolicy Bypass -File build_win.ps1
+
+# C 种子起步：不需要 Python，只要一个宿主 C 编译器（tcc / gcc / cc）。
+bootstrap:
+	./build_selfhost.sh
+
+bootstrap-check:
+	./build_selfhost.sh --check
 
 bsd:
 	./build_bsd.sh

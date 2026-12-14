@@ -11,7 +11,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT"
 
 # Git preserves the executable bit, but ZIP/tar transfers from Windows may not.
-chmod +x vcc.sh build.sh build_win.sh build_bsd.sh build_macos.sh \
+chmod +x vcc.sh build.sh build_win.sh build_bsd.sh build_macos.sh build_selfhost.sh \
     scripts/ci_linux.sh tests/*.sh vlib/compiler/vcc-asm.sh
 
 CC_KIND=${CC_KIND:-tcc}
@@ -65,6 +65,16 @@ TCC="$CC" python3 tests/run_selfhost_compile_tests.py
 
 echo "== product size gate =="
 TCC="$CC" python3 tests/run_size_gate.py
+
+echo "== C seed drift check ($CC_KIND) =="
+# bootstrap/stage1.c must stay byte-identical to what Python generates today,
+# otherwise the committed seed descends from a different compiler.
+python3 vlib/compiler/vtcc.py selfhost/codegen.v -o bin/seed-regen.c --no-opt
+cmp bin/seed-regen.c bootstrap/stage1.c
+
+echo "== Python-free bootstrap ($CC_KIND) =="
+# Seed C -> first self-hosted compiler -> itself, with no Python in the loop.
+./build_selfhost.sh --cc "$CC"
 
 echo "== build cache =="
 # Each case uses its own VLANG_CACHE_DIR, so the repo cache stays untouched.
