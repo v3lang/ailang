@@ -65,8 +65,54 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `tests/run_sem_diff_tests.py` 的输出里单列。`tests/run_selfhost_compile_tests.py`
   24 项全过。
 
+- **`selfhost/viropt`：自举件的中端常量折叠（第三步 S3，2026-12-15）**：新增
+  `-O`/`--opt` 开关（默认关，种子与 F5 不动点比对都走默认路径，默认路径生成的 C
+  与旧 `bin/vlang` 逐字节相同）。折叠口径比 Python 侧 `vlib/compiler/viropt.py` 更保守，
+  只做确定安全的一档：整数字面量之间的 `+ - * / %` 与六个比较（两侧与结果都必须在
+  32 位范围内，除零、`INT_MIN / -1`、`INT_MIN % -1` 一律不折）、布尔 `&& || == !=`、
+  一元 `-` 与 `!`；**字符串拼接与 `len("abc")` 故意不折**（要先反解再重新转义）。
+  语句级：`if` 条件折成布尔字面量后把选中分支 splice 到父语句表，`return/break/continue`
+  之后的同层语句删除；常量传播只对**函数体内从未被重新赋值**的名字生效（见下方 Fixed）。
+  实测：一个含 `6*7`、`if true`、`7/2`、`7%2` 的小样例（`run_selfhost_compile_tests.py`
+  的 `opt_*` 用例自建）的 C 由 3,460 降到 3,083 字节、产物输出逐行相同；
+  自举件自编译 C 由 5,241,791 降到 5,241,222 字节、TCC 产物由 7,573,504 降到
+  7,569,920 字节——**收益只有千分之一量级**，因为编译器自身的 `if`/`for` 条件基本都不是
+  字面量，能折的只有零散常量。这条结论一并写进 `roadmap.md`，不要再指望 `-O` 显著瘦身。
+- **`selfhost/vcache`：自举件的内容寻址构建缓存（第三步 S3，2026-12-15）**：默认开启，
+  key 是 SHA-256，覆盖 schema、kind、编译指纹（`selfhost/**/*.v` 与
+  `vlib/compiler/crt` 全量文件摘要）、源文件绝对路径与原样路径、`cwd`、参与构建的
+  flags，再混入源文件正文摘要；条目布局 `<root>/exe/<key 前两位>/<key>/`，内含
+  `main.bin` 与 `meta.txt`（逐行 `schema`/`kind`/`key`/`artifact`/`artifact_sha`/`dep`/`dir`），
+  先写 `.stage-<key>` 再 `rename` 落盘，半成品不会命中；命中时逐个复核产物摘要、每个
+  依赖文件摘要与每个依赖目录下 `*.v` 集合摘要。CLI 增 `--no-cache`、`--cache-dir <path>`、
+  `--cache-stats`（条目数 + 占用字节）、`--cache-clear`，环境变量 `VLANG_CACHE_DIR` /
+  `VLANG_NO_CACHE`，默认根 `<repo>/.cache/build`（与 Python 侧缓存同根、格式独立，只缓存
+  exe 不缓存 C）。为了让缓存与运行时能搬二进制，`vlib/os` 新增
+  `copy_file`/`file_hash`/`file_size` 与对应的三个 C shim（`v_ffi_copy_file` 走
+  `fopen rb/wb` 64KB 块，`v_ffi_file_sha256` 复用 `VHash` 流式接口，`v_ffi_file_size`
+  走 `stat`）——`read_file` 遇 NUL 会截断，搬不了 exe。
+  实测：首次 `built: ...`、二次 `built: ... (cache)`、`--cache-stats` 报
+  `1 entries, 26985 bytes`、改源文件后 miss 且产物行为随之改变、`--cache-clear` 报
+  `removed 2 entries`。`tests/run_selfhost_compile_tests.py` 由 24 项扩到 **33 项全过**
+  （新增 `-O` 折叠/剪枝/体积/运行一致与缓存命中/统计/编辑失效/清理），种子重生成
+  **5,241,791 字节 / SHA-256 `80B24D359DF3…`**，`build_selfhost.ps1` 三步全绿
+  （stage1 复现种子、stage2 不动点一致、`hello` 冒烟），`bin/vlang.exe` 7,573,504、
+  `bin/vlang-stage1.exe` 7,592,448、体积门禁 `hello` 22,016 / `fib` 25,600（+0.0%）、
+  `run_sem_diff_tests.py` 仍 `331 cases accept=213 reject=116 unsupported=0 mismatch=2`、
+  `run_selfhost_tests.py`：F5 三阶段不动点成立，F4 语料 **213 passed / 0 failed /
+  0 unsupported / 216 skipped（Python 侧拒绝的语料）、两二进制输出 2/2 一致**。
+
 ### Fixed
 
+- **`-O` 编出的自举件自己崩（2026-12-15）**：`viropt` 把 `mut i := 1` 的值常量传播进
+  `for i < args.len` 的条件，条件被焊成 `1 < args.len` 恒真，循环跑到 `args[2]` 越界
+  （`vlang: array index out of bounds`，`--help` 一个参数就复现）。修法是先扫一遍函数体，
+  把被 `x = ...`、`x++/--`、`x.f = ...` 改过的名字收进 `frozen` 集合，这些名字**永不传播**
+  （`collect_assigned`；坑：解析器把赋值目标写成 `lit` 叶子，不是 `var`）。
+- **`else if` 链在 `-O` 下整段丢失（2026-12-15）**：解析器把 `else if` 直接挂一个嵌套
+  `if` 节点、不套 `block`，而 `viropt.branch()` 只认 `block`/`list`/`nil`，于是除第一支
+  以外的所有分支被当成空分支删掉——`parse_args` 于是只认 `-h`，其余 flag 全失效。
+  现已把 `if` 节点也视为一条语句表。
 - **自举件 23 GB 内存回归（2026-12-15）**：`selfhost/vtrim` 的闭包用
   `queue = queue[..queue.len - 1]` 弹队列，而本项目运行时的数组切片是深拷贝
   （`v_slice` 逐元素复制），在 7 万项的队列上就是平方级分配——编译 `selfhost/codegen.v`

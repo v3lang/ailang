@@ -106,7 +106,15 @@ inside `selfhost/codegen.v`, so the bootstrapped compiler reports
 mismatched generic arguments and the like.
 `make test-sem` diffs it against `sem.py` over the corpus (331 files: 213 accept /
 116 reject / 0 unsupported / 2 same-verdict-different-first-error / 95 skipped,
-zero false rejections). Boundaries and regeneration commands:
+zero false rejections).
+
+The bootstrapped compiler also has its own middle end and cache: `-O`/`--opt` turns on
+constant folding (off by default; the seed and every fixed-point comparison run the
+default path), and the content-addressed build cache is on by default (`--no-cache`,
+`--cache-dir`, `--cache-stats`, `--cache-clear`, root `<repo>/.cache/build`). Folding
+saves only a fraction of a percent on the compiler itself (569 bytes of C), so do not
+expect `-O` to shrink binaries; the cache pays off when recompiling the same large file.
+Boundaries and regeneration commands:
 [`bootstrap/README.md`](bootstrap/README.md).
 
 ## Toolchain Setup (new machine)

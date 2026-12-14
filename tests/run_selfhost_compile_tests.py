@@ -258,6 +258,58 @@ def main() -> int:
         h.check("sem_unknown_fn_message",
                 "unknown function `nope`" in r.stderr, r.stderr.strip())
 
+        # 8c. -O folds constants and prunes constant branches, not changing output
+        opt_src = work / "opt.v"
+        opt_src.write_text(
+            "fn main() {\n\tx := 6 * 7\n\tif true {\n\t\tprintln(x)\n"
+            "\t} else {\n\t\tprintln('never')\n\t}\n}\n", encoding="utf-8")
+        plain_c = work / "opt_plain.c"
+        opt_c = work / "opt_on.c"
+        r0 = h.run([str(exe), str(opt_src), "-c", "-o", str(plain_c), "--no-cache"])
+        r1 = h.run([str(exe), str(opt_src), "-c", "-o", str(opt_c), "--no-cache", "-O"])
+        have_opt = opt_c.read_text(encoding="utf-8") if opt_c.is_file() else ""
+        h.check("opt_folds_constant", r1.returncode == 0 and "v_int(42)" in have_opt,
+                r1.stderr.strip())
+        h.check("opt_prunes_branch", "never" not in have_opt, have_opt[:200])
+        h.check("opt_shrinks_c", r0.returncode == 0 and opt_c.is_file() and
+                opt_c.stat().st_size < plain_c.stat().st_size,
+                f"{opt_c.stat().st_size if opt_c.is_file() else 'missing'}")
+        opt_exe = work / rexe("opt")
+        r = h.run([str(exe), str(opt_src), "-o", str(opt_exe), "--no-cache", "-O"])
+        run = h.run([str(opt_exe)])
+        h.check("opt_runs_same", r.returncode == 0 and run.stdout == "42\n",
+                repr(run.stdout))
+
+        # 8d. build cache: hit, invalidation on edit, stats, clear
+        cache_dir = work / "cache"
+        csrc = work / "csrc"
+        csrc.mkdir(exist_ok=True)
+        shutil.copy(ROOT / "examples" / "basics" / "hello.v", csrc / "c.v")
+        h.run([str(exe), str(csrc / "c.v"), "-o", str(work / rexe("c1")),
+               "--cache-dir", str(cache_dir)])
+        second = h.run([str(exe), str(csrc / "c.v"), "-o", str(work / rexe("c2")),
+                        "--cache-dir", str(cache_dir)])
+        h.check("cache_hit_marker",
+                second.returncode == 0 and "(cache)" in second.stdout,
+                second.stdout.strip())
+        stats = h.run([str(exe), "--cache-stats", "--cache-dir", str(cache_dir)])
+        h.check("cache_stats_counts",
+                stats.returncode == 0 and "1 entries" in stats.stdout,
+                stats.stdout.strip())
+        (csrc / "c.v").write_text("fn main() {\n\tprintln('changed')\n}\n",
+                                  encoding="utf-8")
+        third = h.run([str(exe), str(csrc / "c.v"), "-o", str(work / rexe("c3")),
+                       "--cache-dir", str(cache_dir)])
+        h.check("cache_miss_after_edit",
+                third.returncode == 0 and "(cache)" not in third.stdout,
+                third.stdout.strip())
+        run = h.run([str(work / rexe("c3"))])
+        h.check("cache_miss_runs_new", run.stdout == "changed\n", repr(run.stdout))
+        cleared = h.run([str(exe), "--cache-clear", "--cache-dir", str(cache_dir)])
+        h.check("cache_clear",
+                cleared.returncode == 0 and "removed 2 entries" in cleared.stdout,
+                cleared.stdout.strip())
+
         r = h.run([str(exe), "-v"])
         want = "vlang " + expected_version()
         h.check("version_flag", r.returncode == 0 and r.stdout.strip() == want,

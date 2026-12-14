@@ -17,6 +17,8 @@ import vtypes
 import vdriver
 import vtrim
 import vsem
+import vcache
+import viropt
 
 // Every tag stored as an integer payload (vtcc.py INT_TAGS plus the runtime
 // zero tags this subset numbers the same way).
@@ -4585,22 +4587,24 @@ fn (mut g G) for_stmt(node vparse.Node) {
 
 // compile_to_c 把 src_path 生成到 out_path；返回退出码，0 表示成功。
 // 这是原来的 main 主体，参数解析与 C 编译器调用交给 vdriver。
-fn compile_to_c(src_path string, out_path string) int {
+fn compile_to_c(src_path string, out_path string, opt bool) (int, []string) {
+	mut deps := []string{}
 	src := os.read_file(src_path)
 	toks := vlex.tokenize(src)
 	mut p := vparse.new_parser(toks)
 	p.parse_program()
 	if p.bad {
 		eprintln('codegen: parse error: ' + p.errtxt)
-		return 3
+		return 3, deps
 	}
+	deps << src_path
 	// 语义检查（自举第二步）：口径与 Python 侧 `sem.py` 一致；检查器覆盖不到的
 	// 构造返回 unsupported，此时按“不检查”继续生成，绝不因为缺口拒掉合法程序。
 	tree := vparse.dump_program(p)
 	diag, unsup := vsem.check(tree, src_path)
 	if unsup == '' && diag != '' {
 		eprintln(src_path + ': vc: error: ' + diag)
-		return 2
+		return 2, deps
 	}
 	mut g := G{
 		includes: p.includes
@@ -4623,11 +4627,17 @@ fn compile_to_c(src_path string, out_path string) int {
 		src_path: src_path
 	}
 	vmod := os.join_path(os.dir(src_path), 'v.mod')
+	if os.exists(vmod) {
+		deps << vmod
+	}
 	if p.imports.len > 0 || os.exists(vmod) {
 		prog := vmodules.load(src_path)
 		if prog.bad {
 			eprintln('codegen: ' + prog.err)
-			return 3
+			return 3, deps
+		}
+		for f in prog.files {
+			deps << f
 		}
 		g = G{
 			includes: prog.includes
@@ -4650,9 +4660,16 @@ fn compile_to_c(src_path string, out_path string) int {
 			src_path: src_path
 		}
 	}
+	// 中端常量折叠（自举第三步）：只在 `-O` 下走。默认路径必须与种子逐字节一致，
+	// 否则 F5 不动点立刻断。折叠放在语义检查之后，错误优先级与 Python 侧一致。
+	if opt {
+		fs, ms := viropt.program(g.funcs, g.methods)
+		g.funcs = fs
+		g.methods = ms
+	}
 	text := g.program()
 	os.write_file(out_path, text)
-	return 0
+	return 0, deps
 }
 
 // write_runtime 把裁剪后的 funcs.c 与 messages.h 写到生成的 C 旁边：
@@ -4688,13 +4705,29 @@ fn main() {
 	}
 	root := vdriver.find_repo_root()
 	if opts.version {
-		version := vdriver.version_of(root)
-		println('vlang ' + version)
+		if root != '' {
+			println('vlang ' + vdriver.version_of(root))
+		} else {
+			println('vlang')
+		}
 		return
 	}
 	if root == '' {
 		eprintln('vlang: ' + vdriver.msg_no_crt)
 		exit(5)
+	}
+	cache_root := vcache.cache_root(root, opts.cache_dir)
+	if opts.cache_stats {
+		n, bytes := vcache.stats(cache_root)
+		line := vcache.fill2(vcache.msg_stats, 'root', cache_root, 'count', str(n))
+		println(vcache.fill(line, 'bytes', str(bytes)))
+		return
+	}
+	if opts.cache_clear {
+		n, bytes := vcache.clear(cache_root)
+		line := vcache.fill2(vcache.msg_cleared, 'root', cache_root, 'count', str(n))
+		println(vcache.fill(line, 'bytes', str(bytes)))
+		return
 	}
 	mut out_path := opts.out
 	if out_path == '' {
@@ -4704,7 +4737,33 @@ fn main() {
 	if !opts.emit_c {
 		c_path = vdriver.c_path_of(out_path)
 	}
-	rc := compile_to_c(opts.src, c_path)
+	// 缓存只覆盖“一步出 exe”：`-c`/`-k` 要留中间件，产物形态不同，走缓存会把
+	// 它们吞掉。
+	use_cache := vcache.enabled() && !opts.no_cache && !opts.emit_c && !opts.keep_c
+	cc := vdriver.find_cc(root, opts.cc)
+	mut key := ''
+	if use_cache {
+		mut opt_flag := '0'
+		if opts.opt {
+			opt_flag = '1'
+		}
+		spec := vcache.Spec{
+			kind: vcache.kind_exe
+			version: vdriver.version_of(root)
+			compiler: vcache.compiler_digest(root)
+			src: opts.src
+			src_abs: vcache.abs_path(opts.src)
+			cwd: os.getwd()
+			flags: 'cc=' + cc + ';opt=' + opt_flag
+		}
+		key = vcache.build_key(spec)
+		entry := vcache.lookup(cache_root, vcache.kind_exe, key)
+		if entry != '' && vcache.restore(entry, out_path) {
+			println(vdriver.fill(vdriver.msg_cached, 'path', out_path))
+			return
+		}
+	}
+	rc, deps := compile_to_c(opts.src, c_path, opts.opt)
 	if rc != 0 {
 		exit(rc)
 	}
@@ -4713,14 +4772,16 @@ fn main() {
 		println(vdriver.fill(vdriver.msg_written, 'path', c_path))
 		return
 	}
-	cc := vdriver.find_cc(root, opts.cc)
 	code := vdriver.system_cmd(vdriver.build_cmd(cc, c_path, out_path))
 	if code != 0 {
-		eprintln('vlang: ' + vdriver.fill(vdriver.msg_cc_failed, 'code', '$code'))
+		eprintln('vlang: ' + vdriver.fill(vdriver.msg_cc_failed, 'code', str(code)))
 		exit(6)
 	}
 	if !opts.keep_c {
 		drop_runtime(c_path)
+	}
+	if use_cache && key != '' {
+		vcache.store(cache_root, vcache.kind_exe, key, out_path, deps)
 	}
 	println(vdriver.fill(vdriver.msg_built, 'path', out_path))
 }

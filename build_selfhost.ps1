@@ -79,11 +79,14 @@ function Test-SameFile {
     return $true
 }
 
-# 种子拷到临时目录再编：生成的 C 里是 #include "funcs.c"，就近优先，
-# 这样运行时就只可能来自 vlib\compiler\crt，不会被同目录残留的旧副本顶掉。
-$seedCopy = Join-Path $env:TEMP "vlang-seed-$PID.c"
-$seedCheck = Join-Path $env:TEMP "vlang-seed-check-$PID.c"
-$stage2Check = Join-Path $env:TEMP "vlang-seed-stage2-$PID.c"
+# 种子拷到**全新**的临时子目录再编：生成的 C 里是 `#include "funcs.c"`，C 预处理器
+# 先找“包含者所在目录”，再找 `-I`。上一次构建用 `-c` 留在 %TEMP% 根下的 funcs.c
+# 会把运行时的正确副本顶掉，症状是种子编译时报 `undefined symbol: v_ffi_*`。
+$tmpDir = Join-Path $env:TEMP "vlang-selfbuild-$PID"
+New-Item -ItemType Directory -Force $tmpDir | Out-Null
+$seedCopy = Join-Path $tmpDir 'seed.c'
+$seedCheck = Join-Path $tmpDir 'seed-check.c'
+$stage2Check = Join-Path $tmpDir 'stage2-check.c'
 
 try {
     Copy-Item -LiteralPath $seed -Destination $seedCopy -Force
@@ -101,7 +104,7 @@ try {
 
     if (-not $Check) {
         Invoke-Step 'stage1 compiles itself -> bin\vlang.exe' {
-            & $stage1 $src -o $final --cc $cc
+            & $stage1 $src -o $final --cc $cc --no-cache
             if ($LASTEXITCODE -ne 0) { Write-Host $oomHint; exit 1 }
             $global:LASTEXITCODE = 0
         }
@@ -112,7 +115,7 @@ try {
             $global:LASTEXITCODE = 0
         }
         Invoke-Step 'smoke: bin\vlang.exe builds hello' {
-            & $final examples\basics\hello.v -o (Join-Path $root 'bin\hello-bootstrap.exe')
+            & $final examples\basics\hello.v -o (Join-Path $root 'bin\hello-bootstrap.exe') --no-cache
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             & (Join-Path $root 'bin\hello-bootstrap.exe')
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -125,5 +128,5 @@ try {
     }
 }
 finally {
-    Remove-Item -LiteralPath $seedCopy, $seedCheck, $stage2Check -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
 }

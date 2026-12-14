@@ -49,8 +49,11 @@ pub mut:
 	gfns     []vparse.MethodDecl
 	gstructs []vparse.GStruct
 	gmethods []vparse.MethodDecl
-	bad      bool
-	err      string
+	// files 是本次编译真正读过的源文件（入口 + v.mod 目录下的兄弟文件 +
+	// 所有 import 到的模块文件）。构建缓存按它复核依赖是否变化。
+	files []string
+	bad   bool
+	err   string
 }
 
 // ---------------------------------------------------------------- helpers
@@ -835,6 +838,7 @@ fn (mut l Loader) merge() Program {
 	mut seen := []string{}
 	for unit in l.mods {
 		for f in unit.files {
+			out.files << f.path
 			mut rv := new_resolver(unit, f.p, all, pubs)
 			for i := 0; i < f.p.consts_n.len; i++ {
 				q := rv.qual(f.p.consts_n[i])

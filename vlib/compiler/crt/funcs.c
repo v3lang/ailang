@@ -711,8 +711,9 @@ static double v_map_key_num(Value v) {
     return (double)v.u.i;
 }
 
-static int v_map_key_cmp(Value ka, const char *sa, long long slota,
-                         Value kb, const char *sb, long long slotb) {
+/* 签名必须写在一行里：`vtrim` 按行识别函数定义（`def_name` 要求整行以 `) {`
+   收尾），跨行签名会让它的函数体被并进邻块、裁剪时整段丢掉。 */
+static int v_map_key_cmp(Value ka, const char *sa, long long slota, Value kb, const char *sb, long long slotb) {
     int c;
     if (v_map_key_is_num(ka) && v_map_key_is_num(kb)) {
         double x = v_map_key_num(ka);
@@ -1548,6 +1549,37 @@ int v_ffi_rename(const char *from, const char *to) {
 #else
     return 0;
 #endif
+}
+
+/* 二进制文件复制：构建缓存要把可执行文件搬进条目目录。不能走 read_file，
+   那条路径按 C 字符串处理，正文里的 NUL 会截断。0 表示成功。 */
+int v_ffi_copy_file(const char *from, const char *to) {
+    FILE *in = fopen(from, "rb");
+    char buf[65536];
+    size_t n;
+    int rc = 0;
+    if (!in) return 1;
+    FILE *out = fopen(to, "wb");
+    if (!out) {
+        fclose(in);
+        return 2;
+    }
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            rc = 3;
+            break;
+        }
+    }
+    fclose(in);
+    if (fclose(out) != 0 && rc == 0) rc = 3;
+    return rc;
+}
+
+/* 文件字节数；读不到给 -1。构建缓存的 `--cache-stats` 用它统计占用。 */
+int v_ffi_file_size(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) return -1;
+    return (int)st.st_size;
 }
 
 char *v_ffi_getwd(void) {
@@ -2973,6 +3005,29 @@ static char *v_sha256_hex(const char *text) {
     unsigned char digest[32];
     v_hash_init(&s);
     v_hash_str(&s, text);
+    v_hash_final(&s, digest);
+    return v_hash_hex(digest, 32);
+}
+
+/* 文件内容摘要：二进制安全，读不到文件返回空串。构建缓存靠它给源码、
+   模块目录和可执行文件做指纹（`read_file` 走 C 字符串，遇 NUL 会截断）。 */
+char *v_ffi_file_sha256(const char *path) {
+    FILE *f = fopen(path, "rb");
+    unsigned char buf[65536];
+    unsigned char digest[32];
+    VHash s;
+    size_t n;
+    if (!f) {
+        char *empty = (char *)v_alloc(1);
+        if (!empty) v_die(VMSG_OOM);
+        empty[0] = 0;
+        return empty;
+    }
+    v_hash_init(&s);
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) {
+        v_hash_update(&s, buf, (long long)n);
+    }
+    fclose(f);
     v_hash_final(&s, digest);
     return v_hash_hex(digest, 32);
 }

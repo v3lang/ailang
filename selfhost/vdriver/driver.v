@@ -12,13 +12,18 @@ import strings
 // Opts 是从命令行解出来的意图；错误通过返回值第二项给出（空串表示成功）。
 pub struct Opts {
 pub mut:
-	src      string
-	out      string
-	emit_c   bool
-	keep_c   bool
-	cc       string
-	help     bool
-	version  bool
+	src         string
+	out         string
+	emit_c      bool
+	keep_c      bool
+	cc          string
+	opt         bool
+	no_cache    bool
+	cache_dir   string
+	cache_stats bool
+	cache_clear bool
+	help        bool
+	version     bool
 }
 
 pub fn parse_args(args []string) (Opts, string) {
@@ -36,6 +41,20 @@ pub fn parse_args(args []string) (Opts, string) {
 			o.emit_c = true
 		} else if a == '-k' || a == '--keep-c' {
 			o.keep_c = true
+		} else if a == '-O' || a == '--opt' {
+			o.opt = true
+		} else if a == '--no-cache' {
+			o.no_cache = true
+		} else if a == '--cache-stats' {
+			o.cache_stats = true
+		} else if a == '--cache-clear' {
+			o.cache_clear = true
+		} else if a == '--cache-dir' {
+			i = i + 1
+			if i >= args.len {
+				return o, fill(msg_missing_value, 'flag', a)
+			}
+			o.cache_dir = args[i]
 		} else if a == '-o' || a == '--out' {
 			i = i + 1
 			if i >= args.len {
@@ -58,7 +77,7 @@ pub fn parse_args(args []string) (Opts, string) {
 		}
 		i = i + 1
 	}
-	if o.src == '' && !o.help && !o.version {
+	if o.src == '' && !o.help && !o.version && !o.cache_stats && !o.cache_clear {
 		return o, msg_need_src
 	}
 	return o, ''
@@ -71,6 +90,12 @@ pub fn usage_text() string {
 	lines << usage_o
 	lines << usage_c
 	lines << usage_k
+	lines << usage_O
+	lines << usage_cache
+	lines << usage_no_cache
+	lines << usage_cache_dir
+	lines << usage_cache_stats
+	lines << usage_cache_clear
 	lines << usage_cc
 	lines << usage_v
 	lines << usage_h

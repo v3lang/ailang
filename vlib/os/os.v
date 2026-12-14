@@ -12,6 +12,9 @@ fn C.v_ffi_rm(path string) int
 fn C.v_ffi_rename(from string, to string) int
 fn C.v_ffi_getwd() string
 fn C.v_ffi_ls(path string) string
+fn C.v_ffi_copy_file(from string, to string) int
+fn C.v_ffi_file_sha256(path string) string
+fn C.v_ffi_file_size(path string) int
 fn C.v_exe_path() string
 fn C.system(cmd string) int
 
@@ -120,6 +123,22 @@ pub fn rm(path string) bool {
 
 pub fn rename(old_path string, new_path string) bool {
 	return C.v_ffi_rename(old_path, new_path) != 0
+}
+
+// copy_file 逐字节复制文件（可执行文件也能搬），成功返回 true。
+pub fn copy_file(from string, to string) bool {
+	return C.v_ffi_copy_file(from, to) == 0
+}
+
+// file_hash 返回文件内容的 SHA-256 小写十六进制摘要，读不到文件给空串。
+// 二进制安全，构建缓存用它给源码与产物做指纹。
+pub fn file_hash(path string) string {
+	return C.v_ffi_file_sha256(path)
+}
+
+// file_size 返回文件字节数，读不到给 -1。
+pub fn file_size(path string) int {
+	return C.v_ffi_file_size(path)
 }
 
 // ls returns the sorted entry names of a directory, without `.` and `..`.

@@ -38,12 +38,17 @@ PATH 上的 `tcc`/`gcc` 找。
   （`vtcc.py` 会把裁剪后的 `funcs.c`/`messages.h` 写在输出 C 旁边，所以
   `bootstrap/funcs.c`、`bootstrap/messages.h` 一旦出现就是再生副产物，已在 `.gitignore` 里。）
 - **种子不做运行时裁剪**：`rt_trim` 的作用是压小**产物体积**，种子编出来的
-  `bin/vlang-stage1` 带整份运行时（Windows TCC 7,316,992 字节，S2 接入完整语义检查
-  后变大），语义不受影响；它产出的用户程序照常裁剪（`hello` 22,016 字节）。
+  `bin/vlang-stage1` 带整份运行时（Windows TCC 7,592,448 字节，S2/S3 接入完整语义
+  检查与缓存、`-O` 之后变大），语义不受影响；它产出的用户程序照常裁剪（`hello` 22,016 字节）。
 - **语义检查已经在内**：`selfhost/vsem`（`sem.py` 的移植，第二步 S1/S2）已接进
   `selfhost/codegen.v`，所以种子编出来的编译器会报 `vc: error: sem: ...`
   （`x int = 'abc'`、未知函数、私有字段、泛型实参不匹配等；退出码 2）。检查器覆盖
   不到的构造返回 unsupported，此时按“不检查”继续生成，不拒合法程序。
+- **`-O` 与缓存默认不同步影响种子**：S3 的 `-O`（`selfhost/viropt`）是显式开关、默认关，
+  种子与不动点比对都走默认路径；构建缓存（`selfhost/vcache`）默认开，但
+  `build_selfhost.ps1` 在 stage1→bin 与 `hello` 冒烟两步显式加 `--no-cache`，
+  避免缓存命中把不动点问题盖住。需要更小的产物时用 `bin/vlang -O`，对编译器自身
+  只省千分之一量级（见 `CHANGELOG.md` 的 S3 条目）。
 - **诊断不带位置**：`vparse` 的 AST 没有 span，自举报的语义诊断只有
   `<file>: vc: error: <msg>`，没有 `line:col`（Python 侧有）。补齐位置要先把
   span 模型加进 AST，排在 S2 之后。
@@ -60,8 +65,8 @@ PATH 上的 `tcc`/`gcc` 找。
 ## 什么时候要重生成
 
 改了 `selfhost/codegen.v`（或它依赖的 `vdriver`/`vlex`/`vparse`/`vtrim`/`vmodules`/
-`vtypes`）、`vlib/compiler/crt/funcs.c`、`crt/messages.h` 中的任何一处，
-种子就过期了，必须与源码改动**同一个提交**重生成：
+`vtypes`/`vsem`/`vcache`/`viropt`）、`vlib/compiler/crt/funcs.c`、`crt/messages.h`
+中的任何一处，种子就过期了，必须与源码改动**同一个提交**重生成：
 
 ```sh
 python vlib/compiler/vtcc.py selfhost/codegen.v -o bootstrap/stage1.c --no-opt

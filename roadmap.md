@@ -725,6 +725,28 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] `tests/run_selfhost_compile_tests.py` 增加三项语义用例（19 → 24 项）
 - [ ] 位置信息要先给 AST 加 span 模型（S2 已完成欠检补齐，见下一节）
 
+### 未发布增量：第二步 S3，`viropt`/`vcache` 的 V 版（2026-12-15）
+
+- [x] `selfhost/viropt`：`-O`/`--opt` 中端常量折叠（整数字面量四则/六比较、布尔
+  `&& || == !=`、一元 `-`/`!`；`if` 常量条件剪枝、`return/break/continue` 之后删不可达），
+  口径比 Python 侧保守：字符串拼接与 `len("abc")` 不折，只在 32 位安全范围内折
+- [x] `selfhost/vcache`：SHA-256 内容寻址缓存（编译指纹 + 源正文 + 路径 + cwd + flags），
+  条目 `<root>/exe/<两位>/<key>/`、先写 `.stage` 再 rename、命中逐项复核依赖摘要；
+  `--no-cache` / `--cache-dir` / `--cache-stats` / `--cache-clear` 与
+  `VLANG_CACHE_DIR` / `VLANG_NO_CACHE`
+- [x] `vlib/os` 新增 `copy_file`/`file_hash`/`file_size` 与三个 C shim（`read_file` 遇 NUL
+  截断，搬不了 exe）
+- [x] `-O` 默认关：种子与 F5 不动点比对都走默认路径，默认路径 C 与旧 `bin/vlang` 逐字节相同
+- [x] 实测切分：`-O` 自编译 C 5,241,791 → 5,241,222 字节（−569 B）、TCC 产物
+  7,573,504 → 7,569,920（−3,584 B）；`6*7`/`if true`/`7/2` 这类小样例 3,460 → 3,083 字节。
+  **收益千分之一量级**
+  ——编译器自身条件基本不是字面量，`-O` 不是瘦身手段，后续不要再指望它
+- [x] 种子重生成 5,241,791 字节 / SHA-256 `80B24D359DF3…`，`build_selfhost.ps1` 三步全绿、
+  `hello` 22,016 / `fib` 25,600 门禁 +0.0%、`run_selfhost_compile_tests.py` 33 项全过
+- [ ] 下一步（第四步）：AST 加 span 模型，把 `line:col` 补进自举件的诊断；之后是
+  `-O` 与 GCC 组合的产物基准
+
+
 ### 未发布增量：第二步 S2，语义检查追平 Python（2026-12-15）
 
 - [x] `selfhost/vsem` 补齐 S1 欠检的 90 项：类型相容/和类型转换、`match` 重复模式与
@@ -739,7 +761,8 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 修 `selfhost/vtrim` 的平方级队列弹出（数组切片深拷贝导致 23 GB 峰值），
   种子重生成 5,060,904 字节 / SHA-256 `0AE808E54009…`，免 Python 链三步全绿
 - [x] 运行时 `v_map_new_t`：空类型化 map 字面量的默认值标签不再退化成 int
-- [ ] 下一步（第三步）：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
+- [x] 下一步（第三步）：`viropt`/`vcache` 的 V 版，让自举件出 GCC 优化产物并复用缓存
+  （已完成，见上一节 S3）
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 

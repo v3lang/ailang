@@ -71,6 +71,19 @@ python vlib/compiler/vcache.py --clear
 `vcc.ps1` 对应开关是 `-NoCache`。命中时输出形如
 `built: bin\hello.exe (cc=tcc, mode=debug, cached)`。
 
+自举件（`bin/vlang`，第三步 S3 起）有自己的一份缓存实现 `selfhost/vcache`，
+与上面这份**同根不同格式**：默认根也是 `<repo>/.cache/build`（所以 `--clear` 两边一起清），
+但只缓存 exe、条目录在 `<root>/exe/<key 前两位>/<key>/`（`main.bin` + `meta.txt` 逐行
+`schema/kind/key/artifact/artifact_sha/dep/dir`），键里额外混入编译指纹（`selfhost/**/*.v`
+与 `vlib/compiler/crt` 全量摘要）与源文件正文。用法：
+
+```
+bin/vlang examples/basics/hello.v                 # 默认走缓存，命中时打印 (cache)
+bin/vlang examples/basics/hello.v --no-cache
+bin/vlang --cache-stats --cache-dir .scratch/c    # 条目数 + 占用字节
+bin/vlang --cache-clear
+```
+
 ## 5. 实测（Windows TCC 0.9.27，2026-12-10）
 
 | 场景 | 冷 | 热 | 说明 |
