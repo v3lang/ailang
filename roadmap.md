@@ -632,7 +632,14 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
   `recv_from` 先收进 64 KB 暂存再截断，避免 Windows 丢包与 POSIX 截断的语义分叉。
   用例 `tests/c_only/net/udp_roundtrip.v`（25 行输出）
 - [ ] `net` 余项：连接池、取消（`context`）
-- [ ] `net.http` 客户端/服务端：header、cookie、chunked、超时
+- [ ] `net.http` 服务端：路由之外的 header/cookie 回写、静态文件、gzip
+- [x] `net.http` 客户端（2026-12-14）：`import net.http`（模块目录 `vlib/net/http/`），
+  `parse_url` + `Request`/`Response` + `get/post/send`；请求带 `Host`/`User-Agent`/
+  `Accept`/`Connection: close`（有正文才发 `Content-Length`），响应按
+  `Content-Length` / `chunked` / 关连接三种定界读正文；头保序（`[]Header`），
+  `header()` 大小写不敏感，`set_cookies()` 取全部 `Set-Cookie`，`ok()`/`reached()`
+  区分"2xx"与"有响应"；`https://` 明确报没有 TLS，错误文案进
+  `vlib/net/http/messages.v`。用例 `tests/c_only/net/{http_url,http_client}.v`
 - [ ] TLS：证书加载、SNI、ALPN 基础（C 库绑定）
 - [x] 基础库：`os`、`time`、`strings`、`arrays`、`maps`、`flag`、`log`
   （前四个在 P1/P3 已落地；`maps`/`flag`/`log` 在 2026-12-14 补齐：map 的合并/克隆/

@@ -1,0 +1,11 @@
+u1 http example.com 8080 /a/b x=1&y=2 err=[]
+u2 example.com 80 / err=[]
+u3 http Host 80 /p err=[]
+u4 scheme=[https] err=https is not supported yet: this client speaks plain http, no TLS
+u5 host=[] err=invalid url: expected http://host[:port][/path]
+u6 host=[h] err=invalid port `abc` in url
+u7 scheme=[gopher] err=unsupported scheme `gopher`: only http
+r ok=true reached=true ctype=text/plain missing=[]
+cookies=2 a=1 b=2
+r500 ok=false reached=true
+rerr ok=false reached=false

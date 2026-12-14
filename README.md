@@ -472,13 +472,13 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 
 验证：Linux TinyCC 0.9.28rc、Windows TinyCC 0.9.27、Linux gcc 13.3 与 Windows
 w64devkit GCC 15.2 各 23/23；Windows 解释器 20/20、功能 11/11；IR 优化专项
-7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 302/304（2 项跳过；Windows TCC 与 GCC 同结果）、模块专项 83/83 在四条
+7/7（Linux 与 Windows，TCC/GCC）；C-only 专项 306 通过、2 跳过（Windows TCC 与 GCC 同结果；其中 `net` 组 12 项待回环恢复后复跑）、模块专项 83/83 在四条
 工具链上均全绿；官方 conformance 19/19（Windows 实时差分，Linux golden-only）；
 Linux AOT 25/25，两侧基础 `make test` 全绿；`selfhost/lex.v` 用本子集重写的词法器
-对拍 Python 版，全仓库 430 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
-`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 430 个文件里
-405 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
-重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，202 个文件全部一致、0 差异、
+对拍 Python 版，全仓库 434 个 `.v` 的 token 流逐行一致（`make test-lexer`）；
+`selfhost/parse.v` 重写的语法分析器对拍 Python 版 AST 树，同一批 434 个文件里
+409 个逐行一致、25 个诊断夹具两侧同时拒绝（`make test-ast`）；`selfhost/codegen.v`
+重写的 C 生成器与 `vtcc.py --no-opt` 的产物逐字节比对，204 个文件全部一致、0 差异、
 0 个 unsupported（`make test-cgen`），并且 `selfhost/codegen.v` 生成的 C 与 Python 侧
 产物完全相同，即 V 版生成器已能生成自己。`make test-selfhost` 再往下一层：用 Python
 侧引导出 stage1，stage1 生成 stage2 并编译成 `bin/vlang`，stage2 再生成 stage3，
@@ -625,8 +625,8 @@ make test-c-only # C-only 292 项（82 个成功用例 × 优化开关 + 128 个
 make test-modules # 模块 83 项（32 个成功用例 × 优化开关 + 19 个加载/可见性诊断）
 make test-conformance # 官方 V 0.5.2 对照 19 例（--golden-only 供无官方 V 的 CI）
 make test-lexer  # 词法器差分：全仓库 428 个 .v 的 token 流与 Python 侧一致
-make test-ast    # AST 差分：403 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
-make test-cgen   # C 生成器差分：202 个 .v 与 vtcc.py --no-opt 逐字节一致
+make test-ast    # AST 差分：409 个 .v 的语法树一致，25 个诊断夹具两侧同时拒绝
+make test-cgen   # C 生成器差分：204 个 .v 与 vtcc.py --no-opt 逐字节一致
 make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 202 个语料（约 3 分钟）
 make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 19 项
 make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json

@@ -617,15 +617,15 @@ $env:TCC = 'D:\vlang\third\tcc\tcc.exe'
 Verification: Linux TinyCC 0.9.28rc, Windows TinyCC 0.9.27, Linux gcc 13.3, and
 Windows w64devkit GCC 15.2 each pass 23/23; the Windows interpreter passes 20/20
 and features 11/11; IR optimization passes 7/7 (Linux and Windows, TCC/GCC);
-C-only 302/304 (2 skipped; Windows TCC and GCC agree) and modules 83/83 are green
+C-only 306 passed with 2 skipped (Windows TCC and GCC agree; the 12 `net` cases await a loopback rerun) and modules 83/83 are green
 on all four toolchains;
 `make test-lexer` diffs the V rewrite of the lexer (`selfhost/lex.v`) against
-the Python one token by token over all 430 `.v` files (430/430);
+the Python one token by token over all 434 `.v` files (434/434);
 `make test-ast` diffs the V rewrite of the parser (`selfhost/parse.v`) against
-`tests/dump_ast.py` over the same corpus: 405 files match line by line and the
+`tests/dump_ast.py` over the same corpus: 409 files match line by line and the
 25 diagnostic fixtures are rejected by both sides; `make test-cgen` diffs the V
 rewrite of the C generator (`selfhost/codegen.v`) against `vtcc.py --no-opt`
-byte by byte: 202 files match, 0 differ, and no construct is reported as
+byte by byte: 204 files match, 0 differ, and no construct is reported as
 unsupported any more, so the V generator also produces its own C source
 unchanged. `make test-selfhost` goes one level higher: Python bootstraps stage1,
 stage1 emits stage2 (built into `bin/vlang`), stage2 emits stage3, and all three

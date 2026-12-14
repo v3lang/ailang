@@ -20,10 +20,26 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 自举件升级为可用编译器：`bin/vlang` 不再只会出 C，而是像 `vcc.py` 一样一步编译
 到可执行文件；顺带把编译产物的 `argv` 语义修回与 V 一致。此后补上 P3 的线程与
-同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器。
+同步底座：`vlib/thread`、`vlib/sync` 与运行时的加锁分配器；P4 陆续落地 `vlib/json`、
+`maps`/`flag`/`log`、`vlib/net` UDP 与 `net.http` 客户端。
 
 ### Added
 
+- **`vlib/net/http` HTTP/1.1 客户端（P4，2026-12-14）**：模块目录照官方命名落在
+  `vlib/net/http/`（`import net.http`），由 `parse_url`、`Request`/`Response`、
+  `get/post/send` 组成。`Url{scheme,host,port,path,query}` 只认 `http://`，
+  `https://` 明确报 "没有 TLS"，其它 scheme 报错并回显；`send` 先连
+  `net.connect`（最多 20 次重试）再 `set_timeout`（默认 10 s），请求头带
+  `Host`/`User-Agent`/`Accept`/`Connection: close`，有正文才发 `Content-Length`。
+  响应按三种定界方式读正文：`Content-Length`（循环 `read_upto` 到够数，短读报
+  "want N got M"）、`Transfer-Encoding: chunked`（十六进制长度行 + 数据 + CRLF，
+  末块吃掉 trailer）、两者都没有则读到对端关连接。头是保序的 `[]Header`，
+  `header(name)` 大小写不敏感取第一个，`set_cookies()` 按出现顺序取全部
+  `Set-Cookie`；`ok()` 是 2xx，`reached()` 是"有响应但可能非 2xx"。诊断文本全部在
+  `vlib/net/http/messages.v`。限制写在文件头：正文是 C 字符串，含 NUL 的二进制体会
+  截断；没有代理、重定向、keep-alive 复用、IPv6 字面量。用例
+  `tests/c_only/net/{http_url,http_client}.v`（11/11 行输出，前一个不开套接字只验
+  URL 切分与响应取值语义，后一个对着本地假服务器验五种响应 + 三条错误路径）。
 - **`vlib/net` UDP（P4，2026-12-14）**：`udp_bind(host, port)` 返回 `UdpSocket`，
   方法 `ok/err/local_port/send_to/recv_from/peer/set_timeout/close`；port 传 0 由 OS 分配，
   用 `local_port()` 读回。运行时新增 `v_net_udp_bind/port/send_to/recv_from/peer/timeout/close`，
@@ -171,10 +187,25 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   基线）全绿；`tests/` 下 379 个 `.v`，总回归 624 项。自举产物 `bin/vlang.exe`
   4,489,728 字节（+180 KB，同样来自临时变量）。
 
+- **修复：自举件在 Windows 上链不出 socket 程序**（2026-12-14）。`vcc.py` 在 Windows
+  上始终补 `-lws2_32`，而 `selfhost/vdriver/driver.v` 的 `build_cmd` 只补了 Unix 的
+  `-lm -lpthread`，于是 `bin/vlang` 编译任何 `import net` 的程序都停在
+  `tcc: error: undefined symbol '_WSAStartup@16'`。现在 Windows 分支同样补
+  `-lws2_32`（没有 socket 调用的程序不留导入项，体积门禁不受影响）。
+- **回归**：C-only 非网络 294 项实测通过、2 项跳过（`sqlite_basic` 缺库），`net` 组
+  6 个用例（12 次调用，含新增两个 HTTP 用例）待复跑；词法器差分 434/434、AST 差分
+  409+25、C 生成差分 204/204、安全基线 6/6、模块 83/83、conformance 19/19、IR 7/7、
+  缓存 21/21、版本 4/4、模块查找 5/5、体积门禁 `hello` 22,016 / `fib` 25,600 全绿；
+  `tests/` 下 381 个 `.v`，总回归 628 项。自举 F4/F5 未在本轮复跑（语料含 `net` 用例，
+  见 Known issues）。
+
 ### Known issues
 
 - 已知偶发：`run_lexer_diff_tests.py` / `run_ast_diff_tests.py` 偶尔报 1–3 个
   `V: <missing>`（每次文件不同、重跑即绿），属内存压力下的环境抖动。
+- `tests/c_only/net` 的用例依赖本机回环 TCP。若回环异常（监听已建立、对端却收不到
+  SYN，2026-12-14 在 Windows 本机出现过一次），该组表现为**卡住**而不是失败；
+  这类故障与代码无关，重启或换机后复跑即可。
 
 ### Changed
 

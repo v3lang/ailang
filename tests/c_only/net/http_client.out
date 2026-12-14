@@ -1,0 +1,11 @@
+r1 200 OK ok=true
+r1 ctype=application/json demo=yes
+r1 body={"n":1,"ok":true} len=17
+r1 cookies=2 first=a=1; Path=/
+r2 200 err=[] body=hello chunked world len=19
+r3 200 body=until-close
+r4 404 Not Found ok=false reached=true body=nope
+r5 201 body=reqline=POST /submit HTTP/1.1 reqbody=hello=world
+r6 status=0 err=https is not supported yet: this client speaks plain http, no TLS
+r7 err=unsupported scheme `ftp`: only http
+r8 err=invalid url: expected http://host[:port][/path]

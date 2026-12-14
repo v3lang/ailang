@@ -196,10 +196,15 @@ pub fn system_cmd(cmd string) int {
 
 // build_cmd 拼 C 编译器命令行；Unix 下补 -lm（`fn C.sqrt` 之类落在 libm）
 // 与 -lpthread（vlib/sync、vlib/thread 在 POSIX 上用 pthread）。
+// Windows 下补 -lws2_32，与 `vcc.py` 保持一致：`vlib/net` 走 winsock，
+// 不链这个导入库会报 `_WSAStartup@16` 未定义；没有 socket 调用的程序
+// 不会留下导入项，因此体积门禁不受影响。
 pub fn build_cmd(cc string, c_path string, out string) string {
 	mut cmd := quote(cc) + ' -o ' + quote(out) + ' ' + quote(c_path)
 	if !looks_windows() {
 		cmd = cmd + ' -lm -lpthread'
+	} else {
+		cmd = cmd + ' -lws2_32'
 	}
 	return cmd
 }
