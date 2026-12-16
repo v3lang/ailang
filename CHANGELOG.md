@@ -52,6 +52,22 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   - 诊断文案集中在 `vlib/tmpl/messages.v`。
   - 用例 `tests/c_only/stdlib/tmpl_render.v`（22 行输出固化在同名 `.out`，覆盖转义/分支/循环/下标/include/布局/7 条错误路径/500×20 次渲染）。
 
+- **`static` 静态资源（P5 第三项，2026-12-16）**：挂在 `veb` 上的静态文件处理器。
+
+  - `new_site(root, prefix)` + `set_cache(max_age, immutable)` + `set_index(name)` + `handler(site)`；
+    挂在 `<prefix>/*rest` 上从 `:rest` 取路径，挂在别的路径上按前缀裁剪 `c.path`。
+  - 强 `ETag` = 文件内容 SHA-256 前 16 个十六进制位；`If-None-Match` 命中（支持 `*`、逗号多值、
+    `W/` 弱标签）回 `304`，带 `ETag` 与 `Cache-Control`、无正文。
+  - `Cache-Control`：`max_age<=0` → `no-cache`，否则 `public, max-age=N`（`immutable` 可选）。
+  - `Content-Type` 按扩展名（html/css/js/mjs/json/svg/txt/xml/map），其余 `application/octet-stream`。
+  - 路径守卫：`..` 一律 404（不做“规范化后仍在根里”的宽容），含 `:` 的段也拒绝；
+    目录只探首页，不发列表；非 `GET`/`HEAD` 回 405 + `Allow`。
+  - **二进制正文显式失败**：正文是 NUL 结尾的 `char *`，`body.len != os.file_size` 就回 500
+    （`static: ... is binary`），不发半截文件；因此没有 gzip、没有 Range。
+  - 诊断文案集中在 `vlib/static/messages.v`。
+  - 用例 `tests/c_only/stdlib/static_files.v`（23 行输出固化在同名 `.out`：路径守卫 5 例、类型表、
+    三条缓存头、5 条 `If-None-Match` 规则、304、ETag 变化、405、索引页、清理）。
+
 ### Fixed
 
 - **编译器：函数类型作为一等值时的四处缺口**（`veb` 用例暴露的，Python 与 selfhost 两侧对齐）：
@@ -66,6 +82,12 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 - **selfhost AST dump 的方法排序**：key 用 `owner + '|' + name` 时，`add` 与 `add_with` 的
   排序与 Python 的 `sorted((owner, name))` 元组序不一致（`'|'` > `'_'`），把分隔符换成 `'\t'`
   后 434 个语料文件 AST 全等。
+
+- **selfhost：lambda 函数体里的类型没被模块限定**（`static` 用例暴露）：`selfhost/vmodules/modules.v`
+  的 `lambda` 分支只限定形参与返回类型，函数体原样透传，于是 `fn () http.Response { mut r := http.Response{} }`
+  里的 `http.Response{}` 停在裸名字上，codegen 找不到结构体（结构体表里是 `net.http.Response`），
+  报 `codegen: unsupported unknown struct http.Response`；Python 侧 `modules.py` 一直是 `self.expr(node[4])`，
+  所以只有自举件失败。修法：lambda 分支里的函数体也走 `r.ex(node.kids[3])`。
 
 ### Changed
 

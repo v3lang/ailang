@@ -1,0 +1,23 @@
+resolve_root ok=true path=.scratch/static_fixture/index.html
+resolve_dot ok=true path=.scratch/static_fixture/sub/page.htm
+resolve_up ok=false
+resolve_deep_up ok=false
+resolve_drive ok=false
+resolve_dir path=.scratch/static_fixture/sub
+types=text/html; charset=utf-8|text/css; charset=utf-8|text/javascript; charset=utf-8|application/json; charset=utf-8|image/svg+xml|application/octet-stream
+cc0=no-cache
+cc600=public, max-age=600
+cc600i=public, max-age=600, immutable
+inm_exact=true weak=true list=true star=true none=false
+css status=200 type=text/css; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=16
+json status=200 type=application/json; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=11
+htm status=200 type=text/html; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=10
+missing status=404 type=text/plain; charset=utf-8 cc=- etag=no len=17
+traversal status=404 type=text/plain; charset=utf-8 cc=- etag=no len=17
+unknown_ext status=200 type=text/plain; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=5
+304 status=304 type=- cc=public, max-age=600, immutable etag=yes len=0
+etag_miss status=200 type=text/css; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=16
+changed etag_differs=true status=200
+post status=405 type=text/plain; charset=utf-8 cc=- etag=no len=22
+index status=200 type=text/html; charset=utf-8 cc=public, max-age=600, immutable etag=yes len=13
+cleaned=true

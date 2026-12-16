@@ -62,6 +62,7 @@
 | 内建 `panic(msg)`（打印消息与所在函数、`VLANG_PANIC_TRACE=1` 时打三帧原始返回地址、退出码 2；位置只到函数名不到行号） | 否 | 是 | 否 | 否 | `c-only` |
 | 路由框架 `vlib/veb`（`Handler = fn (Ctx) http.Response`、`Middleware = fn (Handler) Handler`、`:name`/`*rest`、App 级与路由级中间件按注册逆序包裹、`group`/`ungroup` 单层前缀、404/405 可替换、`HEAD` 回落 `GET`、`OPTIONS` 204 + `Allow` 自动补全；`dispatch` 是纯函数，可脱网单测） | 否 | 是 | 否 | 否 | `c-only` |
 | 模板引擎 `vlib/tmpl`（`@name`/`@{path}`/`@raw`/`@@`、`@if`+`@else if`/`@else`、`@for x in path`、`@include`（深度 16）、`@content` 布局；数据是 `json.Value`，`parse` 一次渲染多次；入口为自由函数，缺键渲染空串；HTML 转义 `& < > " '`） | 否 | 是 | 否 | 否 | `c-only` |
+| 静态资源 `vlib/static`（`new_site`/`set_cache`/`set_index`/`handler`；强 `ETag`=文件 sha256 前 16 位、`If-None-Match`→304、`Cache-Control`（`no-cache` 或 `public, max-age=N[, immutable]`）、按扩展名给 `Content-Type`、`..` 与含 `:` 路径段一律 404、`GET/HEAD` 之外 405；二进制正文按 `len != file_size` 显式 500，故无 gzip/Range） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。

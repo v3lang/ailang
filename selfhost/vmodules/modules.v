@@ -796,13 +796,15 @@ fn (mut r Resolver) ex(node vparse.Node) vparse.Node {
 	}
 	// lambda 的形参类型与返回类型同样要限定：`fn () http.Response { ... }`
 	// 里的 `http.Response` 若不加模块前缀，会被判成 "cannot return ..."。
+	// 函数体也必须递归限定，否则体内的 `http.Response{}` 会停在裸名字上，
+	// 到 codegen 报 `unknown struct http.Response`（结构体表里是 `net.http.Response`）。
 	if tag == 'lambda' {
 		mut ptypes := []vparse.Node{}
 		for k in node.kids[1].kids {
 			ptypes << vparse.n1(k.tag, vparse.nl('lit', r.type_name(k.kids[0].text)))
 		}
 		return vparse.nk('lambda', [node.kids[0], vparse.nk('list', ptypes),
-			vparse.nl('lit', r.type_name(node.kids[2].text)), node.kids[3], node.kids[4], node.kids[5]])
+			vparse.nl('lit', r.type_name(node.kids[2].text)), r.ex(node.kids[3]), node.kids[4], node.kids[5]])
 	}
 	return r.ex_list(node)
 }

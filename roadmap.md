@@ -889,7 +889,12 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       （`vlib/tmpl`：数据是 `json.Value` 不用反射，`@include` 渲染期查 `Set`（深度 16），
       缺键渲染空串；入口全为自由函数——方法不支持多返回值；
       用例 `tests/c_only/stdlib/tmpl_render.v`）
-- [ ] 静态资源：ETag、gzip、缓存头
+- [~] 静态资源：ETag、gzip、缓存头
+      已完成（`vlib/static`）：强 ETag（文件 sha256 前 16 位）、`If-None-Match`→304、
+      `Cache-Control`、按扩展名给类型、`..`/含 `:` 段一律 404、405 + `Allow`；
+      二进制正文按 `len != file_size` 显式 500。用例 `tests/c_only/stdlib/static_files.v`。
+      **gzip 未做**：响应正文是 NUL 结尾的 `char *`（`strlen` 定长），deflate 输出含 `\x00`
+      会被截断（实测 4 字节 `A\0BC` 读成 1 字节）；要等运行时能搬二进制，再回来做 gzip + Range。
 - [ ] 运维：健康检查、graceful shutdown、超时、限流
 - [ ] SQLite 驱动 + ORM：结构体映射、CRUD、事务、迁移、连接池
 - [ ] 认证/会话：Cookie session、密码哈希、CSRF、CORS、安全头

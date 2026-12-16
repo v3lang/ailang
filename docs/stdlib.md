@@ -73,6 +73,7 @@ python vlib/compiler/vcc.py examples/basics/hello.v -o bin/hello --cc tcc
 | `net.http` | HTTP/1.1 服务端 | `net` | `tests/c_only/stdlib/http_server.v` |
 | `veb` | 路由框架：`:name`/`*rest`、中间件、分组、404/405 | `net.http` | `tests/c_only/stdlib/veb_routes.v` |
 | `tmpl` | 模板引擎：`@if`/`@for`/`@include`/`@content`、HTML 转义 | `json` | `tests/c_only/stdlib/tmpl_render.v` |
+| `static` | 静态资源：ETag/304、Cache-Control、Content-Type、路径守卫 | `veb`、`os` | `tests/c_only/stdlib/static_files.v` |
 | `time` | 墙钟、单调钟、睡眠 | 运行时 | `tests/c_only/net/time_and_dns.v` |
 | `thread` | 起线程、join、线程 id | pthread / Win32 | `tests/c_only/threads/thread_spawn.v` |
 | `sync` | `Mutex`/`Cond`/`WaitGroup`/`Counter`/`Chan` | pthread / Win32 | `tests/c_only/threads/*` |
@@ -625,15 +626,61 @@ fn main() {
 - 顶层 `}` 当普通文本，方便模板里内联 CSS/JS；错配的 `}` 只能在块内被发现。
 - 没有函数调用、算术、属性过滤、模板继承链（布局只有一层 `@content`）。
 
-## 21. 已知缺口（别在这儿找）
+## 21. `static` 静态资源
+
+挂在 `veb` 上的静态文件处理器：URL → 磁盘路径，给出 `Content-Type`、强 `ETag`
+（文件内容 SHA-256 前 16 个十六进制位）、`Cache-Control`，并支持 `If-None-Match`
+条件请求回 `304`。
+
+```v
+import static
+import veb
+
+fn main() {
+	mut site := static.new_site('./public', '/static')
+	site.set_cache(3600, true) // max-age=3600, immutable（文件名带指纹时用）
+	mut app := veb.new_app()
+	app.get('/static/*rest', static.handler(site))
+	app.get('/static', static.handler(site)) // 根路径给 index.html
+	veb.run(app, '0.0.0.0', 8080)
+}
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `new_site(root, prefix) Site` | `root` 是磁盘目录，`prefix` 是 URL 前缀（都会去掉尾斜杠、前缀补前导斜杠） |
+| `(mut s Site) set_cache(max_age, immutable)` | `max_age<=0` → `no-cache`；否则 `public, max-age=N[, immutable]` |
+| `(mut s Site) set_index(name)` | 目录首页文件名，默认 `index.html` |
+| `handler(site) veb.Handler` | `GET`/`HEAD` 用；挂在 `<prefix>/*rest` 上从 `:rest` 取路径，否则按前缀裁剪 `c.path` |
+| `resolve(root, url_path, index) (string, bool)` | URL → 磁盘路径；`..` 一律拒绝 |
+| `clean_rel(url_path) (string, bool)` | 归一斜杠、丢空段与 `.`、拒绝 `..` 与含 `:` 的段 |
+| `etag_for(path)` | `"` + sha256 前 16 位 + `"`；读不到给空串 |
+| `matches_etag(if_none_match, tag)` | 支持 `*`、逗号多值、`W/` 弱标签 |
+| `cache_control(max_age, immutable)` / `content_type(path)` | 缓存头 / 按扩展名给类型 |
+
+行为与坑位：
+
+- 命中 `If-None-Match` 时回 `304`，带 `ETag` 与 `Cache-Control`，**不含正文**。
+- `..` 不做“规范化后仍在根里”的宽容处理，直接 404；`a\b` 与 `a:b` 也拒绝
+  （Windows 上 `a:b` 是另一条数据流）。
+- 目录不发列表，只探测首页文件；没有首页就 404。
+- 非 `GET`/`HEAD` 回 `405` 并带 `Allow: GET, HEAD`。
+- **二进制文件显式失败**：正文是 NUL 结尾的 `char *`，读进来的长度和
+  `os.file_size` 不一致就回 500（`static: ... is binary`），不给客户端发半截文件。
+  实测：4 字节的 `A\0BC` 读出来 `len=1`。
+- 因此**没有 gzip、没有 Range**：deflate 输出必然含 `\x00`，现在发不出去。
+  这一项要等运行时能搬二进制（见第 22 节）。
+
+## 22. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |
 | 位运算 `& \| ^ ~ << >>` | 密码学、压缩、哈希只能落在 C 侧 | 语言级缺口，`roadmap.md` P4 单列 |
 | TLS | 没有 HTTPS 客户端/服务端 | 需要绑 mbedTLS/OpenSSL |
 | `json2` 结构体映射 | 只能用手搭 `Value` 树 | 缺 comptime 字段迭代 |
-| gzip / deflate | HTTP 压缩不支持 | 依赖位运算 |
-| 结构体作为公开参数/返回值 | 标准库对外只用标量、数组、`voidptr` | 共享子集限制（C 后端可，但会破坏自举一致性） |
+| gzip / deflate | 静态资源发不出压缩体 | 位运算缺口之外，正文还是 NUL 结尾的 `char *`：deflate 输出含 `\x00` 会被 `strlen` 截断 |
+| 二进制正文（图片、字体、wasm） | 只能 500 报错，不能直接下发 | `static` 里用 `len != file_size` 判断并显式失败 |
+| 结构体作为公开参数/返回值 | 对外签名尽量只用标量、数组、`voidptr`；`veb.Ctx`/`static.Site` 这类只读结构体已可用 | 历史 AOT 路径仍有限制，以 `status.md` 为准 |
 | 运行时不回收内存（无 GC） | 大量拼接/长跑进程的内存只涨不落；64 位上自举编译 `selfhost/codegen.v` 需要约 3.7 GB 峰值 | 32 位 TCC 产物能挤进 2 GB 地址空间；GC 在 `roadmap.md` 里排 P5 |
 
 以上缺口的现状与验证边界以 [status.md](status.md) 为准；路线与优先级见仓库根的 `roadmap.md`。

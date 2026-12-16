@@ -25,6 +25,7 @@
 | `maps` | `keys_sorted_str/keys_sorted_int`、`has_key/has_key_int`、`get_or/get_or_int`、`clone_str/clone_int`、`merge_str/merge_int`、`sum_int`、`equal_str`、`pairs_str/pairs_text/from_pairs`、`values_sorted_int` | 纯 V（无泛型，按值类型提供） |
 | `veb` | `new_app`、`get/post/put/patch/delete/add/add_with`、`use`、`group/ungroup`、`not_found/method_not_allowed`、`dispatch`、`Ctx`（`param/query_param/header/cookie/body` + `text/html/json/status/redirect`）、`run/serve_one` | 建在 `net.http` 上的路由层；`dispatch` 是纯函数，脱网可测 |
 | `tmpl` | `new_set`、`parse/parse_file`、`Set.add/add_file/names`、`find`、`render/render_with/render_named/render_layout`、`escape_html/value_text` | 解析一次、渲染多次；数据是 `json.Value`，入口全是自由函数（方法不支持多返回值） |
+| `static` | `new_site`、`set_cache`、`set_index`、`handler`、`resolve/clean_rel`、`etag_for`、`matches_etag`、`cache_control/content_type` | 挂到 veb 的静态资源；ETag/304/缓存头；二进制正文显式 500，无 gzip/Range |
 
 约束：
 
