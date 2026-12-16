@@ -885,7 +885,10 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       （`vlib/veb`：`Handler = fn (Ctx) http.Response`、`Middleware = fn (Handler) Handler`、
       `:name`/`*rest`、`HEAD` 回落 `GET`、`Allow` 自动补全、`dispatch` 是纯函数可脱网单测；
       用例 `tests/c_only/stdlib/veb_routes.v`。顺带修了三处编译器缺陷，见 CHANGELOG）
-- [ ] 模板：编译期解析、`@if/@for/@raw`、HTML 转义、布局/局部模板
+- [x] 模板：解析一次渲染多次、`@if/@for/@raw/@include/@content`、HTML 转义、布局/局部模板
+      （`vlib/tmpl`：数据是 `json.Value` 不用反射，`@include` 渲染期查 `Set`（深度 16），
+      缺键渲染空串；入口全为自由函数——方法不支持多返回值；
+      用例 `tests/c_only/stdlib/tmpl_render.v`）
 - [ ] 静态资源：ETag、gzip、缓存头
 - [ ] 运维：健康检查、graceful shutdown、超时、限流
 - [ ] SQLite 驱动 + ORM：结构体映射、CRUD、事务、迁移、连接池

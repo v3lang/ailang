@@ -61,6 +61,7 @@
 | 结构化日志 `vlib/log`（`Field`/`field`/`set_request_id`/`line_fields[_at]`/`json_fields_at`/`emit`/`emit_json`；字段是有序数组、值按需加引号转义、JSON 行的控制字节走 `\u00XX`、`set_timestamps(false)` 可关时间戳） | 否 | 是 | 否 | 否 | `c-only` |
 | 内建 `panic(msg)`（打印消息与所在函数、`VLANG_PANIC_TRACE=1` 时打三帧原始返回地址、退出码 2；位置只到函数名不到行号） | 否 | 是 | 否 | 否 | `c-only` |
 | 路由框架 `vlib/veb`（`Handler = fn (Ctx) http.Response`、`Middleware = fn (Handler) Handler`、`:name`/`*rest`、App 级与路由级中间件按注册逆序包裹、`group`/`ungroup` 单层前缀、404/405 可替换、`HEAD` 回落 `GET`、`OPTIONS` 204 + `Allow` 自动补全；`dispatch` 是纯函数，可脱网单测） | 否 | 是 | 否 | 否 | `c-only` |
+| 模板引擎 `vlib/tmpl`（`@name`/`@{path}`/`@raw`/`@@`、`@if`+`@else if`/`@else`、`@for x in path`、`@include`（深度 16）、`@content` 布局；数据是 `json.Value`，`parse` 一次渲染多次；入口为自由函数，缺键渲染空串；HTML 转义 `& < > " '`） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。

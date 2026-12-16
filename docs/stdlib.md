@@ -72,6 +72,7 @@ python vlib/compiler/vcc.py examples/basics/hello.v -o bin/hello --cc tcc
 | `net` | TCP、UDP、DNS、HTTP 客户端 | winsock / BSD socket | `tests/c_only/net/*` |
 | `net.http` | HTTP/1.1 服务端 | `net` | `tests/c_only/stdlib/http_server.v` |
 | `veb` | 路由框架：`:name`/`*rest`、中间件、分组、404/405 | `net.http` | `tests/c_only/stdlib/veb_routes.v` |
+| `tmpl` | 模板引擎：`@if`/`@for`/`@include`/`@content`、HTML 转义 | `json` | `tests/c_only/stdlib/tmpl_render.v` |
 | `time` | 墙钟、单调钟、睡眠 | 运行时 | `tests/c_only/net/time_and_dns.v` |
 | `thread` | 起线程、join、线程 id | pthread / Win32 | `tests/c_only/threads/thread_spawn.v` |
 | `sync` | `Mutex`/`Cond`/`WaitGroup`/`Counter`/`Chan` | pthread / Win32 | `tests/c_only/threads/*` |
@@ -560,7 +561,71 @@ fn main() {
   写 `veb.Handler` 会报 `` `veb.Handler` is not callable`（sem 只认本模块的函数类型别名）。
 - 函数类型**不能带 `mut`**：`fn (mut Ctx) bool` 这种注解在 codegen 里解析不了。
 
-## 20. 已知缺口（别在这儿找）
+## 20. `tmpl` 模板引擎
+
+**解析一次、渲染多次**的极小 HTML 模板。数据是一棵 `json.Value`
+（`json.parse` 直接喂进来），所以不用反射、不用给每个页面写结构体，模板也能
+在编译期之外随包发布（`Set` + `@include`）。
+
+```v
+import json
+import tmpl
+
+fn main() {
+	mut set := tmpl.new_set()
+	set.add('row', '<li>@it.t</li>')
+	set.add('list', '<ul>@for it in items {@include "row"}</ul>')
+	set.add('page', '<html><body>@content</body></html>')
+
+	data, _e := json.parse('{"items":[{"t":"one"},{"t":"two"}]}')
+	body, err := tmpl.render_layout(set, 'page', 'list', data)
+	if err != '' {
+		println(err)
+		return
+	}
+	println(body)
+	// <html><body><ul><li>one</li><li>two</li></ul></body></html>
+}
+```
+
+模板语法（`@` 开头，`@@` 输出一个字面量 `@`）：
+
+| 写法 | 含义 |
+| --- | --- |
+| `@name` / `@{a.b.0}` | 取路径值，**HTML 转义**后输出（`& < > " '` 五个字符） |
+| `@raw name` / `@raw{a.b}` | 取路径值，原样输出（只对可信内容用） |
+| `@if 条件 { ... } @else if 条件 { ... } @else { ... }` | 条件分支；`@else if` 可以省掉空格写成 `@else{...}` |
+| `@for it in items { ... }` | 数组逐项，`items` 可以是根路径或循环变量下的路径 |
+| `@include "name"` | 插入注册表里另一个模板，渲染期解析，深度上限 16 层 |
+| `@content` | 布局占位，由 `render_layout` 用正文填充 |
+
+条件只支持四种：`path`、`!path`、`path == "字面量"`、`path != "字面量"`
+（比较前把左侧转成文本，所以 `@if n == "0"` 对数字 `0` 成立）。
+真假遵循 JSON 语义：`false`／`0`／空串／空数组／空对象／`null` 为假。
+
+| 签名 | 说明 |
+| --- | --- |
+| `parse(name, src) (Template, string)` | 解析模板；第二个返回值非空即错误 |
+| `parse_file(name, path)` | 读文件再解析，读不到报 `cannot read` |
+| `new_set() Set` / `(mut s Set) add(name, src)` / `add_file(name, path)` | 模板注册表，**同名覆盖** |
+| `(s Set) names() []string` / `find(s, name) (Template, bool)` | 列举 / 查找 |
+| `render(t, data) (string, string)` | 渲染单个模板 |
+| `render_with(t, set, data)` | 带注册表渲染（模板里有 `@include` 时必须用这个） |
+| `render_named(set, name, data)` | 按名字渲染 |
+| `render_layout(set, layout, name, data)` | 先渲染正文，再填进布局的 `@content` |
+| `escape_html(s)` / `value_text(v)` | 转义 / 值转文本（`null` → 空串，数组/对象走 JSON 文本） |
+
+坑位：
+
+- **缺键不报错**，渲染成空串（`@nope.deeper` → `''`），方便模板先写后填数据。
+- 一切入口都是**自由函数**，因为本子集的**方法不支持多返回值**
+  （渲染要同时给出结果与错误）。同理，`return f()` 也不能直接转发多返回值，要先解构。
+- `@include` 在**渲染期**解析，所以模板可以在运行时从磁盘/数据库装进 `Set`；
+  但名字写错不会在 `parse` 阶段发现，要到渲染才报 `no template named`。
+- 顶层 `}` 当普通文本，方便模板里内联 CSS/JS；错配的 `}` 只能在块内被发现。
+- 没有函数调用、算术、属性过滤、模板继承链（布局只有一层 `@content`）。
+
+## 21. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

@@ -37,6 +37,21 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   - 诊断文案集中在 `vlib/veb/messages.v`，代码里只引用常量。
   - 用例 `tests/c_only/stdlib/veb_routes.v`（29 行输出固化在同名 `.out`，覆盖 404/405/OPTIONS/分组/中间件顺序）。
 
+- **`tmpl` 模板引擎（P5 第二项，2026-12-16）**：`vlib/tmpl` 是"解析一次、渲染多次"的
+  极小 HTML 模板。数据是 `json.Value`（`json.parse` 直接喂），所以不用反射、也不用给
+  每个页面写结构体；模板能随包发布，`@include` 在**渲染期**按名字查注册表。
+
+  - 语法：`@name` / `@{a.b.0}`（HTML 转义）、`@raw name` / `@raw{...}`（原样）、`@@`（字面量 `@`）、
+    `@if 条件 { } @else if { } @else { }`、`@for it in items { }`、`@include "name"`（深度 16）、
+    `@content`（布局占位）。
+  - 条件只有四种：`path`、`!path`、`path == "字面量"`、`path != "字面量"`；真假按 JSON 语义
+    （`false`/`0`/空串/空数组/空对象/`null` 为假）。
+  - 缺键渲染成空串而不报错；顶层 `}` 当普通文本（方便内联 CSS/JS）。
+  - 入口全是**自由函数**（`render`/`render_with`/`render_named`/`render_layout` 都要同时返回结果与错误，
+   而本子集的方法不支持多返回值），`parse` 的错误走第二个返回值。
+  - 诊断文案集中在 `vlib/tmpl/messages.v`。
+  - 用例 `tests/c_only/stdlib/tmpl_render.v`（22 行输出固化在同名 `.out`，覆盖转义/分支/循环/下标/include/布局/7 条错误路径/500×20 次渲染）。
+
 ### Fixed
 
 - **编译器：函数类型作为一等值时的四处缺口**（`veb` 用例暴露的，Python 与 selfhost 两侧对齐）：
