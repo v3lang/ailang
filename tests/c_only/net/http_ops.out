@@ -1,0 +1,12 @@
+bind_ok=true
+timeout=300
+healthz 200 body=ok cc=no-store
+readyz 200 body=ready
+busy 503 body=not ready
+deny 429 retry=2 body=too many requests
+peer_has_colon=true peer_from_client=true
+slow_connected=true
+slow_len=0 slow_closed_after_timeout=true
+after_timeout 200 body=ok
+stopped=true
+after_stop_connect_ok=false err=[cannot connect socket]

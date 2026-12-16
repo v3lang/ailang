@@ -2301,6 +2301,22 @@ static long long v_net_tcp_accept(long long ls) {
     return (long long)s;
 }
 
+static char *v_net_tcp_peer(long long h) {
+    VNetAddr a;
+    VNetSockLen len;
+    char tmp[96];
+    const unsigned char *b;
+    if (h <= 0) return v_strdup("");
+    memset(&a, 0, sizeof(a));
+    len = (VNetSockLen)sizeof(a);
+    if (getpeername((VNetSocket)h, (struct sockaddr *)&a, &len) != 0) return v_strdup("");
+    b = (const unsigned char *)&a.addr;
+    sprintf(tmp, "%u.%u.%u.%u:%u", (unsigned int)b[0], (unsigned int)b[1],
+            (unsigned int)b[2], (unsigned int)b[3],
+            (unsigned int)(((a.port & 0xFF) << 8) | ((a.port >> 8) & 0xFF)));
+    return v_strdup(tmp);
+}
+
 static long long v_net_tcp_connect(const char *host, long long port) {
     VNetAddr a;
     VNetSocket s;

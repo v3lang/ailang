@@ -895,7 +895,13 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       二进制正文按 `len != file_size` 显式 500。用例 `tests/c_only/stdlib/static_files.v`。
       **gzip 未做**：响应正文是 NUL 结尾的 `char *`（`strlen` 定长），deflate 输出含 `\x00`
       会被截断（实测 4 字节 `A\0BC` 读成 1 字节）；要等运行时能搬二进制，再回来做 gzip + Range。
-- [ ] 运维：健康检查、graceful shutdown、超时、限流
+- [x] 运维：健康检查、graceful shutdown、超时、限流
+      （`vlib/ops`：`health()`/`ready(ok)` 探针、`allow()` 纯函数令牌桶 + `client_key` 分桶 +
+      `too_many` 429/`Retry-After`、`uptime_text`；`net.http.Server.set_timeout/timeout_ms/stopped`、
+      `stop()` 可写、`Request.peer`（`getpeername`）、`veb.serve_app(app,host,port,timeout_ms)`；
+      `run` 的 accept 失败由 `continue` 改 `break`，不再满 CPU 空转。
+      限流状态由调用方保存——闭包按值捕获、模块内无可变全局；handler 级抢占式超时做不到，
+      超时只在 socket 层。用例 `tests/c_only/stdlib/ops_health.v` + `tests/c_only/net/http_ops.v`）
 - [ ] SQLite 驱动 + ORM：结构体映射、CRUD、事务、迁移、连接池
 - [ ] 认证/会话：Cookie session、密码哈希、CSRF、CORS、安全头
 - [ ] 后台任务：`spawn` + `chan` 工作池、重试、优雅停止

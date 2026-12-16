@@ -1,0 +1,18 @@
+health status=200 body=[ok] cc=no-store retry=
+ready status=200 body=[ready] cc=no-store retry=
+busy status=503 body=[not ready] cc=no-store retry=
+key_empty=[-]
+key_peer=[192.168.1.5]
+key_xff=[10.0.0.7] ipv6ish=[-]
+first tokens=2 last=1000 ok=true
+burst allowed=2 denied=1 tokens=0
+after_1s ok=true tokens=0
+after_1s_again ok=false tokens=0
+full_again ok=true tokens=2
+edge_capacity tokens=0
+retry_empty=1 retry_now=1 retry_have=0
+429 status=429 body=[too many requests] cc=no-store retry=2
+uptime=0s|45s|1h1m1s|1d1h1m1s
+srv_default timeout=0 stopped=false
+srv_set timeout=2500
+peer_default=[]

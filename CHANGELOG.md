@@ -68,7 +68,32 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   - 用例 `tests/c_only/stdlib/static_files.v`（23 行输出固化在同名 `.out`：路径守卫 5 例、类型表、
     三条缓存头、5 条 `If-None-Match` 规则、304、ETag 变化、405、索引页、清理）。
 
+- **`ops` 运维面（P5 第四项，2026-12-16）**：健康检查、限流、读超时与优雅停止。
+  `vlib/ops` 只放能脱网测的纯函数，socket 那一半留在 `net.http.Server`，`veb.serve_app()` 把两者接起来。
+
+  - 探针：`health()` 固定 200 `ok`、`ready(ok)` 传 `false` 时 503 `not ready`，都带 `Cache-Control: no-store`。
+  - 限流：`allow(tokens, last_ms, now_ms, capacity, refill_ms) (int, i64, bool)` 是**纯函数**令牌桶
+    （进上次的计数与时钟，出新的计数与是否放行），状态由调用方自己存——本子集的闭包按值捕获、
+    模块内没有可变全局，做不成自带状态的中间件；`client_key(req)` 给分桶键
+    （`Request.peer` 去端口 → `X-Forwarded-For` 首段 → `-`），`too_many(sec)` 回 429 + `Retry-After`。
+  - 超时：`Server.set_timeout(ms)` 给每条连接设读超时，慢客户端读超时即关连接。
+  - 优雅停止：`stop()` 关监听 → `run` 的 accept 失败即退出，串行服务端里当前请求会跑完；
+    handler 级抢占式取消做不到（单线程、无取消机制），不假装有。
+  - `Request.peer`（C 侧新增 `v_net_tcp_peer`，走 `getpeername`，拿不到给空串）；
+    `veb.serve_app(app, host, port, timeout_ms)` 绑定并设超时后把 `Server` 交回调用方。
+  - 诊断文案集中在 `vlib/ops/messages.v`。
+  - 用例：`tests/c_only/stdlib/ops_health.v`（18 行，脱网：探针、分桶键、令牌桶 7 步、429、uptime、Server 字段）
+    与 `tests/c_only/net/http_ops.v`（12 行，真 socket：探针、429、`peer` 前缀、慢客户端超时后读到空、
+    超时后服务端仍服务、`stop()` 后连不上）。
+
 ### Fixed
+
+- **`net.http.Server.run` 的 accept 失败不再空转（P5 第四项）**：原来是
+  `if !c.ok() { continue }`，`stop()` 关掉监听 socket 后 accept 会一直失败，
+  循环退化成满 CPU 空转。改成 `break`，退出条件只剩“监听关了”或“反复失败”。
+  同时 `stop()` 改为 `mut` 方法并置 `stopped` 标志，循环每轮开头检查。
+- **`vlib/ops` 里的形参不可变**：本子集的形参不能赋值（`capacity = 3` 会报
+  `cannot assign to immutable`），需要夹取/递增的入参先过一层 `mut` 局部变量。
 
 - **编译器：函数类型作为一等值时的四处缺口**（`veb` 用例暴露的，Python 与 selfhost 两侧对齐）：
 

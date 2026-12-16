@@ -669,9 +669,68 @@ fn main() {
   `os.file_size` 不一致就回 500（`static: ... is binary`），不给客户端发半截文件。
   实测：4 字节的 `A\0BC` 读出来 `len=1`。
 - 因此**没有 gzip、没有 Range**：deflate 输出必然含 `\x00`，现在发不出去。
-  这一项要等运行时能搬二进制（见第 22 节）。
+  这一项要等运行时能搬二进制（见第 23 节）。
 
-## 22. 已知缺口（别在这儿找）
+## 22. `ops` 运维面（健康检查、限流、超时、优雅停止）
+
+服务上线要的四件事：探针、限流、读超时、优雅停止。`ops` 只放**能脱网测**的纯函数；
+socket 那一半在 `net.http.Server` 上，`veb.serve_app()` 负责把两者接起来。
+
+```v
+import net.http
+import ops
+import thread
+import veb
+
+fn main() {
+	mut app := veb.new_app()
+	app.get('/healthz', ops.health())       // 200 “ok”，no-store
+	app.get('/readyz', ops.ready(true))     // 就绪 200；传 false 时 503
+	app.get('/deny', fn (c veb.Ctx) http.Response {
+		return ops.too_many(2)              // 429 + Retry-After
+	})
+
+	mut srv := veb.serve_app(app, '0.0.0.0', 8080, 5000) // 每条连接 5s 读超时
+	w := thread.spawn(fn [srv, app] () {
+		mut h := veb.AppHandler{}
+		h.app = app
+		srv.run(h)
+	})
+	// …收信号后：
+	srv.stop()
+	w.join()
+}
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `health() veb.Handler` | liveness：固定 200、正文 `ok`、`Cache-Control: no-store` |
+| `ready(ok bool) veb.Handler` | readiness：`true` → 200 `ready`；`false` → 503 `not ready` |
+| `client_key(req) string` | 限流分桶键：`Request.peer` 去掉端口；空时取 `X-Forwarded-For` 首段；再空给 `-` |
+| `allow(tokens, last_ms, now_ms, capacity, refill_ms) (int, i64, bool)` | 令牌桶纯函数：进上次的 `(tokens, last_ms)`，出新的与是否放行 |
+| `retry_after_sec(tokens, last_ms, now_ms, refill_ms) int` | 还要等几秒才有一个令牌（向上取整，最小 1） |
+| `too_many(sec int) http.Response` | 429，带 `Retry-After` 与 `Cache-Control: no-store` |
+| `uptime_text(ms) string` | `90s` → `1m30s`、`3661000` → `1h1m1s` |
+| `now_ms() i64` | `time.now_ms()` 的别名 |
+
+`net.http.Server` 上新增：`set_timeout(ms)`、`timeout_ms`/`stopped` 两个字段，
+`stop()` 改成可写方法；`Request.peer`（服务端填 `ip:port`，客户端与纯解析为空串）。
+`veb.serve_app(app, host, port, timeout_ms)` 绑定并设超时后把 `Server` 交回来。
+
+行为与坑位：
+
+- **限流状态不由 `ops` 保存**：本子集的闭包按值捕获、模块内没有可变全局，
+  所以 `allow` 是纯函数，计数由调用方存（`map[string][2]i64` 或自己的结构体）。
+- **优雅停止靠串行 accept**：`stop()` 关监听 socket，`run` 的 accept 失败即退出，
+  当前这条请求会跑完；下一条连接不再被接受。
+- **`run` 的 accept 失败必须 `break`**：监听关掉后 accept 永远失败，原来的
+  `continue` 会退化成满 CPU 空转（已修）。
+- **超时只在 socket 层**：慢客户端读超时后连接被关闭；本子集没有抢占式取消，
+   handler 执行到一半无法中断，不要假装有请求级 deadline。
+- `Request.peer` 走 `getpeername`（C 侧 `v_net_tcp_peer`），拿不到给空串；
+  纯解析出来的 `Request` 永远是空串。
+
+## 23. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

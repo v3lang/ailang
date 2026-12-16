@@ -467,8 +467,9 @@ pub fn (h AppHandler) handle(req http.Request) http.Response {
 }
 
 // 死循环服务。单连接出错不退出（沿用 net.http 的行为）。
+// 要读超时或优雅停止，用 `serve_app()` 自己拿 `http.Server` 管，见 `vlib/ops`。
 pub fn run(app App, host string, port int) {
-	s := http.serve(host, port)
+	s := serve_app(app, host, port, 0)
 	if !s.ok() {
 		println(fill2(msg_bind, 'host', host, 'port', '${port}'))
 		return
@@ -476,6 +477,20 @@ pub fn run(app App, host string, port int) {
 	mut a := AppHandler{}
 	a.app = app
 	s.run(a)
+}
+
+// serve_app 起一个可运维的服务：`timeout_ms > 0` 时给每条连接设读超时。
+// 绑定失败不打印，由调用方查 `ok()`；拿到 Server 后自己 `run_handler`，
+// 就能另起线程调 `stop()` 优雅停止（串行服务端，当前请求会跑完）。
+pub fn serve_app(app App, host string, port int, timeout_ms int) http.Server {
+	mut s := http.serve(host, port)
+	if !s.ok() {
+		return s
+	}
+	if timeout_ms > 0 {
+		s.set_timeout(timeout_ms)
+	}
+	return s
 }
 
 // 只处理一个连接：给测试用，避免 `run` 卡住。

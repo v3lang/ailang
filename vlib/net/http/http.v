@@ -37,6 +37,8 @@ pub mut:
 	headers     []Header
 	body        string
 	timeout_ms  int
+	// 服务端侧：对端地址 `ip:port`（`TcpConn.peer()`）。客户端与纯解析里是空串。
+	peer        string
 }
 
 pub struct Response {

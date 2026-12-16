@@ -18,6 +18,7 @@ fn C.v_net_init() i64
 fn C.v_net_resolve(host string) string
 fn C.v_net_tcp_listen(host string, port i64, backlog i64) i64
 fn C.v_net_tcp_accept(ls i64) i64
+fn C.v_net_tcp_peer(h i64) string
 fn C.v_net_tcp_connect(host string, port i64) i64
 fn C.v_net_send(h i64, text string) i64
 fn C.v_net_recv_line(h i64, max i64) string
@@ -117,6 +118,11 @@ pub fn (c TcpConn) read_upto(max int) string {
 // set_timeout bounds subsequent blocking reads, in milliseconds.
 pub fn (c TcpConn) set_timeout(ms int) bool {
 	return C.v_net_timeout(c.h, i64(ms)) > 0
+}
+
+// peer returns the remote address as `ip:port`, or '' when unavailable.
+pub fn (c TcpConn) peer() string {
+	return C.v_net_tcp_peer(c.h)
 }
 
 pub fn (c TcpConn) close() {

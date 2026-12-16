@@ -22,10 +22,14 @@ pub interface Handler {
 // 一个监听中的服务端。`run(handler)` 是死循环；`serve_one(handler)` 只处理一个连接。
 pub struct Server {
 pub mut:
-	host     string
-	port     int
-	listener net.TcpListener
-	err      string
+	host       string
+	port       int
+	listener   net.TcpListener
+	err        string
+	// timeout_ms > 0 时给每个已接受连接的读操作设超时（慢客户端不会一直占着）。
+	timeout_ms int
+	// 已经请求停止（`stop()` 置位）。`run` 在下一轮 accept 前检查它。
+	stopped    bool
 }
 
 // 绑定并监听。失败时 `err` 非空，`ok()` 为 false。
@@ -44,7 +48,12 @@ pub fn (s Server) ok() bool {
 	return s.err == ''
 }
 
-// 接受一个连接、处理、关闭，返回是否成功处理了一个连接。
+// set_timeout 设每个连接的读超时；0 表示不设（阻塞等对端）。
+pub fn (mut s Server) set_timeout(ms int) {
+	s.timeout_ms = ms
+}
+
+// accept 一个连接、处理、关闭，返回是否成功处理了一个连接。
 pub fn (s Server) serve_one(handler Handler) bool {
 	if !s.ok() {
 		return false
@@ -53,22 +62,37 @@ pub fn (s Server) serve_one(handler Handler) bool {
 	if !c.ok() {
 		return false
 	}
+	if s.timeout_ms > 0 {
+		c.set_timeout(s.timeout_ms)
+	}
 	serve_conn(c, handler)
 	return true
 }
-
-// accept 循环。单个连接出错不退出。
+// accept 循环。
+//
+// 退出条件只有两个：`stop()` 关掉监听 socket 后 accept 失败，或 accept 反复失败。
+// **不能再 `continue`**——监听关掉以后 accept 永远失败，`continue` 会变成满 CPU 空转。
+// 串行服务端（一次一个连接）里这同时就是“优雅停止”：`stop()` 之后当前请求会跑完，
+// 下一条连接不再被接受。
 pub fn (s Server) run(handler Handler) {
 	for {
+		if s.stopped {
+			break
+		}
 		c := s.listener.accept()
 		if !c.ok() {
-			continue
+			break
+		}
+		if s.timeout_ms > 0 {
+			c.set_timeout(s.timeout_ms)
 		}
 		serve_conn(c, handler)
 	}
 }
 
-pub fn (s Server) stop() {
+// stop 停止接受新连接并唤醒阻塞中的 accept。可以从事先 spawn 的线程里调用。
+pub fn (mut s Server) stop() {
+	s.stopped = true
 	s.listener.close()
 }
 
@@ -84,6 +108,7 @@ pub fn serve_conn(c net.TcpConn, handler Handler) {
 		parsed, perr := parse_request(head)
 		mut req := Request{}
 		req = parsed
+		req.peer = c.peer()
 		mut res := Response{}
 		if perr != '' {
 			res = error_response(400, perr)
