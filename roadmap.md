@@ -881,7 +881,10 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
 
 ### v0.6.0 — Web 栈与全栈 MVP（P5）
 
-- [ ] veb 类框架：路由、路径/查询参数、中间件、Context、分组、404/405
+- [x] veb 类框架：路由、路径/查询参数、中间件、Context、分组、404/405
+      （`vlib/veb`：`Handler = fn (Ctx) http.Response`、`Middleware = fn (Handler) Handler`、
+      `:name`/`*rest`、`HEAD` 回落 `GET`、`Allow` 自动补全、`dispatch` 是纯函数可脱网单测；
+      用例 `tests/c_only/stdlib/veb_routes.v`。顺带修了三处编译器缺陷，见 CHANGELOG）
 - [ ] 模板：编译期解析、`@if/@for/@raw`、HTML 转义、布局/局部模板
 - [ ] 静态资源：ETag、gzip、缓存头
 - [ ] 运维：健康检查、graceful shutdown、超时、限流

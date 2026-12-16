@@ -71,6 +71,7 @@ python vlib/compiler/vcc.py examples/basics/hello.v -o bin/hello --cc tcc
 | `crypto` | SHA-256、HMAC、随机十六进制 | 运行时（位运算在 C 侧） | `tests/c_only/stdlib/crypto_hash.v` |
 | `net` | TCP、UDP、DNS、HTTP 客户端 | winsock / BSD socket | `tests/c_only/net/*` |
 | `net.http` | HTTP/1.1 服务端 | `net` | `tests/c_only/stdlib/http_server.v` |
+| `veb` | 路由框架：`:name`/`*rest`、中间件、分组、404/405 | `net.http` | `tests/c_only/stdlib/veb_routes.v` |
 | `time` | 墙钟、单调钟、睡眠 | 运行时 | `tests/c_only/net/time_and_dns.v` |
 | `thread` | 起线程、join、线程 id | pthread / Win32 | `tests/c_only/threads/thread_spawn.v` |
 | `sync` | `Mutex`/`Cond`/`WaitGroup`/`Counter`/`Chan` | pthread / Win32 | `tests/c_only/threads/*` |
@@ -492,7 +493,74 @@ fn main() {
 
 没装 sqlite3 的机器上 `open` 失败，用例打印 `SKIP:` 自证跳过而不是报错。
 
-## 19. 已知缺口（别在这儿找）
+## 19. `veb` 路由框架
+
+在 `net.http` 上搭的一层路由：`dispatch(req Request) Response` 是**纯函数**，
+不碰 socket，所以整条路由链都能脱网单测（`tests/c_only/stdlib/veb_routes.v`）。
+
+```v
+import net.http
+import veb
+
+fn home(c veb.Ctx) http.Response {
+	return c.text('home')
+}
+
+fn hello(c veb.Ctx) http.Response {
+	return c.text('hello ' + c.param('name'))
+}
+
+fn files(c veb.Ctx) http.Response {
+	return c.text('files ' + c.param('rest'))
+}
+
+fn wrap_a(next fn (veb.Ctx) http.Response) fn (veb.Ctx) http.Response {
+	return fn [next] (c veb.Ctx) http.Response {
+		mut r := next(c)
+		r.set_header('X-A', 'a')
+		return r
+	}
+}
+
+fn main() {
+	mut app := veb.new_app()
+	app.use(wrap_a)
+	app.get('/', home)
+	app.get('/hello/:name', hello)
+	app.get('/static/*rest', files)
+	app.group('/admin')
+	app.get('/users', home)
+	app.ungroup()
+	veb.run(app, '0.0.0.0', 19430)
+}
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `type Handler = fn (Ctx) http.Response` / `type Middleware = fn (Handler) Handler` | 处理函数与中间件；**纯函数**，无 `mut` 形参 |
+| `new_app() App` | 空路由表 |
+| `(mut app) get/post/put/patch/delete(path, Handler)` | 注册路由 |
+| `(mut app) add(method, path, Handler)` / `add_with(method, path, []Middleware, Handler)` | 任意方法 / 路由级中间件 |
+| `(mut app) use(Middleware)` | App 级中间件，**后注册的在内层**（`use(a); use(b)` → `a(b(handler))`） |
+| `(mut app) group(prefix)` / `ungroup()` | 单层前缀分组（不嵌套）；重复斜杠与尾斜杠会归一 |
+| `(mut app) not_found(Handler)` / `method_not_allowed(Handler)` | 换掉默认 404 / 405 |
+| `(app) dispatch(req http.Request) http.Response` | 纯函数分发，可直接单测 |
+| `(c Ctx) param(name)` / `query_param(name)` / `header(name)` / `cookie(name)` / `body()` | 上下文读取 |
+| `(c Ctx) text/html/json/status(code, body)/redirect(location)` | 响应快捷方式 |
+| `join_path(prefix, path)` | 路径归一（根为 `/`） |
+| `run(app App, host string, port int)` / `serve_one(app App, s http.Server) bool` | 挂到 `net.http` 上 |
+
+匹配语义与坑位：
+
+- 静态段、`:name` 位置参数、`*rest` 通配尾段；`*rest` **必须**是最后一段，否则注册时 `panic`。
+- 按注册顺序先到先得，不做优先级排序，也没有正则段/可选段。
+- `HEAD` 自动回落 `GET`；命中路径但方法不符返回 405 并带 `Allow`（自动补 `HEAD`/`OPTIONS`），`OPTIONS` 直接 204。
+- `Request.query_param` 不做 `%XX` 解码（`a=1+2` 原样返回），需要解码就用 `url_decode`。
+- 用户模块里写中间件时，形参要写成**裸函数类型** `fn (veb.Ctx) http.Response`，
+  写 `veb.Handler` 会报 `` `veb.Handler` is not callable`（sem 只认本模块的函数类型别名）。
+- 函数类型**不能带 `mut`**：`fn (mut Ctx) bool` 这种注解在 codegen 里解析不了。
+
+## 20. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

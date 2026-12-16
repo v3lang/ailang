@@ -23,6 +23,7 @@
 | `flag` | `new_flagset`、`bool_flag/int_flag/string_flag`、`parse(argv)`/`parse_os_args`、`get_bool/get_int/get_string`、`is_set/args/help_requested/error`、`usage_text`、`parse_int/parse_bool` | 纯 V；不反射，按名字查表 |
 | `log` | `new_logger(prefix)`、`Logger`（`debug/info/warn/error/enabled/set_level/set_prefix/set_timestamps/set_stderr/set_utc_offset`）、`line_at/line`、`timestamp_text/timestamp_now/civil_from_days`、`level_name` | 纯 V；时间用 Hinnant civil_from_days，不依赖 localtime |
 | `maps` | `keys_sorted_str/keys_sorted_int`、`has_key/has_key_int`、`get_or/get_or_int`、`clone_str/clone_int`、`merge_str/merge_int`、`sum_int`、`equal_str`、`pairs_str/pairs_text/from_pairs`、`values_sorted_int` | 纯 V（无泛型，按值类型提供） |
+| `veb` | `new_app`、`get/post/put/patch/delete/add/add_with`、`use`、`group/ungroup`、`not_found/method_not_allowed`、`dispatch`、`Ctx`（`param/query_param/header/cookie/body` + `text/html/json/status/redirect`）、`run/serve_one` | 建在 `net.http` 上的路由层；`dispatch` 是纯函数，脱网可测 |
 
 约束：
 

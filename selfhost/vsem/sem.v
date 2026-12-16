@@ -254,10 +254,41 @@ fn (mut c Checker) unalias(t string) string {
 	return cur
 }
 
+// 与 Python 的 Checker.norm 对应：递归展开别名，函数类型与容器内部也展开，
+// 这样 `fn(Handler)Handler` 与裸 `fn(fn(Ctx)Resp)fn(Ctx)Resp` 才能判等。
+fn (mut c Checker) norm(t string) string {
+	if t == '' {
+		return t
+	}
+	first := vparse.segstr(t, 0, 1)
+	if first == '?' || first == '!' {
+		return first + c.norm(vparse.segfrom(t, 1))
+	}
+	if t.starts_with('[]') {
+		return '[]' + c.norm(vparse.segfrom(t, 2))
+	}
+	n, inner, fixed := vparse.fixed_array_parts(t)
+	if fixed {
+		return '[' + str(n) + ']' + c.norm(inner)
+	}
+	k, v, mapped := vparse.split_map_type(t)
+	if mapped {
+		return 'map[' + c.norm(k) + ']' + c.norm(v)
+	}
+	fparams, fret, isfn := vparse.fn_type_parts(t)
+	if isfn {
+		mut out := []string{}
+		for p in fparams {
+			out << c.norm(p)
+		}
+		return vparse.fn_type_text(out, c.norm(fret))
+	}
+	return c.unalias(t)
+}
+
 fn known(t string) bool {
 	return t != '' && t != 'any'
 }
-
 // `?T` / `!T` 拆成 (前缀, 基类型)；其它情况前缀为空。
 fn opt_split(t string) (string, string) {
 	if t.len > 0 && (vparse.segstr(t, 0, 1) == '?' || vparse.segstr(t, 0, 1) == '!') {
@@ -707,8 +738,8 @@ fn (mut c Checker) iface_method(iface string, mname string) []string {
 
 // 类型兼容（expr_type 未知一律放行）。
 fn (mut c Checker) compatible(expected string, actual string) bool {
-	e := c.unalias(expected)
-	a := c.unalias(actual)
+	e := c.norm(expected)
+	a := c.norm(actual)
 	if !known(e) || !known(a) {
 		return true
 	}

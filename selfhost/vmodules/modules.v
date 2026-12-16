@@ -513,6 +513,16 @@ fn (mut r Resolver) type_name(t string) string {
 		}
 		return vparse.multi_return_text(out)
 	}
+	// `fn(Ctx)http.Response`：函数类型递归到参数与返回值，否则带点的参数会被
+	// 当成模块前缀（报 "module `fn(veb` is not imported"）。
+	fn_params, fn_ret, isfn := vparse.fn_type_parts(t)
+	if isfn {
+		mut out := []string{}
+		for p in fn_params {
+			out << r.type_name(p)
+		}
+		return vparse.fn_type_text(out, r.type_name(fn_ret))
+	}
 	if t.starts_with('[]') {
 		return '[]' + r.type_name(vparse.segfrom(t, 2))
 	}
@@ -783,6 +793,16 @@ fn (mut r Resolver) ex(node vparse.Node) vparse.Node {
 	if tag == 'fixedarray' {
 		return vparse.n3('fixedarray', node.kids[0], vparse.nl('lit', r.type_name(node.kids[1].text)),
 			r.ex(node.kids[2]))
+	}
+	// lambda 的形参类型与返回类型同样要限定：`fn () http.Response { ... }`
+	// 里的 `http.Response` 若不加模块前缀，会被判成 "cannot return ..."。
+	if tag == 'lambda' {
+		mut ptypes := []vparse.Node{}
+		for k in node.kids[1].kids {
+			ptypes << vparse.n1(k.tag, vparse.nl('lit', r.type_name(k.kids[0].text)))
+		}
+		return vparse.nk('lambda', [node.kids[0], vparse.nk('list', ptypes),
+			vparse.nl('lit', r.type_name(node.kids[2].text)), node.kids[3], node.kids[4], node.kids[5]])
 	}
 	return r.ex_list(node)
 }

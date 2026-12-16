@@ -744,7 +744,7 @@ class Analyzer:
         if t[0] in "?!":
             return self._type_exists(t[1:])
         if (t in TYPE_TAGS or t in self.structs or t in self.interfaces
-                or t in self.enums or t in self.sum_types):
+                or t in self.enums or t in self.sum_types or t in self.aliases):
             return True
         if t.startswith("[]"):
             return self._type_exists(t[2:])

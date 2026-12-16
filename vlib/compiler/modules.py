@@ -593,6 +593,13 @@ class Resolver:
         multi = vc.multi_return_types(t)
         if multi is not None:
             return vc.multi_return_text([self.type_name(part) for part in multi])
+        fn_parts = vc.fn_type_parts(t)
+        if fn_parts is not None:
+            # `fn(veb.Ctx)http.Response`：函数类型要先递归到参数与返回值，
+            # 否则下游会把它当成带点的类型名，报 "module `fn(veb` is not imported"。
+            fn_params, fn_ret = fn_parts
+            return vc.fn_type_text([self.type_name(p) for p in fn_params],
+                                   self.type_name(fn_ret))
         if t.startswith("[]"):
             return "[]" + self.type_name(t[2:])
         fixed = vc.fixed_array_parts(t)
@@ -794,6 +801,21 @@ class Resolver:
             return tuple(parts)
         if kind == "typedarray":
             return ("typedarray", self.type_name(str(node[1])), self.expr(node[2]))
+        if kind == "lambda":
+            # Lambda annotations are types too: `fn [next] (c veb.Ctx) http.Response`
+            # must qualify `http.Response` before the checker compares it with the
+            # value it returns, otherwise it fails as "cannot return
+            # net.http.Response from http.Response function". `param_types` holds
+            # `(name, type)` pairs, so both slots of each pair are preserved.
+            lam_types = []
+            for item in node[2]:
+                if isinstance(item, tuple):
+                    lam_types.append((item[0], self.type_name(str(item[1]))))
+                else:
+                    lam_types.append(self.type_name(str(item)))
+            return ("lambda", node[1], lam_types,
+                    self.type_name(str(node[3])),
+                    self.expr(node[4]), node[5], node[6])
         if kind == "fixedarray":
             return ("fixedarray", node[1], self.type_name(str(node[2])),
                     self.expr(node[3]))

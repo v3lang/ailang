@@ -3305,10 +3305,10 @@ pub fn dump_program(p Parser) Node {
 	mut methods := n0('methods')
 	mut mkeys := []string{}
 	for decl in p.methods {
-		mkeys << decl.owner + '|' + decl.name
+		mkeys << decl.owner + '\t' + decl.name
 	}
 	for key in sorted_copy(mkeys) {
-		bar := key.index('|')
+		bar := key.index('\t')
 		owner := segstr(key, 0, bar)
 		mname := segfrom(key, bar + 1)
 		decl := p.methods[p.method_idx(owner, mname)]
@@ -3331,10 +3331,10 @@ pub fn dump_program(p Parser) Node {
 	mut gmethods := n0('gmethods')
 	mut gkeys := []string{}
 	for decl in p.gmethods {
-		gkeys << decl.owner + '|' + decl.name
+		gkeys << decl.owner + '\t' + decl.name
 	}
 	for key in sorted_copy(gkeys) {
-		bar := key.index('|')
+		bar := key.index('\t')
 		owner := segstr(key, 0, bar)
 		mname := segfrom(key, bar + 1)
 		decl := p.gmethods[p.gmethod_idx(owner, mname)]

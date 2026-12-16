@@ -21,6 +21,42 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
+## [Unreleased]
+
+### Added
+
+- **`veb` 路由框架（P5 第一项，2026-12-16）**：`vlib/veb` 是 `net.http` 之上的一层路由，
+  处理函数是 `fn (Ctx) http.Response`、中间件是 `fn (Handler) Handler`（用闭包包住 next），
+  `dispatch(req)` 是**纯函数**，不需要 socket 就能把整条路由链跑一遍。
+
+  - 匹配：静态段、`:name` 位置参数、`*rest` 通配尾段（`*` 必须是最后一段，否则注册时 `panic`）；
+    `HEAD` 回落 `GET`；方法不符返回 405 并带 `Allow`（自动补 `HEAD`/`OPTIONS`），`OPTIONS` 直接 204。
+  - 组装：App 级 + 路由级中间件，**后注册的在内层**（`use(a); use(b)` → `a(b(h))`）；
+    `group('/admin')`/`ungroup()` 单层前缀分组；`join_path` 归一重复斜杠与尾斜杠。
+  - 可替换的 404/405；`run(app, host, port)` / `serve_one(app, s)` 挂到 `net.http`。
+  - 诊断文案集中在 `vlib/veb/messages.v`，代码里只引用常量。
+  - 用例 `tests/c_only/stdlib/veb_routes.v`（29 行输出固化在同名 `.out`，覆盖 404/405/OPTIONS/分组/中间件顺序）。
+
+### Fixed
+
+- **编译器：函数类型作为一等值时的四处缺口**（`veb` 用例暴露的，Python 与 selfhost 两侧对齐）：
+
+  | 位置 | 症状 | 修法 |
+  | --- | --- | --- |
+  | `vlib/compiler/modules.py` `type_name()` | `fn(veb.Ctx)http.Response` 被当成带点类型名，报 ``module `fn(veb` is not imported`` | 新增 `fn_type_parts` 分支，递归限定参数与返回值 |
+  | `vlib/compiler/modules.py` `_expr()` | lambda 返回 `http.Response` 没被限定，报 `cannot return net.http.Response from http.Response function` | 新增 `lambda` 分支，形参类型与返回类型都过 `type_name` |
+  | `vlib/compiler/front.py` `resolve_type()` / `selfhost/vsem` `norm()` | `use(mw Middleware)` 收到裸 `fn(...)…` 实参时类型不匹配 | 别名展开递归进函数类型内部；selfhost 新增 `Checker.norm()` 与 `compatible()` 接线 |
+  | `vlib/compiler/sem.py` `_type_exists()` | `type Middleware = fn (Handler) Handler` 被判 `unknown type` | 类型存在性判断认 `self.aliases` |
+
+- **selfhost AST dump 的方法排序**：key 用 `owner + '|' + name` 时，`add` 与 `add_with` 的
+  排序与 Python 的 `sorted((owner, name))` 元组序不一致（`'|'` > `'_'`），把分隔符换成 `'\t'`
+  后 434 个语料文件 AST 全等。
+
+### Changed
+
+- C 种子重生成：`bootstrap/stage1.c` 5,289,949 字节 / SHA-256 前缀 `1732227BC786`
+  （上一次 `B7AF3551C1BE · 5,280,729`），`bin/vlang.exe` 7,664,640 字节，不动点成立。
+
 ## [0.5.1] - 2026-12-15
 
 ### Added

@@ -692,6 +692,14 @@ def resolve_type(t: str, aliases: Dict[str, str], seen: Optional[List[str]] = No
     mapped = split_map_type(t)
     if mapped:
         return f"map[{resolve_type(mapped[0], aliases, seen)}]{resolve_type(mapped[1], aliases, seen)}"
+    fn_parts = fn_type_parts(t)
+    if fn_parts is not None:
+        # `fn(Handler)Handler` must expand aliases inside the signature too,
+        # otherwise a middleware written as a bare fn type never matches the
+        # alias-typed parameter it is passed to.
+        fparams, fret = fn_parts
+        return fn_type_text([resolve_type(p, aliases, seen) for p in fparams],
+                            resolve_type(fret, aliases, seen))
     target = aliases.get(t)
     if target is None:
         return t
