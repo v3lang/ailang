@@ -1,0 +1,32 @@
+pk=id cols=id,name,phone,note,age
+data=name,phone,note,age has_phone=true has_nope=false
+CREATE TABLE IF NOT EXISTS contacts (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, phone TEXT, note TEXT DEFAULT '-', age INTEGER)
+create_table=true err=[]
+ids=1,2,3 errs=[]
+find found=true name=O'Brien age=30 default_note=- err=[]
+find_missing=false
+all=3 first=Alice last=x'); DROP TABLE contacts; --
+all_bad_order=3 kept=3
+page2=2 first=x'); DROP TABLE contacts; --
+eq=1 name=Alice
+search=3
+search_percent_literal=0
+search_quote=1 pattern=%a\_b\%c%
+search_no_cols_err=[orm: search needs at least one column]
+update=true err=[] name=Alice Cooper age=42
+update_missing=false
+delete=true err=[] rows_after=2
+delete_missing=false exists=true/false count=2 err=[]
+migrated=2 err=[] version=2
+migrated_again=0
+versions=1,2
+migrate_bad=0 version=2 err_nonempty=true
+begin=true
+tx_insert=true rows_in_tx=3 rollback=true rows_after=2
+commit_empty=false
+pool ok=true free=3
+acquire=0,1,2 fourth=-1 free=0
+released_1 free=1 reuse=1
+released_all free=3 at7_ok=false
+closed free=0
+pool_missing_ok=false err_nonempty=true

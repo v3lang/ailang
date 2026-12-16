@@ -52,6 +52,8 @@ TCC="$CC" make test-tcc
 TCC="$CC" make test-ir
 python3 tests/run_c_only_tests.py --cc "$CC_KIND"
 python3 tests/run_module_tests.py --cc "$CC_KIND"
+# Web 版通讯录示例（veb + tmpl + static + orm/SQLite）：没有 sqlite3 时自证 SKIP
+python3 tests/run_web_example.py
 python3 -m py_compile tests/run_benchmarks.py
 
 echo "== self-hosting diffs ($CC_KIND) =="

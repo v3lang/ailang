@@ -78,7 +78,8 @@ python vlib/compiler/vcc.py examples/basics/hello.v -o bin/hello --cc tcc
 | `thread` | 起线程、join、线程 id | pthread / Win32 | `tests/c_only/threads/thread_spawn.v` |
 | `sync` | `Mutex`/`Cond`/`WaitGroup`/`Counter`/`Chan` | pthread / Win32 | `tests/c_only/threads/*` |
 | `runtime` | 分配器、作用域 arena、指针读写 | 运行时 | `tests/c_only/runtime/arena_scope.v`、`chan_ring.v` |
-| `sqlite` | SQLite3 动态加载、查询、执行 | 系统 `sqlite3` 库 | `tests/c_only/ffi/sqlite_basic.v` |
+| `sqlite` | SQLite3 动态加载、查询、执行、预处理语句 | 系统 `sqlite3` 库 | `tests/c_only/ffi/sqlite_basic.v` |
+| `orm` | 显式列映射的模型、CRUD、事务、迁移、连接池 | `sqlite` | `tests/c_only/stdlib/orm_crud.v`、`tests/run_web_example.py` |
 
 HTTP 服务端是独立模块 `net.http`（客户端是 `net.http` 同名文件的另一组符号，`import net.http` 一次就两者都在）。
 
@@ -492,6 +493,12 @@ fn main() {
 | `(d Db) exec(sql string) bool` | 执行 DDL/DML |
 | `(d Db) query_int(sql string) int` / `query_text(sql string) string` | 取第一行第一列 |
 | `(d Db) has_row() bool` | 上一句是否有行 |
+| `prepare(sql string) Stmt` | 编译一条语句（值走绑定，天然免注入） |
+| `changes(d Db) int` / `last_id(d Db) int` | 上一条 DML 影响行数 / 自增主键 |
+| `(s Stmt) ok() bool` / `finalize()` | 语句生命周期（用完必须 `finalize`） |
+| `(s Stmt) bind_text(i int, v string)` / `bind_int(i int, v int)` / `bind_null(i int)` | 1 基编号绑定 |
+| `(s Stmt) step() int` | 返回 `step_row`(100)/`step_done`(101)；到 `step_done` 后要再用必须 `reset` |
+| `(s Stmt) cols() int` / `col_type(i int) int` / `col_int(i int) int` / `col_text(i int) string` / `col_null(i int) bool` | 取列（0 基）；类型常量 `col_int/col_float/col_text/col_blob/col_null` |
 
 没装 sqlite3 的机器上 `open` 失败，用例打印 `SKIP:` 自证跳过而不是报错。
 
@@ -669,7 +676,7 @@ fn main() {
   `os.file_size` 不一致就回 500（`static: ... is binary`），不给客户端发半截文件。
   实测：4 字节的 `A\0BC` 读出来 `len=1`。
 - 因此**没有 gzip、没有 Range**：deflate 输出必然含 `\x00`，现在发不出去。
-  这一项要等运行时能搬二进制（见第 23 节）。
+  这一项要等运行时能搬二进制（见第 24 节）。
 
 ## 22. `ops` 运维面（健康检查、限流、超时、优雅停止）
 
@@ -730,7 +737,81 @@ fn main() {
 - `Request.peer` 走 `getpeername`（C 侧 `v_net_tcp_peer`），拿不到给空串；
   纯解析出来的 `Request` 永远是空串。
 
-## 23. 已知缺口（别在这儿找）
+## 23. `orm`（SQLite 之上：模型、CRUD、事务、迁移、连接池）
+
+本子集**没有反射**，所以没有 `@[table]` 那套「结构体自动映射」。映射是**显式声明**：
+先描述表，再拿 `Model` 去生成 SQL、读写 `Row`。所有值都走 `?` 绑定，SQL 注入在结构上
+不可能（用例里专门插了一条 `x'); DROP TABLE contacts; --` 验证）。
+
+```v
+import orm
+import sqlite
+
+mut m := orm.new_model('contacts')
+m.add_pk()                       // id INTEGER PRIMARY KEY AUTOINCREMENT
+m.add_text_required('name')
+m.add_text('phone')
+m.add_text_default('note', "'-'")
+
+db := sqlite.open('contacts.db') // 或 sqlite.open_lib(lib, path)
+created, cerr := orm.create_table(db, m)
+mut row := orm.new_row()
+row.set_text('name', "O'Brien")  // set_int / set_null
+id, ierr := orm.insert(db, m, row)
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `new_model(table string) Model`；`(mut m) add_pk()` / `add_int(name)` / `add_text(name)` / `add_text_required(name)` / `add_text_unique(name)` / `add_text_default(name, default_sql)` | 声明表结构（列顺序即 `CREATE TABLE` 顺序；`add_text_default` 要写 SQL 字面量，如 `"'-'"`） |
+| `(m) pk_name() string` / `column_names() []string` / `data_columns() []string` / `has(name string) bool` | 元数据查询 |
+| `(m) create_sql() string` / `select_sql() string` | 生成 SQL（`all`/`search` 内部再拼 `WHERE`/`ORDER BY`/`LIMIT`） |
+| `create_table(db sqlite.Db, m Model) (bool, string)` | `CREATE TABLE IF NOT EXISTS` |
+| `insert(db, m, row Row) (int, string)` | 返回 `last_insert_rowid`；**只写 `Row` 里给了的列**，空行走 `DEFAULT VALUES` |
+| `update(db, m, row Row, id int) (bool, string)` | 只更新给了的列；空行返回 `msg_update_empty` 并失败 |
+| `delete(db, m, id int) (bool, string)` | 按主键删 |
+| `count(db, m) (int, string)` / `exists(db, m, id int) (bool, string)` | 计数 / 存在性 |
+| `find(db, m, id int) (Row, bool, string)` | 按主键取一行 |
+| `all(db, m, order string, limit int, offset int) ([]Row, string)` | 取多行；`order` 走白名单，非法即回退主键升序 |
+| `find_eq_text(db, m, col string, value string) ([]Row, string)` | 等值查询（值走绑定） |
+| `search(db, m, cols []string, term string, limit int) ([]Row, string)` | `LIKE` 搜索；`%`/`_`/`\` 先转义，配 `ESCAPE '\'`；`cols` 为空返回 `msg_no_search_columns` |
+| `search_page(...term, limit, offset) ([]Row, string)` / `count_search(...term) (int, string)` | 分页搜索 + 命中总数 |
+| `like_pattern(term string) string` | 手工拼 `LIKE` 模式时复用同一套转义 |
+| `begin(db) bool` / `commit(db) bool` / `rollback(db) bool` | 手动事务 |
+| `new_row() Row`；`(mut r) set_text(name, v)` / `set_int(name, v)`；`(r) text(name)` / `int(name)` / `null(name)` / `has(name)` / `names() []string` / `id() int` | 一行的列值（有序，`id()` 取主键） |
+| `Row` 的格是 `Cell{kind, text, num}`，`kind` 归一化为 `cell_text`/`cell_int`/`cell_null` | 单格三态 |
+
+迁移与连接池（`orm/pool.v`）：
+
+```v
+mut mg := orm.new_migration(1, 'create contacts')
+mg.add(orm.create_sql(m))
+mut later := orm.new_migration(2, 'add index')
+later.add('CREATE INDEX IF NOT EXISTS idx_contacts_name ON contacts(name)')
+applied, merr := orm.migrate(db, [mg, later])  // 只跑没跑过的版本；每条一个事务
+
+mut p := orm.open_pool('app.db', 4)        // 或 open_pool_lib(lib, path, size)
+if p.ok() {
+	i := p.use()                           // 就是 acquire()：没空位返回 -1
+	if i >= 0 {
+		n, _ := orm.count(p.at(i), m)
+		p.release(i)
+	}
+}
+p.close_all()                              // 幂等，并可重复调用
+```
+
+- **迁移版本存在 `schema_migrations` 表**（`version/name/applied_at`），
+  `schema_version` 给最大版本、`applied_versions` 给全部；单条失败即回滚并停，
+  不会留下半套 schema，错误经 `msg_migrate_failed` 带版本与原因。
+- **连接池是「固定大小 + 非阻塞取用」**：`acquire` 没有空位就给 `-1`，不等待；
+  `release(i)` 重复归还是无害空操作；`use()` 只是 `acquire()` 的别名（本子集没有
+  泛型闭包参数，所以不提供「借-用-还」一次性封装），归还由调用方负责。
+- **`sync.Mutex` 零值不能直接用**：`Pool{}` 里内嵌的 `Mutex` 必须显式
+  `sync.new_mutex()`，否则第一次 `lock()` 就是空指针崩溃（0xC0000005）。
+  这是本子集最容易踩的一条，`open_pool_lib` 已处理好；自己包 Mutex 时要照做。
+- **`Pool.close_all` 之后再 `acquire` 没有意义**：句柄已释放，`at(i)` 返回空 `Db`。
+
+## 24. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

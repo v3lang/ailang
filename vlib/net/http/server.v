@@ -480,6 +480,12 @@ pub fn status_text(code int) string {
 	if code == 413 {
 		return 'Payload Too Large'
 	}
+	if code == 422 {
+		return 'Unprocessable Entity'
+	}
+	if code == 429 {
+		return 'Too Many Requests'
+	}
 	if code == 500 {
 		return 'Internal Server Error'
 	}

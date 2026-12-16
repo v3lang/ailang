@@ -74,3 +74,109 @@ pub fn (d Db) error() string {
 pub fn (d Db) close() {
 	C.v_sqlite_close(d.h)
 }
+
+// ---- 预编译语句（ORM 层，P5 第五项）----
+//
+// 值走 `sqlite3_bind_*`，不再拼进 SQL 字符串，所以查询天然不受注入影响。
+// 绑定下标从 1 开始（SQLite 的参数编号），读列下标从 0 开始。
+// `step()` 返回 SQLite 原始码：100 有行、101 结束、其它是错误。
+
+fn C.v_sqlite_prepare(h voidptr, sql string) voidptr
+fn C.v_sqlite_bind_text(h voidptr, i i64, text string) i64
+fn C.v_sqlite_bind_int(h voidptr, i i64, v i64) i64
+fn C.v_sqlite_bind_null(h voidptr, i i64) i64
+fn C.v_sqlite_step(h voidptr) i64
+fn C.v_sqlite_stmt_reset(h voidptr) i64
+fn C.v_sqlite_finalize(h voidptr) void
+fn C.v_sqlite_col_count(h voidptr) i64
+fn C.v_sqlite_col_type(h voidptr, i i64) i64
+fn C.v_sqlite_col_int64(h voidptr, i i64) i64
+fn C.v_sqlite_col_text(h voidptr, i i64) string
+fn C.v_sqlite_changes(h voidptr) i64
+fn C.v_sqlite_last_id(h voidptr) i64
+
+// SQLITE_ROW / SQLITE_DONE，`step()` 的两个正常返回值。
+pub const step_row = 100
+pub const step_done = 101
+
+// 列类型（`sqlite3_column_type`）：1 整数、2 浮点、3 文本、4 二进制、5 空。
+pub const col_int = 1
+pub const col_float = 2
+pub const col_text = 3
+pub const col_blob = 4
+pub const col_null = 5
+
+// Stmt 是一条预编译语句。用完必须 `finalize()`（或走 `orm` 的封装）。
+pub struct Stmt {
+pub:
+	st voidptr
+}
+
+// prepare 编译一条语句。失败时句柄为 0，`ok()` 为 false，原因看 `db.error()`。
+pub fn (d Db) prepare(sql string) Stmt {
+	return Stmt{
+		st: C.v_sqlite_prepare(d.h, sql)
+	}
+}
+
+pub fn (s Stmt) ok() bool {
+	return s.st != 0
+}
+
+pub fn (s Stmt) bind_text(i int, text string) bool {
+	return C.v_sqlite_bind_text(s.st, i64(i), text) > 0
+}
+
+pub fn (s Stmt) bind_int(i int, v int) bool {
+	return C.v_sqlite_bind_int(s.st, i64(i), i64(v)) > 0
+}
+
+pub fn (s Stmt) bind_null(i int) bool {
+	return C.v_sqlite_bind_null(s.st, i64(i)) > 0
+}
+
+// step 推进一行：`step_row` 有新行、`step_done` 结束、其它是错误码。
+pub fn (s Stmt) step() int {
+	return int(C.v_sqlite_step(s.st))
+}
+
+// reset 复位语句并清空绑定，可以重新绑定再跑。
+pub fn (s Stmt) reset() {
+	C.v_sqlite_stmt_reset(s.st)
+}
+
+pub fn (s Stmt) cols() int {
+	return int(C.v_sqlite_col_count(s.st))
+}
+
+// col_type 返回列类型码（见 `col_*` 常量）。
+pub fn (s Stmt) col_type(i int) int {
+	return int(C.v_sqlite_col_type(s.st, i64(i)))
+}
+
+pub fn (s Stmt) col_int(i int) int {
+	return int(C.v_sqlite_col_int64(s.st, i64(i)))
+}
+
+pub fn (s Stmt) col_text(i int) string {
+	return C.v_sqlite_col_text(s.st, i64(i))
+}
+
+pub fn (s Stmt) col_null(i int) bool {
+	return s.col_type(i) == col_null
+}
+
+pub fn (s Stmt) finalize() {
+	C.v_sqlite_finalize(s.st)
+}
+
+// changes 是上一条语句改动的行数（UPDATE/DELETE 的收尾判断）。
+pub fn (d Db) changes() int {
+	return int(C.v_sqlite_changes(d.h))
+}
+
+// last_id 是最近一次 INSERT 的 rowid。
+pub fn (d Db) last_id() int {
+	return int(C.v_sqlite_last_id(d.h))
+}
+

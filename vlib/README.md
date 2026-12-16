@@ -18,7 +18,7 @@
 | `thread` | `spawn(fn ()) Thread`、`join()`、`id()`、`sleep(ms)` | `fn C.v_thread_*`，函数值以 `i64` 位模式过桥 |
 | `time` | `now_ms()`、`unix()`、`mono_ms()`、`elapsed_ms(start)`、`sleep_ms(n)` | `fn C.v_time_*`；Windows 用 `QueryPerformanceCounter`，POSIX 用 `clock_gettime` |
 | `net` | `listen/connect/accept`、`TcpConn`（`ok/err/write/read_line/read_upto/set_timeout/close`）、`udp_bind`、`UdpSocket`（`ok/err/local_port/send_to/recv_from/peer/set_timeout/close`）、`resolve`、`error_text` | `fn C.v_net_*`；Windows 手写 winsock 声明 + `-lws2_32`；UDP 句柄是“套接字 + 上一次发送方”记录，`peer()` 读它 |
-| `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/error/close`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3 |
+| `sqlite` | `open/open_lib`、`Db`（`ok/exec/query_int/query_text/has_row/prepare/changes/last_id/error/close`）、`Stmt`（`ok/bind_text/bind_int/bind_null/step/reset/cols/col_type/col_int/col_text/col_null/finalize`） | 运行时动态加载（`LoadLibraryA`/`dlopen`），链接期不依赖 sqlite3；预处理语句的函数指针按“可选”处理，缺了也不会在 `open` 阶段失败 |
 | `json` | `parse(text) (Value, string)`、`Value`（`kind_name/is_null/as_bool/as_int/as_float/as_string/len/at/get/has/keys/str/push/set`）、构造 `nullv/of_bool/of_int/of_float/of_string/array_of/empty_array/empty_object`、`encode` | 纯 V + `strings.byte_at/from_codepoint`；UTF-8 助手在 `crt/funcs.c` |
 | `flag` | `new_flagset`、`bool_flag/int_flag/string_flag`、`parse(argv)`/`parse_os_args`、`get_bool/get_int/get_string`、`is_set/args/help_requested/error`、`usage_text`、`parse_int/parse_bool` | 纯 V；不反射，按名字查表 |
 | `log` | `new_logger(prefix)`、`Logger`（`debug/info/warn/error/enabled/set_level/set_prefix/set_timestamps/set_stderr/set_utc_offset`）、`line_at/line`、`timestamp_text/timestamp_now/civil_from_days`、`level_name` | 纯 V；时间用 Hinnant civil_from_days，不依赖 localtime |
@@ -27,6 +27,7 @@
 | `tmpl` | `new_set`、`parse/parse_file`、`Set.add/add_file/names`、`find`、`render/render_with/render_named/render_layout`、`escape_html/value_text` | 解析一次、渲染多次；数据是 `json.Value`，入口全是自由函数（方法不支持多返回值） |
 | `static` | `new_site`、`set_cache`、`set_index`、`handler`、`resolve/clean_rel`、`etag_for`、`matches_etag`、`cache_control/content_type` | 挂到 veb 的静态资源；ETag/304/缓存头；二进制正文显式 500，无 gzip/Range |
 | `ops` | `health`、`ready`、`client_key`、`allow`（令牌桶纯函数）、`retry_after_sec`、`too_many`、`uptime_text`、`now_ms` | 探针 + 限流 + 429；配套 `net.http.Server.set_timeout/stop` 与 `veb.serve_app`，超时与优雅停止落在 socket 层 |
+| `orm` | `new_model`（`add_pk/add_int/add_text/add_text_required/add_text_unique/add_text_default`）、`Row`/`Cell`、`create_table/insert/update/delete/find/all/find_eq_text/count/exists/search/search_page/count_search`、`begin/commit/rollback`、`new_migration`/`migrate`、`open_pool/open_pool_lib`/`Pool` | 建在 `sqlite` 预编译语句上；没有反射所以映射是显式列声明；值一律 `?` 绑定（注入免疫），`insert/update` 只写给了的列 |
 
 约束：
 

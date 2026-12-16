@@ -33,6 +33,14 @@ __pycache__/
 # build cache (content-addressed, see vlib/compiler/vcache.py)
 /.cache/
 
+# example runtime artifacts (compiled binaries, sqlite files, run logs)
+/examples/**/*.exe
+/examples/**/*.db
+/examples/**/*.log
+# runtime copies a compiler run writes next to an example entry point
+/examples/**/funcs.c
+/examples/**/messages.h
+
 # local third-party toolchains (not redistributed)
 /third/tcc/*
 !/third/tcc/README.md
@@ -40,6 +48,8 @@ __pycache__/
 !/third/pygcc/README.md
 /third/w64devkit/*
 !/third/w64devkit/README.md
+# sqlite3 shared library used by orm/sqlite tests and the web example
+/third/sqlite3/
 # setup_tools.py Linux TinyCC install output
 /third/bin/*
 /third/include/*

@@ -1,0 +1,24 @@
+<h2>@heading</h2>
+
+@if has_error {
+<p class="error">@error</p>
+}
+
+<form class="card" method="post" action="@action">
+<label>姓名 *
+<input name="name" value="@name" required maxlength="80">
+</label>
+<label>电话
+<input name="phone" value="@phone" maxlength="40">
+</label>
+<label>邮箱
+<input name="email" value="@email" maxlength="120">
+</label>
+<label>备注
+<textarea name="note" rows="3" maxlength="400">@note</textarea>
+</label>
+<div class="actions">
+<button type="submit">@button</button>
+<a class="link" href="/">取消</a>
+</div>
+</form>

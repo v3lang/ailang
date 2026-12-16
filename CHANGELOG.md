@@ -86,6 +86,40 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
     与 `tests/c_only/net/http_ops.v`（12 行，真 socket：探针、429、`peer` 前缀、慢客户端超时后读到空、
     超时后服务端仍服务、`stop()` 后连不上）。
 
+- **`sqlite` 预编译语句 + `orm`（P5 第五项，2026-12-16）**：数据层从"拼 SQL 字符串"
+  换成"`?` 绑定"。
+
+  - `vlib/sqlite`：`Db.prepare()` 给 `Stmt`（`bind_text/bind_int/bind_null`、`step`
+    返回 `step_row`/`step_done`、`reset`、`cols/col_type/col_int/col_text/col_null`、
+    `finalize`），加 `changes(db)`/`last_id(db)` 与 `col_*` 类型常量。C 侧（`crt/funcs.c`）
+    新增 `VStmt` 与 12 个转发函数，`VDb` 里 10 个函数指针按**可选**处理（使用点判空，
+    不进 `open` 必需清单），所以老机器没有 `prepare` 也不会在 `open` 阶段就失败。
+  - `vlib/orm`：`Model`（`add_pk`/`add_int`/`add_text`/`add_text_required`/`add_text_unique`/
+    `add_text_default`）+ `Row`/`Cell`；`create_table/insert/update/delete/find/all/
+    find_eq_text/count/exists/search/search_page/count_search`；`begin/commit/rollback`；
+    `Migration`+`migrate`（`schema_migrations` 记版本与时间，每条迁移一个事务，失败回滚即停）；
+    `Pool`（固定大小句柄池，`acquire` 非阻塞、没空位给 `-1`）。
+  - **只写给了的列**：`insert`/`update` 走 `present_columns`，所以 `add_text_default`
+    真的生效（`note` 不给就是 `-`），也能只改一列；空 `Row` 的 `insert` 走 `DEFAULT VALUES`，
+    空 `Row` 的 `update` 明确失败（`orm: update needs at least one column`）。
+  - **注入免疫**：SQL 里不拼用户输入，值全走 `?`；用例真插了一条
+    `x'); DROP TABLE contacts; --` 当姓名字段，表照样在。`LIKE` 搜索把 `%`/`_`/`\` 转义
+    再配 `ESCAPE '\'`，所以搜 `%` 只匹配字面 `%`。
+  - 文案集中在 `vlib/orm/messages.v`（6 条，带 `{version}`/`{path}` 占位）。
+  - 用例 `tests/c_only/stdlib/orm_crud.v`（23 行，内存库：DDL、只写部分列、注入串、
+    非法 `order` 回退、分页、转义搜索、迁移幂等与失败回滚、事务回滚、池取用/归还/缺库）。
+
+- **示例 `examples/web/contacts`：Web 版通讯录（P5 第五项配套，2026-12-16）**：`veb` + `tmpl` +
+  `static` + `orm/SQLite` 全部串起来的一个可运行应用，模块 `app` 与两个入口（`main.v`、`selftest/main.v`）。
+
+  - 路由：列表（`?q=` 搜索 + `?page=` 分页，每页 5）、新建、编辑、删除、`/healthz`、`/static/*rest`。
+  - 数据：`contacts(id, name, phone, email, note)`，迁移版本 1，空库灌 3 条种子；
+    搜索列 `name/phone/email`。
+  - 表单校验失败回 422 并回填；目录穿越与不存在的 id 回 404。
+  - `selftest/main.v` 脱网起真服务走真 socket，19 行输出固化为 `main.out`；
+    `tests/run_web_example.py` 负责"构建 + 跑 + 对拍"，缺 sqlite3 时按 `SKIP:` 跳过。
+  - 顺带补 `net.http.status_text()` 的 `422`/`429`（原来显示 `Unknown`）。
+
 ### Fixed
 
 - **`net.http.Server.run` 的 accept 失败不再空转（P5 第四项）**：原来是
@@ -94,6 +128,21 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   同时 `stop()` 改为 `mut` 方法并置 `stopped` 标志，循环每轮开头检查。
 - **`vlib/ops` 里的形参不可变**：本子集的形参不能赋值（`capacity = 3` 会报
   `cannot assign to immutable`），需要夹取/递增的入参先过一层 `mut` 局部变量。
+- **`sync.Mutex` 零值句柄是 NULL（P5 第五项，踩坑记录）**：`Pool{}` 里内嵌的 `Mutex`
+  直接 `lock()` 会 0xC0000005 崩溃。所有自带锁的结构体都必须 `sync.new_mutex()` 显式建，
+  `close_all` 末尾 `free()`；`Pool` 再加 `closed` 标志让关闭幂等。
+- **`net.http.status_text()` 缺 422/429**：`ops` 的 429 与表单校验失败的 422 原来都显示
+  `Unknown`，补上标准短语。
+- **`viropt.py` 的 `if` 分支环境别名 bug（把 `mut` 局部错折成字面量）**：
+  `then_env` 在进分支前取了 `self.env` 的引用，而嵌套 `if` 会把 `self.env` 换成新 dict，
+  于是分支里的 `dir = up` 落在新 dict 上，合并时读到的仍是旧常量 `'ASC'`，
+  函数返回值被永久钉成 `ASC`——`vlib/orm` 的 `safe_order` 就是这么吞掉 `ORDER BY ... DESC` 的
+  （`all(..., 'age DESC')` 实际按 ASC 返回，优化开/关结果不一致）。修法是分支跑完后
+  从 `self.env` 重新取后置状态再合并；回归用例 `tests/c_only/control_flow/opt_if_prop.v`。
+  `selfhost/viropt` 不受影响：它对“函数内被重新赋值过的名字”本来就整体不传播。
+- **Windows 上 `getpeername` 缺 stdcall 原型**：`crt/funcs.c` 的 winsock 手写声明段漏了它，
+  TCC 容忍隐式声明所以一直没暴露，但 `gcc -std=c99` 直接把所有 `import net` 的用例编挂
+  （16 个 net 用例 + 6 个 veb/static/ops 用例）。补上原型后 TCC 与 GCC 都是 332 通过、2 跳过。
 
 - **编译器：函数类型作为一等值时的四处缺口**（`veb` 用例暴露的，Python 与 selfhost 两侧对齐）：
 

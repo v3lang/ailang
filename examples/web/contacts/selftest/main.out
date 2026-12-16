@@ -1,0 +1,19 @@
+db=ok
+migrated=1
+seed=3
+bind=true
+healthz=200 body=ok
+list=200 total3=true has_ada=true
+search=200 hit=true miss=true
+create=302 location=/
+created=200 has_new=true
+new_id_positive=true
+edit_form=200 filled=true
+update=302 name=Lin Wei 2
+static=200 css=true has_brand=true
+traversal=404
+missing=404
+invalid=422 msg=true
+pagination total=8 page2=200 rows_page2=3 pages2=true
+delete=302 left=7
+stopped=true

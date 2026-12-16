@@ -2150,6 +2150,7 @@ int V_STDCALL sendto(VNetSocket s, const char *buf, int len, int flags,
 int V_STDCALL recvfrom(VNetSocket s, char *buf, int len, int flags,
                        struct sockaddr *from, int *fromlen);
 int V_STDCALL getsockname(VNetSocket s, struct sockaddr *addr, int *len);
+int V_STDCALL getpeername(VNetSocket s, struct sockaddr *addr, int *len);
 int V_STDCALL closesocket(VNetSocket s);
 int V_STDCALL shutdown(VNetSocket s, int how);
 int V_STDCALL setsockopt(VNetSocket s, int level, int name, const char *val, int len);
@@ -2739,6 +2740,16 @@ typedef struct VDb {
     int (*fn_finalize)(void *);
     int (*fn_col_int)(void *, int);
     const unsigned char *(*fn_col_text)(void *, int);
+    int (*fn_col_type)(void *, int);
+    long long (*fn_col_int64)(void *, int);
+    int (*fn_col_count)(void *);
+    int (*fn_bind_text)(void *, int, const char *, int, void (*)(void *));
+    int (*fn_bind_int64)(void *, int, long long);
+    int (*fn_bind_null)(void *, int);
+    int (*fn_reset)(void *);
+    int (*fn_clear_bindings)(void *);
+    int (*fn_changes)(void *);
+    long long (*fn_last_id)(void *);
     const char *(*fn_errmsg)(void *);
     long long err;
     long long row;
@@ -2759,6 +2770,17 @@ static void *v_sqlite_open(const char *lib_name, const char *path) {
     d->fn_finalize = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_finalize");
     d->fn_col_int = (int (*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_int");
     d->fn_col_text = (const unsigned char *(*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_text");
+    d->fn_col_type = (int (*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_type");
+    d->fn_col_int64 = (long long (*)(void *, int))v_dyn_sym(d->lib, "sqlite3_column_int64");
+    d->fn_col_count = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_column_count");
+    d->fn_bind_text = (int (*)(void *, int, const char *, int, void (*)(void *)))
+        v_dyn_sym(d->lib, "sqlite3_bind_text");
+    d->fn_bind_int64 = (int (*)(void *, int, long long))v_dyn_sym(d->lib, "sqlite3_bind_int64");
+    d->fn_bind_null = (int (*)(void *, int))v_dyn_sym(d->lib, "sqlite3_bind_null");
+    d->fn_reset = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_reset");
+    d->fn_clear_bindings = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_clear_bindings");
+    d->fn_changes = (int (*)(void *))v_dyn_sym(d->lib, "sqlite3_changes");
+    d->fn_last_id = (long long (*)(void *))v_dyn_sym(d->lib, "sqlite3_last_insert_rowid");
     d->fn_errmsg = (const char *(*)(void *))v_dyn_sym(d->lib, "sqlite3_errmsg");
     if (!d->fn_open || !d->fn_close || !d->fn_prepare || !d->fn_step ||
         !d->fn_finalize || !d->fn_col_int || !d->fn_col_text || !d->fn_errmsg) {
@@ -2866,6 +2888,112 @@ static void v_sqlite_close(void *h) {
     if (d->db && d->fn_close) d->fn_close(d->db);
     if (d->lib) v_dyn_close(d->lib);
     v_free(d);
+}
+
+/* ---- prepared statements (ORM layer, P5 item 5) -----------------------
+ * A statement is its own handle so several cursors can be open at once, and
+ * values travel through sqlite3_bind_* instead of being pasted into SQL.
+ * Bind indexes are 1-based (SQLite's convention for parameters), column
+ * indexes are 0-based. VStmt remembers the VDb so the cached entry points
+ * stay reachable after prepare returns. */
+
+typedef struct VStmt {
+    void *st;
+    VDb *d;
+} VStmt;
+
+static void *v_sqlite_prepare(void *h, const char *sql) {
+    VDb *d = (VDb *)h;
+    VStmt *s;
+    if (!d || !d->db) return NULL;
+    s = (VStmt *)v_zalloc(sizeof(VStmt));
+    s->d = d;
+    if (d->fn_prepare(d->db, sql, -1, &s->st, NULL) != 0 || !s->st) {
+        if (s->st) d->fn_finalize(s->st);
+        d->err = -4;
+        v_free(s);
+        return NULL;
+    }
+    return s;
+}
+
+/* SQLITE_TRANSIENT tells SQLite to copy the text, so the V string can die. */
+static long long v_sqlite_bind_text(void *h, long long i, const char *text) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_bind_text) return 0;
+    return s->d->fn_bind_text(s->st, (int)i, text, text ? -1 : 0,
+                             (void (*)(void *))-1) == 0 ? 1 : 0;
+}
+
+static long long v_sqlite_bind_int(void *h, long long i, long long v) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_bind_int64) return 0;
+    return s->d->fn_bind_int64(s->st, (int)i, v) == 0 ? 1 : 0;
+}
+
+static long long v_sqlite_bind_null(void *h, long long i) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_bind_null) return 0;
+    return s->d->fn_bind_null(s->st, (int)i) == 0 ? 1 : 0;
+}
+
+static long long v_sqlite_step(void *h) {
+    VStmt *s = (VStmt *)h;
+    if (!s) return -1;
+    return (long long)s->d->fn_step(s->st);
+}
+
+static long long v_sqlite_stmt_reset(void *h) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_reset) return 0;
+    if (s->d->fn_clear_bindings) s->d->fn_clear_bindings(s->st);
+    return (long long)s->d->fn_reset(s->st);
+}
+
+static long long v_sqlite_col_count(void *h) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_col_count) return 0;
+    return (long long)s->d->fn_col_count(s->st);
+}
+
+static long long v_sqlite_col_type(void *h, long long i) {
+    VStmt *s = (VStmt *)h;
+    if (!s || !s->d->fn_col_type) return 0;
+    return (long long)s->d->fn_col_type(s->st, (int)i);
+}
+
+static long long v_sqlite_col_int64(void *h, long long i) {
+    VStmt *s = (VStmt *)h;
+    if (!s) return 0;
+    if (s->d->fn_col_int64) return s->d->fn_col_int64(s->st, (int)i);
+    return (long long)s->d->fn_col_int(s->st, (int)i);
+}
+
+static char *v_sqlite_col_text(void *h, long long i) {
+    VStmt *s = (VStmt *)h;
+    const unsigned char *p;
+    if (!s) return v_strdup("");
+    p = s->d->fn_col_text(s->st, (int)i);
+    return v_strdup(p ? (const char *)p : "");
+}
+
+static void v_sqlite_finalize(void *h) {
+    VStmt *s = (VStmt *)h;
+    if (!s) return;
+    if (s->st && s->d->fn_finalize) s->d->fn_finalize(s->st);
+    v_free(s);
+}
+
+static long long v_sqlite_changes(void *h) {
+    VDb *d = (VDb *)h;
+    if (!d || !d->fn_changes) return 0;
+    return (long long)d->fn_changes(d->db);
+}
+
+static long long v_sqlite_last_id(void *h) {
+    VDb *d = (VDb *)h;
+    if (!d || !d->fn_last_id) return 0;
+    return d->fn_last_id(d->db);
 }
 
 /* ------------------------------------------------------------------ utf8 text

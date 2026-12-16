@@ -902,7 +902,17 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       `run` 的 accept 失败由 `continue` 改 `break`，不再满 CPU 空转。
       限流状态由调用方保存——闭包按值捕获、模块内无可变全局；handler 级抢占式超时做不到，
       超时只在 socket 层。用例 `tests/c_only/stdlib/ops_health.v` + `tests/c_only/net/http_ops.v`）
-- [ ] SQLite 驱动 + ORM：结构体映射、CRUD、事务、迁移、连接池
+- [x] SQLite 驱动 + ORM：结构体映射、CRUD、事务、迁移、连接池
+      （本子集没有反射，所以映射是**显式列声明**而非 `@[table]` 自动推导：
+      `vlib/sqlite` 补预编译语句（`prepare`/`bind_*`/`step`/`col_*`/`finalize`、`changes`/`last_id`），
+      `vlib/orm` 提供 `Model`/`Row`/`Cell`、`create_table/insert/update/delete/find/all/
+      find_eq_text/count/exists/search/search_page/count_search`、`begin/commit/rollback`、
+      `Migration`+`migrate`（`schema_migrations` 记版本、每条一个事务）、`Pool`（固定大小句柄池）；
+      值一律 `?` 绑定（注入免疫，用例里真插了一条 `x'); DROP TABLE contacts; --`），
+      `insert/update` 只写 `Row` 里给了的列所以 `DEFAULT` 生效；
+      `LIKE` 搜索转义 `%`/`_`/`\` 并配 `ESCAPE '\'`。
+      用例 `tests/c_only/stdlib/orm_crud.v`；端到端示例 `examples/web/contacts`（Web 版通讯录，
+      `tests/run_web_example.py` 与 `selftest/main.out` 对拍））
 - [ ] 认证/会话：Cookie session、密码哈希、CSRF、CORS、安全头
 - [ ] 后台任务：`spawn` + `chan` 工作池、重试、优雅停止
 - [ ] 配置：环境变量/配置文件、密钥管理、开发/生产分环境

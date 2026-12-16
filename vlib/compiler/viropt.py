@@ -471,9 +471,15 @@ class StmtOpt:
             saved = self.env
             self.env = then_env
             then_body = self.block(st[2])
+            # `block` may rebind `self.env` (a nested `if` replaces it), so the
+            # post-state has to be read back instead of trusting `then_env`:
+            # aliasing it here made a `dir = up` inside a nested `if` land in
+            # the wrong dict and the old constant survived the merge.
+            then_env = self.env
             else_env = dict(saved)
             self.env = else_env
             other = self.stmt(st[3]) if st[3] is not None else None
+            else_env = self.env
             # Merge only constants that agree on both sides and existed before.
             merged: Dict[str, Node] = {}
             for name, value in saved.items():
