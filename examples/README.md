@@ -11,7 +11,8 @@ examples/
 ├── compiler/      # vlex、vparse、vgen 三个纯 V 编译器前端
 ├── multi_file/    # v.mod 项目根：greet/ shapes/ 与 main.v 同级
 ├── web/contacts/  # 全栈示例：veb + tmpl + static + auth + orm/SQLite（Web 版通讯录，带登录/CSRF）
-└── bgjob/         # 后台任务：task 工作池 + 退避重试 + 优雅停止
+├── bgjob/         # 后台任务：task 工作池 + 退避重试 + 优雅停止
+└── config/        # 分层配置：默认值 / .env / 环境变量 / flag + 密钥文件
 ```
 
 默认 C/TCC 产物依赖 libc；Legacy 汇编 AOT 才是不依赖 libc 的静态 ELF。
@@ -102,6 +103,7 @@ ld -o /tmp/hello /tmp/hello.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
 | `multi_file/` | `v.mod` 项目根下的 `greet` / `shapes` 两个模块目录 |
 | `web/contacts/` | 全栈示例：veb + tmpl + static + auth + orm/SQLite，Web 版通讯录（带登录/CSRF） |
 | `bgjob/` | 后台任务示例：`task` 工作池 + 指数退避重试 + 优雅停止（含 web 接入片段） |
+| `config/` | 分层配置示例：默认值 / `.env` / 环境变量 / flag 四层，分环境文件与密钥文件 |
 
 `advanced/` 与 `features/` 下的示例覆盖超出里程碑 3 基础语法子集的能力，因此不进入
 token/AST 逐字节比对；它们仍由解释器、AOT 和 `vgen` 的功能回归覆盖。

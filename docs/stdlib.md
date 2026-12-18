@@ -928,7 +928,69 @@ pool.close(5000)                    // 排空 → 关队列 → join → 释放�
 - **队列只能搬 64 位**：`Job` 本身是位模式（函数指针），所以能过 `Chan`；字符串、数组、
   `map` 不能过 `Chan`，要带参数就捕获进闭包。
 
-## 26. 已知缺口（别在这儿找）
+## 26. `config`（分层配置、`.env`、密钥、分环境）
+
+配置是**启动时装配好的只读快照**。四层，优先级从高到低：`set`（命令行落点）/
+环境变量 `<PREFIX>_<KEY>` / `.env` 文件 / `with_default`。查找时逐层实时判定，
+不预先合并成大表，所以 `origin` 能准确说出「这个值是谁给的」。
+
+```v
+import config
+
+base := config.new_settings('contacts', 'dev', 'CONTACTS')   // 前缀默认取 app 的大写
+step := base.with_default('port', '8080')
+step2 := step.with_default('log_level', 'info')
+s, err := config.load_profile(step2, 'config')   // config/contacts.env + config/contacts.dev.env
+if err != '' {
+	println(err)
+}
+println(s.str('port'))       // 8080
+println(s.origin('port'))    // default / file / env / override / missing
+println(s.summary())         // 敏感键只显示长度
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `new_settings(app, env, prefix) Settings` | 用真实 `os.getenv`；`prefix` 空则取 `app` 大写；`env` 空按 `dev` |
+| `new_settings_with(app, env, prefix, getenv fn (string) string) Settings` | 注入环境变量读取器（用例靠它模拟 env） |
+| `(s) with_default(key, value)` / `with_defaults(pairs)` | 写最低层；返回新快照 |
+| `(s) set(key, value)` | 写最高层（CLI 覆盖） |
+| `(s) str(key)` / `int_of(key, fallback)` / `bool_of(key, fallback)` | 取值；整数/布尔解析失败给 fallback |
+| `(s) has(key)` / `origin(key)` | 是否存在 / 来源层名 |
+| `(s) keys()` | defaults + entries + overrides 去重保序；**枚举不到只在 env 里的键** |
+| `(s) missing(keys)` / `require(keys)` / `validate(secret_keys)` | 缺项列表 / 缺口错误文案 / 环境名 + prod 密钥校验 |
+| `(s) recent_file()` / `(s) summary()` | 最后加载的文件 / 多行可打印摘要（脱敏） |
+| `load_file(s, path)` / `load_file_if_exists(s, path)` | 叠一个 `.env`；前者文件不存在算错 |
+| `load_profile(s, dir)` | `<dir>/<app>.env` 打底 + `<dir>/<app>.<env>.env` 覆盖 |
+| `profile_base(dir, app)` / `profile_env(dir, app, env)` | 两个路径的拼接规则（目录带不带分隔符都行） |
+| `parse_env_text(text)` / `parse_env_line(raw, lineno)` | 解析整份 / 单行，返回键值、是否键值行、带行号的错误 |
+| `parse_int(text)` / `parse_bool(text)` / `key_valid(key)` | 标量解析与键名校验 |
+| `gen_secret(nbytes) string` | hex 随机串（长度 2n，n 钳在 16..4096） |
+| `load_or_create_secret(path, nbytes) (string, string)` | 有则读、无则生成落盘；幂等 |
+| `secret_ok(v) bool` / `is_secret_key(key) bool` / `redact(s, key)` | 长度下限（32）/ 敏感键猜测 / 脱敏取值 |
+
+- **不要用 `mut out := s` 复制快照**：本子集的结构体是堆对象 Value，`mut out := s`
+  只复制引用，随后 `out.entries = ...` 生成 `((S*)v_out.u.p)->f_entries = ...`，改的
+  就是**原件**（实测三份快照的 `len` 全变成 2）。模块内部统一用结构体字面量重建
+  （`rebuild`）；业务代码只用 `with_default` / `set`，它们返回新对象。
+- **函数类型字段必须放 `pub:` 段**：写进 `pub mut:` 段时 C 生成会把它当数据指针，
+  编译报 `error: function pointer expected`。
+- **本地变量别叫 `eq` / `lt` / `len` / `str`**：生成名 `v_eq` 会遮蔽运行时 helper，
+  同样报 `function pointer expected`（`parse.v` 里踩过，改名 `at`）。
+- `.env` 语法：`KEY=value`、可选 `export ` 前缀、两侧同种引号整体剥离、未加引号时
+  ` #` 之后算注释。不支持多行值、`\n` 转义与 `${VAR}` 展开。错误带行号，`load_file`
+  只报第一条。
+- **`load_profile` 宁可起不来**：目录不存在、底稿 `<app>.env` 缺失都算错误，不静默
+  退回默认值（配置目录写错却跑在错误端口上，比起不来更危险）。
+- 环境变量读成空串视为「没设置」，故意留空要显式 `set`。
+- **密钥不进 `.env`**：`load_or_create_secret` 幂等（同一路径反复调用值不变），目录
+  不自动创建；文件权限不在本模块管（Windows 上也没 chmod）。
+- `gen_secret` 依赖 `crypto.rand` 的系统源；两条都拿不到时它退回时钟混合，那种值只
+  能区分实例，不能当签名密钥。
+
+用例 `tests/c_only/stdlib/config_{layers,parse,profile,secret}.v`，示例 `examples/config`。
+
+## 27. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

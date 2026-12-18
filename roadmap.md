@@ -933,7 +933,16 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       不 import `veb`/`sqlite`，任务要写库就捕获 `sqlite.Db` 句柄。
       用例 `tests/c_only/stdlib/task_retry.v`、`task_pool.v`、`task_shutdown.v`；
       示例 `examples/bgjob`）
-- [ ] 配置：环境变量/配置文件、密钥管理、开发/生产分环境
+- [x] 配置：环境变量/配置文件、密钥管理、开发/生产分环境
+      （`vlib/config`：`Settings` 是启动时装配的只读快照，`with_default`/`set`/
+      `load_file` 都返回新对象 —— 靠结构体字面量 `rebuild` 复制，`mut out := s`
+      只复制引用会改到原件；四层优先级 `set`(CLI) > 环境变量 `<PREFIX>_<KEY>` >
+      `.env` > 默认值，`origin` 报来源。`.env` 支持 `export `、同种引号、` #` 行内
+      注释、CRLF/BOM、重复键后者胜、错误带行号。分环境 `load_profile(dir)` 叠
+      `app.env` + `app.<env>.env`，目录或底稿缺失直接报错。密钥 `gen_secret`/
+      `load_or_create_secret`（幂等）/`secret_ok`/`redact`/`summary` 脱敏。
+      `validate` 校验环境名与 prod 密钥长度。用例 `config_{layers,parse,profile,
+      secret}.v`；示例 `examples/config`）
 - [ ] 参考应用 `vlang-board`：用户、登录、文章、评论、分页、搜索、i18n、管理页
 - [ ] 部署：Linux 单二进制、Windows exe、Dockerfile、启动脚本
 - [ ] `v new` 创建项目，`v run` 一条命令启动

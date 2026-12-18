@@ -37,6 +37,8 @@ __pycache__/
 /examples/**/*.exe
 /examples/**/*.db
 /examples/**/*.log
+# secrets generated on first run (never commit these)
+/examples/**/*.secret
 # runtime copies a compiler run writes next to an example entry point
 /examples/**/funcs.c
 /examples/**/messages.h

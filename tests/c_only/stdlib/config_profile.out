@@ -1,0 +1,14 @@
+dev port=9090 mode=shared debug=true
+dev origin port=file loaded=2
+prod port=8080 host=0.0.0.0 mode=prod
+prod files=cfgdir/contacts.env cfgdir/contacts.prod.env
+test port=8080 err=[] loaded=1
+missing err=true
+optional err=[] loaded=0
+broken err=true [config: line 2 has no "=": broken line]
+nodir err=true
+nobase err=true
+paths=cfgdir/contacts.env cfgdir/contacts.prod.env
+paths slash=cfgdir/contacts.env bare=contacts.env
+env name default=dev upper=prod
+known dev=true staging=false

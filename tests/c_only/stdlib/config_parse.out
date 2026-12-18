@@ -1,0 +1,20 @@
+pairs=6 errs=0
+  port=[8080]
+  db.host=[1.2.3.4]
+  name=[x y]
+  note=[z]
+  hash=[p#1]
+  empty=[]
+dup pairs=2 errs=0
+dup value=2 origin=file err=[]
+bad pairs=1 errs=3
+  config: line 2 has no "=": no separator
+  config: line 3 has an empty key: =novalue
+  config: line 4 has an invalid key "bad key"
+first_err_line2=true
+bom pairs=1 errs=0 key=port value=9
+int 42=42/true -42=-42/true +7=7/true spaces=12/true
+int empty=0/false junk=0/false bare=0/false
+bool 1=true/true TRUE=true/true yes=true/true off=false/true
+bool maybe=false/false
+key ok=true dash=true bad=false empty=false

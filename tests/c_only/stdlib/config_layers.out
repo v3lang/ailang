@@ -1,0 +1,26 @@
+env_name=dev prefix=DEMO
+default port=9000 origin=env
+env port=9000 origin=env
+file host=10.0.0.9 origin=file
+file port=9000 origin=env
+cli port=3000 origin=override untouched=9000
+snapshot keys base=0 file=2 cli=2
+int=3000 fallback=7 bad=55
+bool debug=false quiet=true missing=true
+missing=2 db.path/session_secret
+require_ok=[]
+require_err=[config: env dev is missing required keys: session_secret]
+envvar=DEMO_DB_HOST DEMO_LOG_LEVEL
+has port=true nope=false origin=missing
+keys=host port 
+plain port=8080 origin=default
+unknown=[config: unknown environment "staging", expected one of: dev, prod, test]
+prod_nosecret=[config: env prod requires a non-empty session_secret]
+prod_short=[config: session_secret is too short (5 chars, need >= 32)]
+prod_ok=[]
+config app=demo env=dev prefix=DEMO file=- loaded=0
+  port = 8080 (default)
+  session_secret = *** (16) (default)
+  db.password = *** (7) (default)
+
+done

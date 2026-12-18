@@ -25,6 +25,25 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`config` 分层配置（P5 第八项，2026-12-18）**：`vlib/config` 提供「启动时装配好的
+  只读配置快照」。四层优先级 `set`（CLI 落点）> 环境变量 `<PREFIX>_<KEY>` > `.env`
+  文件 > `with_default`，`origin` 能报出每个值来自哪一层。
+
+  - 快照**不可变**：`with_default`/`with_defaults`/`set`/`load_file` 都返回新对象。
+    实现上不能写 `mut out := s` —— 本子集结构体是堆对象 Value，那只是复制引用，
+    随后改字段会改到原件（实测三份快照的 `len` 全变成 2）；模块内部统一用结构体
+    字面量 `rebuild` 重建。
+  - `.env` 解析：`KEY=value`、可选 `export ` 前缀、两侧同种引号剥离、未加引号时
+    ` #` 起注释、CRLF/BOM 兼容、重复键后者胜；错误带行号
+    （`config: line 3 has an empty key: =novalue`）。
+  - 分环境：`profile_base`/`profile_env` + `load_profile(dir)` 叠 `app.env` 与
+    `app.<env>.env`；**目录不存在或底稿缺失直接报错**，不静默退回默认值。
+  - 密钥：`gen_secret`（走 `crypto.rand.hex`，16..4096 字节）、
+    `load_or_create_secret`（幂等落盘）、`secret_ok`（>= 32 字符）、
+    `is_secret_key`/`redact`/`summary` 脱敏输出。
+  - 校验：`missing`/`require`/`validate`（环境名白名单 + prod 下密钥非空且够长）。
+  - 用例 `tests/c_only/stdlib/config_{layers,parse,profile,secret}.v`；
+    示例 `examples/config`（默认值 → 文件 → 环境变量 → flag 的完整链路）。
 - **`task` 后台任务（P5 第七项，2026-12-18）**：`vlib/task` 提供工作池、指数退避重试与
   优雅停止，只依赖 `sync`/`thread`/`runtime`（不 import `veb` 或 `sqlite`）。
 
