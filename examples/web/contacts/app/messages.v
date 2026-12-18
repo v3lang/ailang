@@ -1,6 +1,7 @@
 // 这个示例的全部用户可见文案。代码里只引用常量，`{...}` 由 fill 系列替换。
 module app
 
+pub const msg_no_lib = 'contacts: sqlite3 library not found (tried: {libs}); pass -lib <path> or set V_SQLITE_DLL'
 pub const msg_no_db = 'contacts: cannot open database `{path}`: {why}'
 pub const msg_bad_id = 'contacts: bad contact id `{id}`'
 pub const msg_no_contact = 'contacts: contact {id} not found'

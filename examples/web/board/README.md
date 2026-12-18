@@ -47,6 +47,27 @@ examples\web\board\board.exe -port 19600 -db board.db
 flag：`-host` `-port` `-db` `-lib`（sqlite3 动态库路径）`-seed`（空库灌示例内容）
 `-admin-pass`（空用户库时创建管理员的密码）。
 
+## sqlite3 动态库
+
+库是运行时加载的，编译不需要它；`third/sqlite3/sqlite3.dll` 不入库，新克隆的仓库里
+没有这个文件。`-lib` 为空时按下面的顺序挑第一个能加载的：
+
+1. 环境变量 `V_SQLITE_DLL`
+2. `sqlite3.dll`（Windows 的 exe 目录与 PATH / Linux 的 `libsqlite3.so`）
+3. exe 同目录的 `sqlite3.dll`
+4. 从 exe 目录向上最多 6 层找到的仓库 `third/sqlite3/sqlite3.dll`
+5. cwd 相对的 `third/sqlite3/sqlite3.dll`（从仓库根启动时）
+
+所以从仓库根或 `examples/web/board/` 里启动都能跑；把 exe 拷到别处时，把
+`sqlite3.dll` 放在它旁边即可。一个都找不到会打印
+
+```
+board: sqlite3 library not found (tried: ...); pass -lib <path> or set V_SQLITE_DLL
+```
+
+库找到了但数据库文件打不开（目录不存在、没权限）则打印
+`board: cannot open database ...: <SQLite 自己的消息>`。
+
 ## 路由
 
 | 方法 | 路径 | 说明 |

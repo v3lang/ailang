@@ -1,5 +1,7 @@
 missing_ok=false
+probe_bad=false
 opened=true
+probe_good=true
 created=true
 inserted=true
 rows=3

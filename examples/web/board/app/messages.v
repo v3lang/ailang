@@ -3,6 +3,7 @@
 module app
 
 // 启动期错误。
+pub const msg_no_lib = 'board: sqlite3 library not found (tried: {libs}); pass -lib <path> or set V_SQLITE_DLL'
 pub const msg_no_db = 'board: cannot open database `{path}`: {why}'
 pub const msg_no_catalog = 'board: cannot load i18n catalog `{path}`: {why}'
 pub const msg_no_templates = 'board: cannot load templates: {why}'

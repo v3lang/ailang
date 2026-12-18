@@ -40,17 +40,100 @@ pub fn model() orm.Model {
 	return m
 }
 
-// open_db 打开数据库：`lib` 非空就用它，否则先试系统路径上的 `sqlite3.dll`，
-// 再退回仓库自带的 `third/sqlite3/sqlite3.dll`（与测试里的解析顺序一致）。
-pub fn open_db(lib string, path string) sqlite.Db {
-	if lib != '' {
-		return sqlite.open_lib(lib, path)
+// lib_candidates 依次列出候选的 sqlite3 动态库：显式 `-lib`、`V_SQLITE_DLL`、
+// 系统路径上的 `sqlite3.dll`、exe 同目录、从 exe 目录向上找到的仓库
+// `third/sqlite3/sqlite3.dll`，最后是 cwd 相对的同一路径（从仓库根启动时）。
+// 这样无论从仓库根、例子目录、还是把 exe 拷到别处运行，都能找到库。
+pub fn lib_candidates(explicit string) []string {
+	mut out := []string{}
+	if explicit != '' {
+		out << explicit
+		return out
 	}
-	probe := sqlite.open_lib('sqlite3.dll', path)
-	if probe.ok() {
-		return probe
+	env := os.getenv('V_SQLITE_DLL')
+	if env != '' {
+		out << env
 	}
-	return sqlite.open_lib('third/sqlite3/sqlite3.dll', path)
+	out << 'sqlite3.dll'
+	base := os.dir(os.executable())
+	out << os.join_path(base, 'sqlite3.dll')
+	root := repo_root(base)
+	if root != '' {
+		path := os.join_path(root, 'third/sqlite3/sqlite3.dll')
+		if !has_text(out, path) {
+			out << path
+		}
+	}
+	if !has_text(out, 'third/sqlite3/sqlite3.dll') {
+		out << 'third/sqlite3/sqlite3.dll'
+	}
+	return out
+}
+
+// repo_root 从 dir 起向上最多 6 层找带 `vlib/` 与 `third/` 的仓库根（找不到返回空串）。
+fn repo_root(dir string) string {
+	mut cur := dir
+	mut i := 0
+	for i < 6 {
+		if os.is_dir(os.join_path(cur, 'vlib')) && os.is_dir(os.join_path(cur, 'third')) {
+			return cur
+		}
+		parent := os.dir(cur)
+		if parent == '' || parent == cur {
+			break
+		}
+		cur = parent
+		i = i + 1
+	}
+	return ''
+}
+
+fn has_text(items []string, want string) bool {
+	mut i := 0
+	for i < items.len {
+		if items[i] == want {
+			return true
+		}
+		i = i + 1
+	}
+	return false
+}
+
+fn list_text(items []string) string {
+	mut out := ''
+	mut i := 0
+	for i < items.len {
+		if i > 0 {
+			out = out + ', '
+		}
+		out = out + items[i]
+		i = i + 1
+	}
+	return out
+}
+
+// open_db 打开数据库：`lib` 非空就用它，否则按 lib_candidates 的顺序探测，
+// 先用内存库确认库能加载，再用它打开 `path`。第二个返回值是给调用方打印的
+// 错误（空串表示成功）——「库没找到」和「库找到了但路径打不开」分开报。
+pub fn open_db(lib string, path string) (sqlite.Db, string) {
+	cands := lib_candidates(lib)
+	mut found := ''
+	mut i := 0
+	for i < cands.len {
+		if sqlite.probe(cands[i]) {
+			found = cands[i]
+			break
+		}
+		i = i + 1
+	}
+	if found == '' {
+		return sqlite.Db{}, fill1(msg_no_lib, 'libs', list_text(cands))
+	}
+	d := sqlite.open_lib(found, path)
+	if !d.ok() {
+		return d, fill2(msg_no_db, 'path', path, 'why', d.error())
+	}
+	return d, ''
 }
 
 // setup 建表并（可选）灌示例数据。返回 (应用的迁移条数, 错误文本)；

@@ -120,6 +120,16 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Fixed
 
+- **两个 Web 示例找不到 sqlite3 库，却被报成「打不开数据库」**：`third/sqlite3/sqlite3.dll`
+  不入库（gitignore），旧 `open_db` 只试 `sqlite3.dll` 与 cwd 相对的 `third/sqlite3/…`，
+  所以从 `examples/web/<name>/` 里启动必然加载失败；而 `error()` 把「库没加载」（-1）和
+  「库加载了但 `sqlite3_open` 失败」（-3）报成同一句 `cannot open sqlite database`，
+  看着像路径问题。现在 `open_db` 按 `-lib` → `V_SQLITE_DLL` → `sqlite3.dll` → exe 同目录
+  → 从 exe 目录向上找到的仓库 `third/sqlite3/` → cwd 相对 挑第一个能用的库（新增
+  `sqlite.probe(lib)`，只开内存库、不碰磁盘），并把「库没找到」（列出试过的候选 +
+  提示 `-lib`/`V_SQLITE_DLL`）与「库文件打不开」（附 SQLite 自己的消息）分开报。
+  实测：从 `examples/web/board` 与 `examples/web/contacts` 里直接启动都能建库并起服务；
+  `-lib nosuch.dll` 打印 `sqlite3 library not found (tried: nosuch.dll)`。
 - **模板 `}` 与 `@else` 之间不能有空白**：`@if a { A } @else { B }`（哪怕只是换行后写
   `@else`）会报 `` `@else` without `@if` ``，只有紧贴的 `}@else{` 能用——而文档一直写着
   支持 `@else if`/`@else`，写模板的人第一反应就是带空格。`if_body` 现在先记位置、

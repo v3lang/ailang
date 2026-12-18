@@ -15,6 +15,8 @@ fn main() {
 	missing := sqlite.open_lib('no_such_sqlite_library.dll', ':memory:')
 	println('missing_ok=${missing.ok()}')
 	missing.close()
+	// probe 只开内存库试探库能不能用，不碰磁盘：坏名字必须 false。
+	println('probe_bad=${sqlite.probe('no_such_sqlite_library.dll')}')
 
 	d := sqlite.open_lib(lib, ':memory:')
 	if !d.ok() {
@@ -22,6 +24,7 @@ fn main() {
 		return
 	}
 	println('opened=true')
+	println('probe_good=${sqlite.probe(lib)}')
 
 	created := d.exec('CREATE TABLE t (id INTEGER, name TEXT)')
 	println('created=${created}')

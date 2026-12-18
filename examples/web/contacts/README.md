@@ -46,9 +46,30 @@ examples/web/contacts/contacts -port 19500 -db contacts.db -admin-pass 'change-m
 | `-host` | `127.0.0.1` | 监听地址；本机拦回环时用 `0.0.0.0` |
 | `-port` | `19500` | HTTP 端口 |
 | `-db` | `contacts.db` | SQLite 文件；首次启动自动建表 |
-| `-lib` | 空 | sqlite3 动态库路径；空则先找系统路径，再找 `third/sqlite3/sqlite3.dll` |
+| `-lib` | 空 | sqlite3 动态库路径；空则自动找（见下节） |
 | `-seed` | `true` | 空库时写入 3 条示例联系人 |
 | `-admin-pass` | `admin12345` | **仅在用户表为空时**生效；生产必须改，至少 8 位 |
+
+## sqlite3 动态库
+
+库是运行时加载的，编译不需要它；`third/sqlite3/sqlite3.dll` 不入库，新克隆的仓库里
+没有这个文件。`-lib` 为空时按下面的顺序挑第一个能加载的：
+
+1. 环境变量 `V_SQLITE_DLL`
+2. `sqlite3.dll`（Windows 的 exe 目录与 PATH / Linux 的 `libsqlite3.so`）
+3. exe 同目录的 `sqlite3.dll`
+4. 从 exe 目录向上最多 6 层找到的仓库 `third/sqlite3/sqlite3.dll`
+5. cwd 相对的 `third/sqlite3/sqlite3.dll`（从仓库根启动时）
+
+所以从仓库根或 `examples/web/contacts/` 里启动都能跑；把 exe 拷到别处时，把
+`sqlite3.dll` 放在它旁边即可。一个都找不到会打印
+
+```
+contacts: sqlite3 library not found (tried: ...); pass -lib <path> or set V_SQLITE_DLL
+```
+
+库找到了但数据库文件打不开（目录不存在、没权限）则打印
+`contacts: cannot open database ...: <SQLite 自己的消息>`。
 
 ## 路由
 

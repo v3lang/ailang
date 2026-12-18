@@ -45,6 +45,16 @@ pub fn (d Db) ok() bool {
 	return C.v_sqlite_ok(d.h) > 0
 }
 
+// probe reports whether `lib` can be loaded and exposes the entry points the
+// wrapper needs. It opens an in-memory database so nothing touches the disk;
+// use it to pick a library name (or a candidate list) before opening a real path.
+pub fn probe(lib string) bool {
+	d := open_lib(lib, ':memory:')
+	found := d.ok()
+	d.close()
+	return found
+}
+
 // exec runs every statement in `sql` to completion.
 pub fn (d Db) exec(sql string) bool {
 	return C.v_sqlite_exec(d.h, sql) > 0

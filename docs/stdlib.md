@@ -497,6 +497,7 @@ fn main() {
 | 签名 | 说明 |
 | --- | --- |
 | `open(path string) Db` / `open_lib(lib string, path string) Db` | 打开数据库（后者指定库文件） |
+| `probe(lib string) bool` | 只开一个内存库，试探这个库名能不能加载（挑库用，不碰磁盘） |
 | `(d Db) ok() bool` / `error() string` / `close()` | 生命周期 |
 | `(d Db) exec(sql string) bool` | 执行 DDL/DML |
 | `(d Db) query_int(sql string) int` / `query_text(sql string) string` | 取第一行第一列 |
@@ -509,6 +510,15 @@ fn main() {
 | `(s Stmt) cols() int` / `col_type(i int) int` / `col_int(i int) int` / `col_text(i int) string` / `col_null(i int) bool` | 取列（0 基）；类型常量 `col_int/col_float/col_text/col_blob/col_null` |
 
 没装 sqlite3 的机器上 `open` 失败，用例打印 `SKIP:` 自证跳过而不是报错。
+
+- **`LoadLibraryA("sqlite3.dll")` 只搜 exe 目录与 PATH，不搜仓库**：库文件放在
+  `third/sqlite3/`（不入库），所以从例子目录启动时必须给 `-lib`、设 `V_SQLITE_DLL`，
+  或者把 `sqlite3.dll` 放到 exe 旁边。示例程序的 `app.open_db` 因此按
+  `-lib` → `V_SQLITE_DLL` → `sqlite3.dll` → exe 同目录 → 从 exe 目录向上找到的仓库
+  `third/sqlite3/` → cwd 相对路径 的顺序挑，`probe` 用来判断某个候选能不能加载。
+- **`error()` 的 `cannot open sqlite database` 有两种来源**：库没加载（-1）和
+  库加载了但 `sqlite3_open` 失败（-3）。要区分就先 `probe`，再打开真实路径——
+  前者的修法是把库放对位置，后者看 SQLite 自己的 errmsg（目录不存在、权限）。
 
 ## 19. `veb` 路由框架
 

@@ -32,9 +32,9 @@ fn main() {
 	seed := fs.get_bool('seed')
 	admin_pass := fs.get_string('admin-pass')
 
-	d := app.open_db(lib, db_path)
-	if !d.ok() {
-		println(app.fill2(app.msg_no_db, 'path', db_path, 'why', d.error()))
+	d, derr := app.open_db(lib, db_path)
+	if derr != '' {
+		println(derr)
 		return
 	}
 	n, serr := app.setup(d, seed, admin_pass)
