@@ -34,6 +34,22 @@ header .brand {
   margin-right: auto;
 }
 
+header .who {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+header form.inline { margin: 0; }
+
+button.link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--brand);
+  font-size: 13px;
+  text-decoration: underline;
+}
+
 main {
   max-width: 880px;
   margin: 0 auto;

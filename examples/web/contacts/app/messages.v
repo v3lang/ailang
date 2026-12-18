@@ -8,6 +8,12 @@ pub const msg_no_contact = 'contacts: contact {id} not found'
 // 表单校验文案（直接展示在页面上）。
 pub const msg_name_required = '姓名不能为空'
 
+// 登录/会话相关。
+pub const msg_title_login = '登录'
+pub const msg_login_bad = '用户名或密码不正确'
+pub const msg_login_store = 'contacts: cannot create session'
+pub const msg_csrf_failed = 'contacts: CSRF token missing or invalid'
+
 // 页面标题与按钮文案。
 pub const msg_title_list = '通讯录'
 pub const msg_title_new = '新增联系人'

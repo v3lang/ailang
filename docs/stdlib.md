@@ -811,7 +811,67 @@ p.close_all()                              // 幂等，并可重复调用
   这是本子集最容易踩的一条，`open_pool_lib` 已处理好；自己包 Mutex 时要照做。
 - **`Pool.close_all` 之后再 `acquire` 没有意义**：句柄已释放，`at(i)` 返回空 `Db`。
 
-## 24. 已知缺口（别在这儿找）
+## 24. `auth`（会话、口令哈希、CSRF、CORS、安全头）
+
+认证相关的安全原语。**不 import `veb`**（否则 `veb`↔`auth` 成环），只依赖
+`net.http` / `sqlite` / `crypto.*`；中间件与守卫写在应用侧（示例见
+`examples/web/contacts/app/auth.v`）。
+
+本子集没有 `mut` 形参，所以「给响应补头」的函数都是**进一个 `Response`、出一个
+`Response`**；会话存储用 SQLite 表而不是进程内 map（闭包按值捕获 + 数组 push 会与
+原件分家，而 `sqlite.Db` 是句柄，拷贝共享同一连接）。
+
+```v
+import auth
+import sqlite
+
+// 口令
+h := auth.hash_password('correct horse')          // sha256$12000$<salt>$<hash>
+assert auth.verify_password('correct horse', h)
+assert !auth.verify_password('Correct horse', h)  // 大小写敏感
+assert auth.password_ok('12345678')               // 至少 8 字符
+
+// 会话（表在同一个 Db 里）
+d := sqlite.open('app.db')
+s := auth.new_sessions(d, 8 * 3600 * 1000)        // TTL 毫秒
+s.init()                                          // 建表 + 过期索引，幂等
+id := s.create('ada')
+sess := s.find(id)                                // 过期即删，返回 id == ''
+s.destroy(id)                                     // 退出登录
+n := s.sweep()                                    // 清过期行，返回条数
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `hash_password(plain string) string` / `hash_password_iter(plain, iterations)` | 生成 `sha256$<iter>$<salt_hex>$<hash_hex>`；默认 12k 轮、16 字节盐 |
+| `verify_password(plain string, stored string) bool` | 按存库参数重算再比；格式不认识一律 false；恒定工作量比较 |
+| `password_ok(plain string) bool` | 长度下限检查（`min_password_len = 8`） |
+| `new_sessions(db sqlite.Db, ttl_ms i64) Sessions`；`(s) init() bool` | 会话门面；建表 `auth_sessions(id,user,csrf,created_ms,expires_ms)` |
+| `(s) create(user string) string` | 新建会话，返回 48 字符 id（ID 24 字节随机），失败空串 |
+| `(s) find(id string) Session` | 取会话；过期立即删并返回零值（`id == ''` 即无） |
+| `(s) destroy(id string) bool` / `(s) sweep() int` / `(s) count() int` | 删一条 / 清过期 / 计数 |
+| `from_request(s Sessions, req http.Request, cookie_name string) (Session, bool)` | 读 cookie → 查表 → 判过期一步到位（自由函数可多返回） |
+| `safe_equal(a, b string) bool` | 恒定工作量比较（令牌、摘要） |
+| `new_csrf() string` / `csrf_ok(expected, got string) bool` / `csrf_of(req) string` | 生成 / 比对 / 从 `X-CSRF-Token` 头或 `_csrf` 表单字段取值 |
+| `csrf_input(token string) string` | 生成隐藏输入框 |
+| `session_cookie(name, id string, max_age_sec int, secure bool) string` | `HttpOnly; SameSite=Lax; Path=/`（+ `Max-Age` / `Secure`），非法名回落默认名 |
+| `clear_cookie(name string) string` / `with_cookie(r http.Response, value string) http.Response` | 作废 cookie / 追加一条 `Set-Cookie`（不能走 `set_header`，同名会被替换） |
+| `new_cors(origins string) CorsPolicy`；`cors_allows(p, origin) bool`；`apply_cors(r, p, origin) http.Response`；`preflight(p, origin) http.Response` | 白名单（逗号分隔或 `*`）+ 预检 204；`*` 与 `credentials` 同时用时回显具体 Origin |
+| `security_headers(r http.Response, https bool) http.Response` | `nosniff` / `X-Frame-Options: DENY` / `Referrer-Policy` / `Permissions-Policy` / CSP；`https` 才加 HSTS |
+| `no_store(r http.Response) http.Response` | `Cache-Control: no-store` |
+| `client_ip(req http.Request) string` | 优先 `peer` 去端口，其次 `X-Forwarded-For` 第一段（与 `ops.client_key` 同口径） |
+
+- **`Set-Cookie` 必须追加**：`Response.set_header` 同名替换，一次下发多条 cookie
+  （会话 + CSRF + 主题）只能用 `auth.with_cookie`。
+- **会话表名固定**，不接受外部传入表名（那会成注入点）；`init()` 建表语句与索引都在
+  模块内，重复调用无害。
+- **口令哈希不是严格 PBKDF2**：位运算缺口让 block 索引拼装只能落 C 侧，这里用
+  「salt 前缀 + 迭代摘要链」，强度同阶、换语言要照抄规则；格式串带 `sha256$` 前缀，
+  将来按前缀分流即可升级。
+- **`crypto.rand` 的随机性依赖系统源**：Windows 走 `bcrypt.dll` 的 `BCryptGenRandom`，
+  POSIX 读 `/dev/urandom`；两者都不可用时退回「时钟 + 计数器」，只够区分值、不能当密钥。
+
+## 25. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

@@ -65,6 +65,7 @@
 | 静态资源 `vlib/static`（`new_site`/`set_cache`/`set_index`/`handler`；强 `ETag`=文件 sha256 前 16 位、`If-None-Match`→304、`Cache-Control`（`no-cache` 或 `public, max-age=N[, immutable]`）、按扩展名给 `Content-Type`、`..` 与含 `:` 路径段一律 404、`GET/HEAD` 之外 405；二进制正文按 `len != file_size` 显式 500，故无 gzip/Range） | 否 | 是 | 否 | 否 | `c-only` |
 | 运维面 `vlib/ops`（`health`/`ready` 探针 handler、`client_key` 分桶（`Request.peer` 去端口 → `X-Forwarded-For` 首段 → `-`）、`allow` 令牌桶纯函数、`retry_after_sec`、`too_many`（429 + `Retry-After`）、`uptime_text`）；配套 `net.http.Server.set_timeout`/`timeout_ms`/`stopped`、`stop()` 可写、`Request.peer`（`getpeername`）与 `veb.serve_app(app,host,port,timeout_ms)`；`run` 的 accept 失败改为 `break`，不再空转 | 否 | 是 | 否 | 否 | `c-only` |
 | 数据层 `vlib/sqlite` 预编译语句（`prepare`/`bind_text`/`bind_int`/`bind_null`/`step`/`reset`/`cols`/`col_type`/`col_int`/`col_text`/`col_null`/`finalize`、`changes`/`last_id`）与 `vlib/orm`（显式列声明的 `Model`/`Row`/`Cell`、`create_table`/`insert`/`update`/`delete`/`find`/`all`/`find_eq_text`/`count`/`exists`/`search`/`search_page`/`count_search`、`begin`/`commit`/`rollback`、`Migration`+`migrate`（`schema_migrations` 记版本、每条一个事务）、`Pool` 固定大小句柄池；值全走绑定，`LIKE` 转义 `%`/`_`/`\`）；端到端示例 `examples/web/contacts`（Web 版通讯录，见 `tests/run_web_example.py`） | 否 | 是 | 否 | 否 | `c-only` |
+| 认证与会话 `vlib/auth`（口令 `sha256$<iter>$<salt>$<hash>` 摘要链 + 恒定工作量校验、`auth_sessions` 表（TTL/过期即删/`from_request`）、CSRF 令牌跟会话走（头或 `_csrf`）、Cookie `HttpOnly; SameSite=Lax` + 追加下发、CORS 白名单 + 预检、安全头 nosniff/DENY/Referrer/Permissions/CSP/HSTS）；不 import `veb`，守卫在应用侧 `app.Guard`；`sqlite` 补 `bind_i64`/`col_i64` | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -865,8 +866,8 @@ fn main() {
 
 ## 无 Python 起步（C 种子）
 
-- `bootstrap/stage1.c` 是 `vtcc.py --no-opt selfhost/codegen.v` 的输出（3,592,559 字节，
-  SHA-256 `318D2DFE090A…`），已入库；`build_selfhost.sh` / `build_selfhost.ps1`
+- `bootstrap/stage1.c` 是 `vtcc.py --no-opt selfhost/codegen.v` 的输出（5,291,000 字节，
+  SHA-256 `2DA67592ADD1…`），已入库；`build_selfhost.sh` / `build_selfhost.ps1`
   （`make bootstrap`）把它编成 `bin/vlang-stage1`，再让这台编译器编自己出 `bin/vlang`
   ——**第一次构建不再需要 Python**。
 - 判据是不动点：每一步都用 `-c` 重算 C，与种子逐字节比较；种子平台中立
@@ -935,20 +936,23 @@ fn main() {
 | `make test` | 201 | 基础 182（解释器、AOT、token/AST、功能、负例、vgen、平台、消息、版本、模块查找）+ conformance golden 19 |
 | `make test-tcc` | 23 | C 产物与解释器逐项对比 |
 | `make test-ir` | 7 | IR 折叠/传播/死分支/循环环境/`--no-opt` |
-| `make test-c-only` | 332 | 166 个成功用例各跑优化开关（即 332 项检查）；Windows 上 332 项通过、2 项跳过（`udp_roundtrip` 在绑定时入站报文被丢，打印 `SKIP:` 自证），TCC 与 GCC 两份结果一致。`sqlite_basic`/`orm_crud` 需要 `V_SQLITE_DLL` 指向 `third/sqlite3/sqlite3.dll`（该目录不入库），`net` 组 10 项经局域网地址实测通过 |
+| `make test-c-only` | 340 | 170 个成功用例各跑优化开关（即 340 项检查）；Windows 上 340 项通过、0 项跳过（设了 `V_SQLITE_DLL` 后 sqlite 组不再走 `SKIP:` 分支），TCC 与 GCC 两份结果一致。`sqlite_basic`/`orm_crud`/`auth_session` 需要 `V_SQLITE_DLL` 指向 `third/sqlite3/sqlite3.dll`（该目录不入库），`net` 组 10 项经局域网地址实测通过 |
 | `make test-safety` | 6 | 安全基线：数组/字符串下标、切片越界、除零必须 abort（退出码 2 + 目录文案）；map 缺键读零值、64 位整数按补码回绕必须有确定输出 |
 | `make test-modules` | 83 | 32 个模块成功用例在优化开/关下运行；19 个加载/可见性/`v.mod`/FFI 诊断；四条工具链均 83/83 |
 | `make test-lexer` | 450 | `selfhost/lex.v` 对拍 `front.py`：全仓库 450 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
-| `make test-ast` | 454 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，454 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
-| `make test-cgen` | 212 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：212 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 211 个诊断/模块夹具跳过 |
-| `make test-selfhost` | 212 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 212 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-ast` | 466 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，466 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
+| `make test-cgen` | 225 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：225 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 221 个诊断/模块夹具跳过 |
+| `make test-selfhost` | 225 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 225 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
 | `make test-compile` | 37 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v`；S5 起另加 `--cc-opt` 白名单、开关确实到达 C 编译器、产物可运行、`-O0`/`-O2` 缓存不串味 |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
-当前总回归：`182 + 23 + 7 + 332 + 83 + 19 + 6 = 652` 项（`net` 组已按上文改用
-`VLANG_TEST_HOST` 复跑，332 项里 330 项通过、2 项自证跳过）；`tests/` 下共 394 个 `.v` 文件。
+当前总回归：`182 + 23 + 7 + 340 + 83 + 19 + 6 = 660` 项（`net` 组已按上文改用
+`VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，340 项全过、0 跳过）；`tests/` 下共 397 个 `.v` 文件。
+本轮同时复跑差分套件：词法 491/491、AST 466 + 25、C 生成 225/225、语义 343 例错配 2
+（历史两条 `examples/compiler/*` 文案差异，`--max-mismatch 2` 门禁内）、自举 F4 225 例 + F5 双不动点。
+`bin/vlang.exe` 7,665,664 字节（TCC）；种子 5,291,000 字节 / `2DA67592ADD1…`。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
 不计入 640。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
@@ -1011,13 +1015,13 @@ crypto 三个模块与一个用例后为 438/438，i18n 两个模块、一个用
 HTTP 服务端模块、纯函数用例与示例后为 445/445，P4-8 的 panic/结构化日志/JSON 1000 条
 等五个用例后为 450/450）。
 `make test-ast`（F2 AST dump 差分）同理不计入 634：`selfhost/parse.v` 与
-`tests/dump_ast.py` 的树形输出逐行比对同一批 `.v`（0.4.0 时 428 个），454 例一致、25 例是
+`tests/dump_ast.py` 的树形输出逐行比对同一批 `.v`（0.4.0 时 428 个），466 例一致、25 例是
 两侧都拒绝的诊断夹具，Windows TCC/GCC 与 Linux 均 0 差异（只比结构不比位置：dump
 本身不输出 `pos`，位置由 `make test-sem --check-pos` 单独比，见上）。
 `make test-cgen`（F3 C 代码生成差分）同样不在 633 内：`selfhost/codegen.v` 用本
 子集重写 `vtcc.py` 的 `CGen`，`tests/run_cgen_diff_tests.py` 以 `--no-opt` 生成
 参考 C 源码再逐字节比对，F3-6 收官后 200 个文件全部一致、0 个 `unsupported`
-（新增 UDP 用例后 201 个，再加固求值顺序后 202 个，加上 HTTP 两个用例为 204 个，再加 crypto 用例为 205 个、i18n 用例与示例为 207 个，HTTP 服务端用例与示例为 209 个，P4-8 的 panic/日志/JSON 用例后为 212 个）；
+（新增 UDP 用例后 201 个，再加固求值顺序后 202 个，加上 HTTP 两个用例为 204 个，再加 crypto 用例为 205 个、i18n 用例与示例为 207 个，HTTP 服务端用例与示例为 209 个，P4-8 的 panic/日志/JSON 用例后为 212 个，P5 六项（veb/tmpl/static/ops/orm/auth）后为 225 个）；
 `selfhost/codegen.v` 在 `--no-opt` 下生成的 C 与 Python 侧产物哈希相同，说明
 V 版生成器已经能生成自己。语料里再出现未覆盖构造时仍会打
 `codegen: unsupported ...` 并以 4 退出，驱动把它计成覆盖缺口而不是通过，

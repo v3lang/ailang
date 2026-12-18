@@ -28,6 +28,7 @@
 | `static` | `new_site`、`set_cache`、`set_index`、`handler`、`resolve/clean_rel`、`etag_for`、`matches_etag`、`cache_control/content_type` | 挂到 veb 的静态资源；ETag/304/缓存头；二进制正文显式 500，无 gzip/Range |
 | `ops` | `health`、`ready`、`client_key`、`allow`（令牌桶纯函数）、`retry_after_sec`、`too_many`、`uptime_text`、`now_ms` | 探针 + 限流 + 429；配套 `net.http.Server.set_timeout/stop` 与 `veb.serve_app`，超时与优雅停止落在 socket 层 |
 | `orm` | `new_model`（`add_pk/add_int/add_text/add_text_required/add_text_unique/add_text_default`）、`Row`/`Cell`、`create_table/insert/update/delete/find/all/find_eq_text/count/exists/search/search_page/count_search`、`begin/commit/rollback`、`new_migration`/`migrate`、`open_pool/open_pool_lib`/`Pool` | 建在 `sqlite` 预编译语句上；没有反射所以映射是显式列声明；值一律 `?` 绑定（注入免疫），`insert/update` 只写给了的列 |
+| `auth` | `hash_password/hash_password_iter/verify_password/password_ok`、`new_sessions`/`init/create/find/destroy/sweep/count`/`from_request`、`new_csrf/csrf_ok/csrf_of/csrf_input`、`session_cookie/clear_cookie/with_cookie`、`new_cors/cors_allows/apply_cors/preflight`、`security_headers/no_store`、`safe_equal/is_token/client_ip` | 不 import `veb`（避免成环），只依赖 `net.http`/`sqlite`/`crypto.*`；会话存 `auth_sessions` 表（句柄拷贝共享连接）；没有 `mut` 形参，补头函数都是「Response 进出」 |
 
 约束：
 

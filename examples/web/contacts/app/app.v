@@ -5,6 +5,7 @@
 //   - `../selftest/main.v`   —— 脱网 E2E（同一套路由，走真 socket 跑一遍增删改查）
 module app
 
+import auth
 import orm
 import os
 import sqlite
@@ -14,12 +15,13 @@ import tmpl
 const table = 'contacts'
 const page_size = 5
 
-// Store 是每个处理函数都要用到的共享状态：数据库、模型、解析好的模板。
+// Store 是每个处理函数都要用到的共享状态：数据库、模型、解析好的模板、会话表。
 pub struct Store {
 pub mut:
 	db    sqlite.Db
 	model orm.Model
 	pages tmpl.Set
+	sess  auth.Sessions
 }
 
 // search_columns 参与模糊搜索的列。
@@ -52,14 +54,20 @@ pub fn open_db(lib string, path string) sqlite.Db {
 }
 
 // setup 建表并（可选）灌示例数据。返回 (应用的迁移条数, 错误文本)；
-// 迁移走 `orm.migrate`，重复调用是空操作。
-pub fn setup(d sqlite.Db, seed bool) (int, string) {
+// 迁移走 `orm.migrate`，重复调用是空操作。`admin_pass` 只在用户表为空时使用。
+pub fn setup(d sqlite.Db, seed bool, admin_pass string) (int, string) {
 	m := model()
 	mut mg := orm.new_migration(1, 'create contacts')
 	mg.add(m.create_sql())
-	n, err := orm.migrate(d, [mg])
+	mut mg2 := orm.new_migration(2, 'create users')
+	mg2.add(users_model().create_sql())
+	n, err := orm.migrate(d, [mg, mg2])
 	if err != '' {
 		return 0, err
+	}
+	_created, aerr := seed_admin(d, admin_pass)
+	if aerr != '' {
+		return n, aerr
 	}
 	if seed {
 		cnt, cerr := orm.count(d, m)
@@ -91,10 +99,10 @@ fn seed_rows(d sqlite.Db, m orm.Model) {
 	}
 }
 
-// load_templates 从 `base/templates` 读三个页面模板，返回 (模板集, 错误文本)。
+// load_templates 从 `base/templates` 读四个页面模板，返回 (模板集, 错误文本)。
 pub fn load_templates(base string) (tmpl.Set, string) {
 	mut set := tmpl.new_set()
-	names := ['layout', 'list', 'form']
+	names := ['layout', 'list', 'form', 'login']
 	mut i := 0
 	for i < names.len {
 		p := os.join_path(base, 'templates/' + names[i] + '.html')

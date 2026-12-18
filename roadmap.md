@@ -913,7 +913,17 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       `LIKE` 搜索转义 `%`/`_`/`\` 并配 `ESCAPE '\'`。
       用例 `tests/c_only/stdlib/orm_crud.v`；端到端示例 `examples/web/contacts`（Web 版通讯录，
       `tests/run_web_example.py` 与 `selftest/main.out` 对拍））
-- [ ] 认证/会话：Cookie session、密码哈希、CSRF、CORS、安全头
+- [x] 认证/会话：Cookie session、密码哈希、CSRF、CORS、安全头
+      （`vlib/auth`：口令 `sha256$<iter>$<salt>$<hash>` 摘要链 + 恒定工作量校验；
+      会话存 `auth_sessions` 表（`create/find/destroy/sweep/count`、`from_request`），
+      TTL 毫秒、过期即删；CSRF 令牌跟会话走（头或 `_csrf` 字段）；
+      Cookie `HttpOnly; SameSite=Lax` + `with_cookie` 追加下发；CORS 白名单 + 预检 204
+      （`*` 与凭据回显 Origin）；安全头 nosniff/DENY/Referrer/Permissions/CSP/HSTS。
+      不 import `veb`（避免成环），守卫在应用侧 `app.Guard`；本子集无 `mut` 形参，
+      补头函数都是「Response 进出」。
+      用例 `tests/c_only/stdlib/auth_password.v`、`auth_session.v`、`auth_http.v`；
+      示例 `examples/web/contacts` 接入登录/退出/CSRF，`selftest` 覆盖未登录跳转、
+      错误口令 401、无 CSRF 403、退出后会话失效）
 - [ ] 后台任务：`spawn` + `chan` 工作池、重试、优雅停止
 - [ ] 配置：环境变量/配置文件、密钥管理、开发/生产分环境
 - [ ] 参考应用 `vlang-board`：用户、登录、文章、评论、分页、搜索、i18n、管理页

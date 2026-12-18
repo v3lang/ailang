@@ -1,0 +1,22 @@
+vlang_sid=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure
+vlang_sid=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0
+fallback=true
+set_cookie=2 content_type=text/plain; charset=utf-8
+csrf_form=tok123
+csrf_header=head123
+csrf_ok=true csrf_diff=false csrf_empty=false
+<input type="hidden" name="_csrf" value="abcdef">
+allow_a=true allow_c=false
+allow_empty=false
+acao=https://a.com vary=Origin
+off=false
+pre_status=204 pre_max=600
+pre_methods=GET, POST, PUT, PATCH, DELETE, OPTIONS
+star=*
+cred_origin=https://z.com cred=true
+nosniff=nosniff frame=DENY
+referrer=no-referrer hsts_http=true
+csp_len=138
+hsts=max-age=31536000; includeSubDomains
+cache=no-store
+client_ip=192.168.1.9

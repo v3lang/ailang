@@ -1,0 +1,19 @@
+<h2>@title</h2>
+
+@if has_error {
+<p class="error">@error</p>
+}
+
+<form class="card" method="post" action="/login">
+<label>用户名
+<input name="name" value="admin" required autocomplete="username" autofocus>
+</label>
+<label>密码
+<input name="pass" type="password" required autocomplete="current-password">
+</label>
+<div class="actions">
+<button type="submit">登录</button>
+</div>
+</form>
+
+<p class="meta">演示用默认账号 admin，密码由启动参数 <code>-admin-pass</code> 指定。</p>

@@ -1,0 +1,11 @@
+init=true init_again=true
+id_len=48 count=1
+find user=ada csrf_len=32 same_id=true
+missing=true empty=true
+from_request ok=true user=ada
+from_request_bad=false
+expired=true count_after_expire=0
+destroy=true destroy_again=false
+created3=true
+sweep=1 left=0
+cookie_fallback=true

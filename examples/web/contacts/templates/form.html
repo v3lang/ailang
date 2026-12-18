@@ -5,6 +5,7 @@
 }
 
 <form class="card" method="post" action="@action">
+<input type="hidden" name="_csrf" value="@csrf">
 <label>姓名 *
 <input name="name" value="@name" required maxlength="80">
 </label>

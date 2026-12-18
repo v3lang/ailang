@@ -22,6 +22,7 @@
 <td>@{c.note}</td>
 <td class="ops">
 <form method="post" action="/contacts/@{c.id}/delete">
+<input type="hidden" name="_csrf" value="@csrf">
 <button class="danger" type="submit">删除</button>
 </form>
 </td>

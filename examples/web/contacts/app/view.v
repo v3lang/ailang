@@ -18,10 +18,13 @@ pub fn contact_value(r orm.Row) json.Value {
 	return o
 }
 
-// list_value 是列表页的数据：行 + 搜索词 + 分页状态。
-pub fn list_value(rows []orm.Row, q string, page int, pages int, total int) json.Value {
+// list_value 是列表页的数据：行 + 搜索词 + 分页状态 + 当前用户/CSRF。
+pub fn list_value(rows []orm.Row, q string, page int, pages int, total int, user string, csrf string) json.Value {
 	mut v := json.empty_object()
 	v.set('title', json.of_string(msg_title_list))
+	v.set('user', json.of_string(user))
+	v.set('has_user', json.of_bool(user != ''))
+	v.set('csrf', json.of_string(csrf))
 	v.set('q', json.of_string(q))
 	v.set('page', json.of_int(page))
 	v.set('pages', json.of_int(pages))
@@ -43,9 +46,12 @@ pub fn list_value(rows []orm.Row, q string, page int, pages int, total int) json
 }
 
 // form_value 是新建/编辑共用的表单数据。`id` 为 0 表示新建。
-pub fn form_value(row orm.Row, id int, heading string, action string, button string, err string) json.Value {
+pub fn form_value(row orm.Row, id int, heading string, action string, button string, err string, user string, csrf string) json.Value {
 	mut v := json.empty_object()
 	v.set('title', json.of_string(heading))
+	v.set('user', json.of_string(user))
+	v.set('has_user', json.of_bool(user != ''))
+	v.set('csrf', json.of_string(csrf))
 	v.set('heading', json.of_string(heading))
 	v.set('action', json.of_string(action))
 	v.set('button', json.of_string(button))

@@ -25,6 +25,56 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`auth` 认证与会话（P5 第六项，2026-12-18）**：`vlib/auth` 是认证相关的安全原语，
+  **不 import `veb`**（否则成环），只依赖 `net.http`/`sqlite`/`crypto.*`。
+
+  - 口令：`hash_password`/`hash_password_iter` 生成 `sha256$<iter>$<salt>$<hash>`（默认 12k 轮、
+    16 字节盐、摘要链），`verify_password` 按存库参数重算并恒定工作量比较，格式不认识一律 false；
+    `password_ok` 做长度下限。
+  - 会话：`auth_sessions(id,user,csrf,created_ms,expires_ms)` 表（`new_sessions`/`init`/`create`/
+    `find`/`destroy`/`sweep`/`count`），过期在 `find` 时即删；`from_request` 一步完成
+    「读 cookie → 查表 → 判过期」。**存表而非进程内 map**：闭包按值捕获 + 数组 push 会与原件
+    分家，而 `sqlite.Db` 是句柄，拷贝共享同一连接，还顺带获得重启不丢会话。
+  - CSRF：`new_csrf`/`csrf_ok`/`csrf_of`（头 `X-CSRF-Token` 或 `_csrf` 表单字段）/
+    `csrf_input`，令牌跟会话走。
+  - Cookie：`session_cookie`（`HttpOnly; SameSite=Lax; Path=/`，可选 `Max-Age`/`Secure`）、
+    `clear_cookie`、`with_cookie`（**追加** `Set-Cookie`；`set_header` 同名会替换）。
+  - CORS：`new_cors`/`cors_allows`/`apply_cors`/`preflight`；`*` 与 `credentials` 同时用时
+    回显具体 Origin 并加 `Vary`。
+  - 安全头：`security_headers`（nosniff / DENY / Referrer-Policy / Permissions-Policy / CSP，
+    HTTPS 才加 HSTS）、`no_store`。本子集没有 `mut` 形参，这几个函数都是
+    「进一个 `Response`、出一个 `Response`」。
+  - 用例 `tests/c_only/stdlib/auth_password.v`、`auth_session.v`、`auth_http.v`。
+- **`sqlite` 补 `bind_i64` / `col_i64`**：毫秒时间戳超过 32 位，`bind_int`/`col_int`
+  会把会话的 `expires_ms` 截断。
+
+### Changed
+
+- **`examples/web/contacts` 加上登录（P5 第六项）**：新增 `app/auth.v`（用户表、登录/退出、
+  `app.Guard` 守卫）、`templates/login.html`；迁移升到 2（`users` 表），flag 增
+  `-admin-pass`（仅空用户库时生效）。守卫统一做「未登录 302 `/login`、POST 校验 CSRF、
+  补安全头」；`selftest` 覆盖未登录跳转、错误口令 401、无 CSRF 403、退出后会话失效。
+- `vlib/sqlite` 顶部能力边界注释更新：不再是「没有参数绑定」。
+- **回归（P5 第六项）**：C-only 从 332 项增到 340 项（成功用例 166 → 170），
+  设 `V_SQLITE_DLL` 后 TCC 是 340 通过、0 跳过、0 失败；GCC 是 339 通过 + 1 项 `chan_ring`
+  在 120 s 上限内没退出（既有并发抖动，单跑该用例 268 ms 通过，与本次改动无关）；
+  差分套件：词法 470/470、AST 466 + 25、C 生成 225/225、语义 343 例错配 2（历史两条）。
+  示例 `tests/run_web_example.py` 通过。
+
+### Fixed
+
+- **`vsem` 把常量初值的 AST 标签当类型名**：`const p = 'x'` 登记成 `str`，随后 `p.len`
+  被判成「对 str 取长度」而误拒（Python 侧同样代码通过）。抽出 `lit_type(tag)` 做规范化，
+  常量登记与 `expr_type` 共用同一张映射表；自举路径下示例 `selftest/main.v` 因此能编过。
+  语义差分随之从 3 条错配回到历史 2 条。
+- **C 生成与运行时符号撞名的坑**：V 侧局部变量 `lt` 生成为 `v_lt`，与运行时的比较辅助
+  `v_lt(a,b)` 冲突（TCC 报 `function pointer expected`，GCC 报 `called object 'v_lt' is not
+  a function`）。该局部改名 `lty` 即解；以后给局部变量取名要避开运行时的 `v_*` 短名。
+- **种子与自举产物重新生成**：`bootstrap/stage1.c` 变为 5,291,000 字节
+  （SHA-256 `2DA67592ADD1…`），`bin/vlang.exe` 7,665,664 字节；F5 的三个阶段仍逐字节相同。
+
+### Added
+
 - **`veb` 路由框架（P5 第一项，2026-12-16）**：`vlib/veb` 是 `net.http` 之上的一层路由，
   处理函数是 `fn (Ctx) http.Response`、中间件是 `fn (Handler) Handler`（用闭包包住 next），
   `dispatch(req)` 是**纯函数**，不需要 socket 就能把整条路由链跑一遍。

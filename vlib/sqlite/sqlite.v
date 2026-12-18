@@ -8,8 +8,8 @@ module sqlite
 // “dynamic libraries and SQLite” 一段。
 //
 // 能力边界（有意为之）：
-//   - 只读第一行第一列：`query_int`/`query_text` 各 prepare 一次、step 一次；
-//   - 没有参数绑定，SQL 请自行转义（本子集也没有 blob）；
+//   - 一次性查询只读第一行第一列：`query_int`/`query_text` 各 prepare 一次、step 一次；
+//   - 多行/多列/带参数走 `prepare` + `bind_*` + `step` + `col_*` + `finalize`；
 //   - `exec` 会一直 step 到结束，适合 CREATE/INSERT/UPDATE。
 
 fn C.v_sqlite_open(lib string, path string) voidptr
@@ -131,6 +131,11 @@ pub fn (s Stmt) bind_int(i int, v int) bool {
 	return C.v_sqlite_bind_int(s.st, i64(i), i64(v)) > 0
 }
 
+// bind_i64 绑定 64 位整数（毫秒时间戳超过 32 位，`bind_int` 会截断）。
+pub fn (s Stmt) bind_i64(i int, v i64) bool {
+	return C.v_sqlite_bind_int(s.st, i64(i), v) > 0
+}
+
 pub fn (s Stmt) bind_null(i int) bool {
 	return C.v_sqlite_bind_null(s.st, i64(i)) > 0
 }
@@ -156,6 +161,11 @@ pub fn (s Stmt) col_type(i int) int {
 
 pub fn (s Stmt) col_int(i int) int {
 	return int(C.v_sqlite_col_int64(s.st, i64(i)))
+}
+
+// col_i64 读 64 位整数列（毫秒时间戳必须走这里）。
+pub fn (s Stmt) col_i64(i int) i64 {
+	return C.v_sqlite_col_int64(s.st, i64(i))
 }
 
 pub fn (s Stmt) col_text(i int) string {

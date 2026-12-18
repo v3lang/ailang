@@ -878,7 +878,8 @@ fn (mut c Checker) collect(tree vparse.Node) {
 			}
 			mut t := ''
 			if cd.kids.len > 0 && cd.kids[0].tag != 'none' {
-				t = cd.kids[0].tag
+				// 字面量先规范化；表达式初值（`a + b`）留 '' 交由调用方放行。
+				t = lit_type(cd.kids[0].tag)
 			}
 			c.consts[name] = t
 			c.has_const[name] = true
@@ -1700,25 +1701,36 @@ fn (mut c Checker) check_exhaustive(stype string, seen map[string]bool) bool {
 	return false
 }
 
-// 表达式类型。返回 '' 表示“推断不出来”，调用方必须放行。
-fn (mut c Checker) expr_type(n vparse.Node) string {
-	if n.tag == 'int' {
+// lit_type 把字面量的 AST 标签规范成类型名；不是字面量就返回 ''。
+// 常量初值的类型登记也走这里：直接拿标签会把 `const p = 'x'` 记成 `str`，
+// 之后 `p.len` 就会被当成“对 str 取长度”而误拒。
+fn lit_type(tag string) string {
+	if tag == 'int' {
 		return 'int'
 	}
-	if n.tag == 'float' {
+	if tag == 'float' {
 		return 'f64'
 	}
-	if n.tag == 'str' || n.tag == 'istr' {
+	if tag == 'str' || tag == 'istr' {
 		return 'string'
 	}
-	if n.tag == 'bool' {
+	if tag == 'bool' {
 		return 'bool'
 	}
-	if n.tag == 'char' {
+	if tag == 'char' {
 		return 'rune'
 	}
-	if n.tag == 'none' {
+	if tag == 'none' {
 		return 'none'
+	}
+	return ''
+}
+
+// 表达式类型。返回 '' 表示“推断不出来”，调用方必须放行。
+fn (mut c Checker) expr_type(n vparse.Node) string {
+	lty := lit_type(n.tag)
+	if lty != '' {
+		return lty
 	}
 	if n.tag == 'unsafe' && n.kids.len > 0 && n.kids[0].tag == 'list' {
 		lk := n.kids[0]

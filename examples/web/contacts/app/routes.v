@@ -16,13 +16,16 @@ import strings
 import tmpl
 import veb
 
-// build 装配全部路由：页面、表单、健康检查、静态资源。
+// build 装配全部路由：登录、页面、表单、健康检查、静态资源。
 pub fn build(store Store, base string) veb.App {
 	mut a := veb.new_app()
 	cols := search_columns()
 	ps := page_size
 	site := static.new_site(os.join_path(base, 'public'), '/static')
 
+	a.get('/login', login_page(store, ''))
+	a.post('/login', login_submit(store))
+	a.post('/logout', logout_submit(store))
 	a.get('/', list_handler(store, cols, ps))
 	a.get('/contacts/new', new_handler(store))
 	a.post('/contacts', create_handler(store))
@@ -55,7 +58,9 @@ fn list_handler(store Store, cols []string, ps int) fn (veb.Ctx) http.Response {
 			return c.status(500, cerr)
 		}
 		pages := page_count(total, ps)
-		html, terr := tmpl.render_layout(store.pages, 'layout', 'list', list_value(rows, q, page, pages, total))
+		user := current_user(store, c)
+		token := current_csrf(store, c)
+		html, terr := tmpl.render_layout(store.pages, 'layout', 'list', list_value(rows, q, page, pages, total, user, token))
 		if terr != '' {
 			return c.status(500, terr)
 		}
@@ -70,7 +75,9 @@ fn new_handler(store Store) fn (veb.Ctx) http.Response {
 	btn := msg_button_save
 	return fn [store, head, act, btn] (c veb.Ctx) http.Response {
 		blank := orm.new_row()
-		html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(blank, 0, head, act, btn, ''))
+		user := current_user(store, c)
+		token := current_csrf(store, c)
+		html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(blank, 0, head, act, btn, '', user, token))
 		if terr != '' {
 			return c.status(500, terr)
 		}
@@ -86,8 +93,10 @@ fn create_handler(store Store) fn (veb.Ctx) http.Response {
 	need := msg_name_required
 	return fn [store, head, act, btn, need] (c veb.Ctx) http.Response {
 		row := row_of_form(c)
+		user := current_user(store, c)
+		token := current_csrf(store, c)
 		if row.text('name') == '' {
-			html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, 0, head, act, btn, need))
+			html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, 0, head, act, btn, need, user, token))
 			if terr != '' {
 				return c.status(500, terr)
 			}
@@ -119,7 +128,9 @@ fn edit_handler(store Store) fn (veb.Ctx) http.Response {
 		if !found {
 			return c.status(404, fill1(missing, 'id', '${id}'))
 		}
-		html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, id, head, '/contacts/' + '${id}', btn, ''))
+		user := current_user(store, c)
+		token := current_csrf(store, c)
+		html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, id, head, '/contacts/' + '${id}', btn, '', user, token))
 		if terr != '' {
 			return c.status(500, terr)
 		}
@@ -140,8 +151,10 @@ fn update_handler(store Store) fn (veb.Ctx) http.Response {
 			return c.status(400, fill1(bad, 'id', c.param('id')))
 		}
 		row := row_of_form(c)
+		user := current_user(store, c)
+		token := current_csrf(store, c)
 		if row.text('name') == '' {
-			html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, id, head, '/contacts/' + '${id}', btn, need))
+			html, terr := tmpl.render_layout(store.pages, 'layout', 'form', form_value(row, id, head, '/contacts/' + '${id}', btn, need, user, token))
 			if terr != '' {
 				return c.status(500, terr)
 			}

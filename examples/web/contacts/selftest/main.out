@@ -1,10 +1,16 @@
 db=ok
-migrated=1
+migrated=2
 seed=3
 bind=true
 healthz=200 body=ok
-list=200 total3=true has_ada=true
+login_required=302 location=/login
+login_page=200 has_form=true
+login_bad=401
+login_ok=302 sid_len=48
+list=200 total3=true has_ada=true has_admin=true
+csrf_len=32 security=nosniff
 search=200 hit=true miss=true
+create_no_csrf=403
 create=302 location=/
 created=200 has_new=true
 new_id_positive=true
@@ -16,4 +22,5 @@ missing=404
 invalid=422 msg=true
 pagination total=8 page2=200 rows_page2=3 pages2=true
 delete=302 left=7
+logout=302 after_logout=302
 stopped=true

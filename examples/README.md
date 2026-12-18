@@ -10,7 +10,7 @@ examples/
 ├── advanced/      # C 式 for、多维下标、argv、字符串操作
 ├── compiler/      # vlex、vparse、vgen 三个纯 V 编译器前端
 ├── multi_file/    # v.mod 项目根：greet/ shapes/ 与 main.v 同级
-└── web/contacts/  # 全栈示例：veb + tmpl + static + orm/SQLite（Web 版通讯录）
+└── web/contacts/  # 全栈示例：veb + tmpl + static + auth + orm/SQLite（Web 版通讯录，带登录/CSRF）
 ```
 
 默认 C/TCC 产物依赖 libc；Legacy 汇编 AOT 才是不依赖 libc 的静态 ELF。

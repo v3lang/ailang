@@ -9,11 +9,18 @@
 <body>
 <header>
 <a class="brand" href="/">通讯录</a>
+@if has_user {
 <a class="btn" href="/contacts/new">新增联系人</a>
+<span class="who">@user</span>
+<form class="inline" method="post" action="/logout">
+<input type="hidden" name="_csrf" value="@csrf">
+<button class="link" type="submit">退出</button>
+</form>
+}
 </header>
 <main>
 @content
 </main>
-<footer>built with vlang · veb + tmpl + static + orm/sqlite</footer>
+<footer>built with vlang · veb + tmpl + static + orm/sqlite + auth</footer>
 </body>
 </html>
