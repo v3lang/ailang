@@ -4,6 +4,7 @@ module app
 
 import flag
 import json
+import net.http
 import orm
 import strings
 
@@ -114,41 +115,9 @@ pub fn url_encode(s string) string {
 	return b.str()
 }
 
-// url_decode 解 `%XX` 与 `+`（`+` 当空格）。
+// url_decode 交给 `net.http`：`+` 当空格、`%XX` 按 UTF-8 还原（中文搜索词不会乱码）。
 pub fn url_decode(s string) string {
-	mut b := strings.new_builder(s.len)
-	mut i := 0
-	for i < s.len {
-		ch := s[i..i + 1]
-		if ch == '%' && i + 2 < s.len {
-			hi := hex_val(s[i + 1..i + 2])
-			lo := hex_val(s[i + 2..i + 3])
-			if hi >= 0 && lo >= 0 {
-				b.write_string(strings.from_codepoint(hi * 16 + lo))
-				i = i + 3
-				continue
-			}
-		}
-		if ch == '+' {
-			b.write_string(' ')
-		} else {
-			b.write_string(ch)
-		}
-		i = i + 1
-	}
-	return b.str()
+	return http.url_decode(s)
 }
 
-fn hex_val(ch string) int {
-	c := strings.byte_at(ch, 0)
-	if c >= 48 && c <= 57 {
-		return c - 48
-	}
-	if c >= 65 && c <= 70 {
-		return c - 55
-	}
-	if c >= 97 && c <= 102 {
-		return c - 87
-	}
-	return -1
-}
+// flatten 不在本示例用到，保留 URL 编码工具即可。

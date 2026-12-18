@@ -1,0 +1,43 @@
+db=ok
+migrated=3
+seed posts=2 comments=3
+i18n locales=2 keys=61 missing=0
+bind=true
+healthz=200 body=ok
+static=200 css=true has_var=true
+traversal=404
+login_required=302 location=/login
+login_page=200 zh=true
+login_bad=401
+login_ok=302 sid_len=48
+security=nosniff
+home=200 zh=true two=true csrf_len=32
+search=200 hit=true miss=true
+search_cn=200 hit=true miss=true
+lang_en=true cookie=true
+lang_zh=true
+detail=200 h1=true by=true
+create_no_csrf=403
+create=302 location=/posts/3
+new_id_positive=true
+comment=302 location=/posts/3
+comment_shown=true count=true
+edit_form=200 filled=true
+update=302 title=Smoke post v2
+updated_shown=true
+invalid=422 msg=true
+admin=200 stats=true role=true recent=true
+register=302 sid_len=48
+user_home=200 name=true admin_link=false
+user_admin=403
+register_dup=422 msg=true
+register_weak=422 msg=true
+delete_other=403
+user_comment=302
+own_comment_visible=true
+comment_delete=302 location=/posts/3
+delete_own=302 left=3
+missing=404 bad_id=400 unknown=404
+admin_delete=302 gone=404 comments_left=3
+logout=302 after_logout=302
+stopped=true

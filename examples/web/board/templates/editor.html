@@ -1,0 +1,17 @@
+<h1>@heading</h1>
+
+@if has_error {
+<p class="alert">@error</p>
+}
+
+<form class="edit" method="post" action="@action">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<label for="title">@C.L.post_title_label</label>
+<input id="title" type="text" name="title" value="@title_text" maxlength="200" required>
+<label for="body">@C.L.post_body_label</label>
+<textarea id="body" name="body" rows="14" required>@body_text</textarea>
+<div class="ops">
+<button type="submit">@button</button>
+<a class="link" href="/">@C.L.post_cancel</a>
+</div>
+</form>

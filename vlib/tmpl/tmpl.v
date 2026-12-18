@@ -393,6 +393,10 @@ fn (mut p Parser) if_body() Node {
 	}
 	node.kind = n_if
 	node.kids = body
+	// `}` 与 `@else` 之间允许空白：模板里写成 `} @else {`、或换行后再写 `@else` 都很自然。
+	// 不是 `@else` 就把位置还原，让那段空白照旧作为正文输出。
+	mark := p.i
+	p.skip_spaces()
 	if p.rest().starts_with('@else') {
 		p.i = p.i + 5
 		p.skip_spaces()
@@ -415,6 +419,8 @@ fn (mut p Parser) if_body() Node {
 			return Node{}
 		}
 		node.els = alt
+	} else {
+		p.i = mark
 	}
 	return node
 }

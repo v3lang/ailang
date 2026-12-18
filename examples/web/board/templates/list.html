@@ -1,0 +1,40 @@
+<form class="search" method="get" action="/">
+<input type="search" name="q" value="@q" placeholder="@C.L.list_search_ph">
+<button type="submit">@C.L.list_search</button>
+@if q {
+<a class="link" href="/">@C.L.list_clear</a>
+}
+</form>
+
+<p class="meta">@total_text</p>
+
+@if empty {
+<p class="empty">@C.L.list_empty <a href="/posts/new">@C.L.list_empty_cta</a></p>
+}
+
+@if has_rows {
+<ul class="cards">
+@for p in posts {
+<li class="card">
+<h2><a href="@{p.url}">@{p.title}</a></h2>
+<p class="excerpt">@{p.excerpt}</p>
+<p class="sub">
+<span class="author">@{p.author}</span>
+<span class="dot">·</span>
+<span class="time">@{p.created}</span>
+<span class="dot">·</span>
+<a class="count" href="@{p.url}">@{p.comments_text}</a>
+</p>
+</li>
+}
+</ul>
+}
+
+<nav class="pager">
+@if has_prev {
+<a href="@prev_url">@C.L.list_prev</a>
+}
+@if has_next {
+<a href="@next_url">@C.L.list_next</a>
+}
+</nav>

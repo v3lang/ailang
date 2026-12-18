@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="@C.lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@title · vlang board</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+<a class="brand" href="/">vlang board</a>
+<nav>
+<a href="/">@C.L.nav_home</a>
+@if C.has_user {
+<a class="btn" href="/posts/new">@C.L.nav_new_post</a>
+@if C.is_admin {
+<a href="/admin">@C.L.nav_admin</a>
+}
+}
+</nav>
+<div class="who">
+@if C.has_user {
+<span class="name">@C.user</span>
+<form class="inline" method="post" action="/logout">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<button class="link" type="submit">@C.L.nav_logout</button>
+</form>
+}
+@if C.is_anon {
+<a href="/login">@C.L.nav_login</a>
+<a class="btn" href="/register">@C.L.nav_register</a>
+}
+<span class="langs">
+<a href="@C.lang_zh_url">@C.L.nav_lang_zh</a>
+<a href="@C.lang_en_url">@C.L.nav_lang_en</a>
+</span>
+</div>
+</header>
+<main>
+@content
+</main>
+<footer>built with vlang · veb + tmpl + static + orm/sqlite + auth + i18n</footer>
+</body>
+</html>

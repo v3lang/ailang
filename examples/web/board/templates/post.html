@@ -1,0 +1,51 @@
+<article class="post">
+<h1>@post_title</h1>
+<p class="sub">@by_text
+@if has_updated {
+<span class="dot">·</span>
+<span>@C.L.post_updated @updated</span>
+}
+</p>
+<div class="body">@body</div>
+<div class="ops">
+<a class="link" href="/">@C.L.post_back</a>
+@if can_edit {
+<a class="btn" href="/posts/@id/edit">@C.L.post_edit</a>
+<form class="inline" method="post" action="/posts/@id/delete">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<button class="danger" type="submit">@C.L.post_delete</button>
+</form>
+}
+</div>
+</article>
+
+<section class="comments">
+<h2>@comments_text</h2>
+@if has_comments {
+<ul class="comment-list">
+@for cm in comments {
+<li>
+<p class="body">@{cm.body}</p>
+<p class="sub">
+<span>@{cm.by_text}</span>
+@if cm.can_delete {
+<form class="inline" method="post" action="/comments/@{cm.id}/delete">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<button class="link danger" type="submit">@C.L.post_delete</button>
+</form>
+}
+</p>
+</li>
+}
+</ul>
+}
+@if has_no_comments {
+<p class="empty">@C.L.post_no_comments</p>
+}
+<form class="comment-form" method="post" action="@comment_action">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<label for="comment-body">@C.L.post_comment_label</label>
+<textarea id="comment-body" name="body" rows="3" required></textarea>
+<button type="submit">@C.L.post_comment_btn</button>
+</form>
+</section>

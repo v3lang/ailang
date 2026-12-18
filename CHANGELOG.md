@@ -25,6 +25,23 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`vlang-board` 参考应用（P5 第九项，2026-12-18）**：`examples/web/board/` 是一个小型论坛，
+  把 P5 攒下的模块一次用齐——`veb` 路由、`tmpl` 模板、`static` 静态资源、`orm`+`sqlite`
+  三张表与迁移、`auth` 会话与 CSRF、`i18n` 双语，对应 roadmap 第 9 项
+  「用户、登录、文章、评论、分页、搜索、i18n、管理页」。
+
+  - 数据：`users`（名字唯一、`role` 默认 `user`）/`posts`/`comments`，三条迁移，
+    `-seed` 灌 2 篇文章 + 3 条评论。无外键，删帖时在 `posts.v` 里先删评论再删帖。
+  - 权限：所有 `POST` 校验 CSRF（登录/注册除外）；文章与评论共用一套内容级判断
+    `can_touch`——管理员能动一切、普通用户只能动自己的，越权是 403 不是静默。
+  - i18n：`i18n/messages.csv` 三列 `key,zh,en` 并排，61 个 key、2 种语言、空格 0；
+    语言顺序 `?lang=` > cookie `vlang_lang` > `Accept-Language` > `zh`，手选语言写一年期
+    cookie。模板不认函数调用，页面文案在 `view.v` 里先算成 `L` 对象再注入。
+  - 视图一律用正条件（页面数据带互补布尔字段 `has_user`/`is_anon`、
+    `has_comments`/`has_no_comments`），分支留在 `view.v` 里；模板本身支持
+    `@if ... @else if ... @else` 与 `@if !x`（见下面模板修复条目）。  - 脱网 E2E：`examples/web/board/selftest/` 走真 socket、真 SQLite，覆盖登录/发帖/评论/
+    编辑/删除/越权/搜索/双语切换/404/400/优雅停止，输出与 `main.out` 逐行对拍。
+  - 时间戳用 days-from-civil 逆算 `YYYY-MM-DD HH:MM`（本子集 `time` 只有 unix/mono，按 UTC 显示）。
 - **`config` 分层配置（P5 第八项，2026-12-18）**：`vlib/config` 提供「启动时装配好的
   只读配置快照」。四层优先级 `set`（CLI 落点）> 环境变量 `<PREFIX>_<KEY>` > `.env`
   文件 > `with_default`，`origin` 能报出每个值来自哪一层。
@@ -87,6 +104,9 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Changed
 
+- **`tests/run_web_example.py` 支持多个 Web 示例**：从只认 `contacts` 改成按名字跑
+  `contacts` / `board`（不带参数两个都跑，`python tests/run_web_example.py board` 只跑一个），
+  输出改为 `N passed, M failed (K skipped, web example)`。board 的 E2E 因此进入常规回归。
 - **`examples/web/contacts` 加上登录（P5 第六项）**：新增 `app/auth.v`（用户表、登录/退出、
   `app.Guard` 守卫）、`templates/login.html`；迁移升到 2（`users` 表），flag 增
   `-admin-pass`（仅空用户库时生效）。守卫统一做「未登录 302 `/login`、POST 校验 CSRF、
@@ -100,6 +120,24 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Fixed
 
+- **模板 `}` 与 `@else` 之间不能有空白**：`@if a { A } @else { B }`（哪怕只是换行后写
+  `@else`）会报 `` `@else` without `@if` ``，只有紧贴的 `}@else{` 能用——而文档一直写着
+  支持 `@else if`/`@else`，写模板的人第一反应就是带空格。`if_body` 现在先记位置、
+  跳过空白看是不是 `@else`，不是就把位置还原，所以那段空白照旧作为正文输出
+  （实测 `@if user.vip {V}  tail` → `V  tail`）。顺手确认 `@if !x` 本来就支持
+  （之前误记为不支持）。用例 `tests/c_only/stdlib/tmpl_render.v` 加两行断言
+  （`else_space` / `space_kept`）。
+- **`Request.form_param` 完全不解码**：浏览器按 `application/x-www-form-urlencoded` 提交，
+  `title=Hello+World` 里的 `+` 就是空格，旧实现原样返回，实测把 `dump+comment` 直接写进了库
+  （vlang-board 写评论时发现）。现在 `form_param` 返回 `url_decode` 后的值，并新增
+  `pub fn url_decode(s)`：`+`→空格、`%XX` 按 UTF-8 合成 1–4 字节码点、非法转义
+  （`%zz`、尾部半截 `%4`）原样保留，中文与 emoji 都能还原。`param_of`/`query_param`
+  语义不变（query 串里 `+` 是否等于空格取决于拼接方，不在底层替调用方假设）；
+  `examples/web/contacts` 与 `examples/web/board` 各自的本地实现删掉，改为薄包装。
+  用例 `tests/c_only/stdlib/http_server.v` 加三行断言（`Bo Li` / `模板` / `😀` / 非法转义）。
+- **本地变量名 `eq` 又撞运行时 helper**：`board/app/lang.v` 的 `query_value` 里 `eq` 生成
+  `v_eq`，TCC 报 `function pointer expected`（`board.c:4526`），改名 `sep` 通过。
+  和 `lt`/`len`/`str` 同类，取名避开运行时的 `v_*` 短名。
 - **`vsem` 把常量初值的 AST 标签当类型名**：`const p = 'x'` 登记成 `str`，随后 `p.len`
   被判成「对 str 取长度」而误拒（Python 侧同样代码通过）。抽出 `lit_type(tag)` 做规范化，
   常量登记与 `expr_type` 共用同一张映射表；自举路径下示例 `selftest/main.v` 因此能编过。

@@ -943,7 +943,17 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       `load_or_create_secret`（幂等）/`secret_ok`/`redact`/`summary` 脱敏。
       `validate` 校验环境名与 prod 密钥长度。用例 `config_{layers,parse,profile,
       secret}.v`；示例 `examples/config`）
-- [ ] 参考应用 `vlang-board`：用户、登录、文章、评论、分页、搜索、i18n、管理页
+- [x] 参考应用 `vlang-board`：用户、登录、文章、评论、分页、搜索、i18n、管理页
+      （`examples/web/board`：模块 `app` 直接放示例目录下（无 `modules/` 层），
+      `users`/`posts`/`comments` 三表三条迁移，`-seed` 灌 2 篇 + 3 条评论；
+      路由 `/`（`?q=` 搜索 + `?page=` 分页）、`/posts/new`、`/posts/:id`、`/posts/:id/edit`、
+      评论增删、`/register`、`/login`、`/logout`、`/admin`、`/healthz`、`/static/*`；
+      权限 `can_touch`：管理员动一切、普通用户只动自己的，越权 403；所有 POST 校验 CSRF。
+      i18n 用 `i18n/messages.csv`（`key,zh,en` 三列并排，61 key、2 语言、空格 0），
+      语言顺序 `?lang=` > cookie > `Accept-Language` > `zh`。模板无 `else`/`!`，
+      页面数据带互补布尔字段。脱网 E2E 在 `selftest/`（真 socket + 真 SQLite，
+      覆盖登录/发帖/评论/编辑/删除/越权/搜索/双语/404/400/优雅停止），
+      由 `tests/run_web_example.py` 对拍 `main.out`；README 记了路由表与限制。）
 - [ ] 部署：Linux 单二进制、Windows exe、Dockerfile、启动脚本
 - [ ] `v new` 创建项目，`v run` 一条命令启动
 - [ ] E2E 覆盖注册/登录/发文/评论/删除

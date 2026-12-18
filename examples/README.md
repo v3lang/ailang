@@ -11,6 +11,7 @@ examples/
 ├── compiler/      # vlex、vparse、vgen 三个纯 V 编译器前端
 ├── multi_file/    # v.mod 项目根：greet/ shapes/ 与 main.v 同级
 ├── web/contacts/  # 全栈示例：veb + tmpl + static + auth + orm/SQLite（Web 版通讯录，带登录/CSRF）
+├── web/board/     # 全栈参考应用：论坛（注册/登录/发文/评论/分页/搜索/i18n/管理页）
 ├── bgjob/         # 后台任务：task 工作池 + 退避重试 + 优雅停止
 └── config/        # 分层配置：默认值 / .env / 环境变量 / flag + 密钥文件
 ```
@@ -102,6 +103,7 @@ ld -o /tmp/hello /tmp/hello.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
 | `compiler/vgen.v` | 纯 V 代码生成器与自举入口 |
 | `multi_file/` | `v.mod` 项目根下的 `greet` / `shapes` 两个模块目录 |
 | `web/contacts/` | 全栈示例：veb + tmpl + static + auth + orm/SQLite，Web 版通讯录（带登录/CSRF） |
+| `web/board/` | 全栈参考应用：论坛，用户/登录/文章/评论/分页/搜索/i18n/管理页，附脱网 E2E |
 | `bgjob/` | 后台任务示例：`task` 工作池 + 指数退避重试 + 优雅停止（含 web 接入片段） |
 | `config/` | 分层配置示例：默认值 / `.env` / 环境变量 / flag 四层，分环境文件与密钥文件 |
 

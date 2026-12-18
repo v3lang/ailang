@@ -1,0 +1,19 @@
+<section class="auth">
+<h1>@C.L.auth_register_title</h1>
+
+@if has_error {
+<p class="alert">@error</p>
+}
+
+<form method="post" action="/register">
+<label for="name">@C.L.auth_name</label>
+<input id="name" type="text" name="name" value="@name_text" autocomplete="username" required>
+<p class="hint">@C.L.auth_tip_name</p>
+<label for="pass">@C.L.auth_pass</label>
+<input id="pass" type="password" name="pass" autocomplete="new-password" required>
+<p class="hint">@C.L.auth_tip_pass</p>
+<button type="submit">@C.L.auth_register_btn</button>
+</form>
+
+<p class="meta">@C.L.auth_have_account <a href="/login">@C.L.nav_login</a></p>
+</section>

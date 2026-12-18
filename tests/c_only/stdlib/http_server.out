@@ -8,6 +8,8 @@ host=example.com upper=example.com
 cl=[]
 post_err=[] wanted=13
 form=bo n=42 none=[]
+form_plus=[Bo Li] cn=[模板] emoji=[😀]
+decode=a b c! bad=a%zz%4 pct[%]
 form_nonurlencoded=[]
 bad_err=malformed request line `BROKEN` method=[]
 two_space_err=[] url=/only-method

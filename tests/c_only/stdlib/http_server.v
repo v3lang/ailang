@@ -21,6 +21,10 @@ fn main() {
 	form.body = 'name=bo&n=42'
 	println('post_err=[' + perr + '] wanted=' + '${form.body_wanted}')
 	println('form=' + form.form_param('name') + ' n=' + form.form_param('n') + ' none=[' + form.form_param('zz') + ']')
+	// 表单值的解码：`+` 当空格、`%XX` 按 UTF-8 合成码点、非法转义原样留着。
+	form.body = 'name=Bo+Li&q=%E6%A8%A1%E6%9D%BF&e=%F0%9F%98%80'
+	println('form_plus=[' + form.form_param('name') + '] cn=[' + form.form_param('q') + '] emoji=[' + form.form_param('e') + ']')
+	println('decode=' + http.url_decode('a+b%20c%21') + ' bad=' + http.url_decode('a%zz%4') + ' pct[' + http.url_decode('%') + ']')
 	plain_head := 'POST /echo HTTP/1.1\nContent-Type: text/plain\nContent-Length: 7\n\n'
 	plreq, _plerr := http.parse_request(plain_head)
 	mut pl := http.Request{}

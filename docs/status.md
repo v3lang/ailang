@@ -68,6 +68,7 @@
 | 认证与会话 `vlib/auth`（口令 `sha256$<iter>$<salt>$<hash>` 摘要链 + 恒定工作量校验、`auth_sessions` 表（TTL/过期即删/`from_request`）、CSRF 令牌跟会话走（头或 `_csrf`）、Cookie `HttpOnly; SameSite=Lax` + 追加下发、CORS 白名单 + 预检、安全头 nosniff/DENY/Referrer/Permissions/CSP/HSTS）；不 import `veb`，守卫在应用侧 `app.Guard`；`sqlite` 补 `bind_i64`/`col_i64` | 否 | 是 | 否 | 否 | `c-only` |
 | 后台任务 `vlib/task`（`Job = fn () bool`、固定大小 `Pool`：`sync.Chan` 当有界队列、搬函数值位模式、worker 侧由运行时 `v_fn_bits_call0` 还原调用；`RetryPolicy` 指数退避（`delay_for` 纯函数、封顶 60s）、`run_once`/`run_with_retry` 同步版本；`sync.Counter` 统计、`drain` 等排空、`stop` 只拒收新任务、`close(settle_ms)` 排空→关队列→join→释放）；不 import `veb`/`sqlite` | 否 | 是 | 否 | 否 | `c-only` |
 | 分层配置 `vlib/config`（`Settings` 是启动时装配的**只读快照**，`with_default`/`with_defaults`/`set`/`load_file` 均返回新对象 —— 靠结构体字面量 `rebuild` 复制，`mut out := s` 只复制引用会改到原件；四层 `set`(CLI) > 环境变量 `<PREFIX>_<KEY>` > `.env` > 默认值，`origin` 报来源；`.env` 支持 `export `、同种引号、` #` 行内注释、CRLF/BOM、重复键后者胜、错误带行号；`load_profile(dir)` 叠 `app.env` + `app.<env>.env`，目录/底稿缺失直接报错；密钥 `gen_secret`/`load_or_create_secret`（幂等）/`secret_ok`/`redact`/`summary`；`validate` 校验环境名与 prod 密钥长度）；示例 `examples/config` | 否 | 是 | 否 | 否 | `c-only` |
+| 参考应用 `examples/web/board`（全栈论坛：模块 `app` 直接放示例目录（无 `modules/` 层）、`users`/`posts`/`comments` 三表三条迁移、`-seed` 种子、`/posts/new` 必须先于 `/posts/:id` 注册、`can_touch` 内容级权限（越权 403）、所有 POST 校验 CSRF、`?q=` 搜索 + `?page=` 分页、`i18n/messages.csv` 三列并排 61 key × 2 语言、`/admin` 管理页；脱网 E2E 在 `examples/web/board/selftest/`，由 `tests/run_web_example.py` 对拍 `main.out`） | 否 | 是 | 否 | 否 | `c-only` |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -944,20 +945,22 @@ fn main() {
 | `make test-lexer` | 509 | `selfhost/lex.v` 对拍 `front.py`：全仓库 509 个 `.v` 的 token 流（kind/line/pos/digits/val）逐行一致 |
 | `make test-ast` | 484 + 25 | `selfhost/parse.v` 对拍 `front.py`：同一批 `.v` 的 AST 树（tag/文本/子节点）逐行一致，484 例通过；25 个诊断夹具两侧同时拒绝即算通过 |
 | `make test-cgen` | 234 | `selfhost/codegen.v` 对拍 `vtcc.py --no-opt`：234 个 `.v` 的 C 源码逐字节一致，0 差异、0 个 `unsupported`，Python 拒绝的 221 个诊断/模块夹具跳过 |
-| `make test-selfhost` | 234 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 234 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
+| `make test-selfhost` | 236 + 2 | F4/F5：Python 引导 stage1，stage1→stage2→stage3 三段 C 逐字节相同；`bin/vlang`（stage2）重跑同一语料 236 个成功用例全部一致，`hello`/`fib` 两个可执行文件运行输出与 Python 路径相同 |
 | `make test-compile` | 37 | `bin/vlang` 的一步编译命令行契约：默认命名、`-o`（含空格路径）、`-c`/`-k`、中间文件清理、与 Python 的 C 和裁剪 `funcs.c` 逐字节对拍、产物字节数、模块工程、解析错误退出码 3、参数错误 2、`-v`；S5 起另加 `--cc-opt` 白名单、开关确实到达 C 编译器、产物可运行、`-O0`/`-O2` 缓存不串味 |
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 
 当前总回归：`182 + 23 + 7 + 354 + 83 + 19 + 6 = 674` 项（`net` 组已按上文改用
-`VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，354 项全过、0 跳过）；`tests/` 下共 404 个 `.v` 文件。
-本轮同时复跑差分套件：词法 509/509、AST 484 + 25、C 生成 234/234、语义 352 例错配 2
-（历史两条 `examples/compiler/*` 文案差异，`--max-mismatch 2` 门禁内；位置 same=115 diff=0）、
-自举 F4 234 例 + F5 双不动点。
+`VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，354 项全过、0 跳过）；另有 2 个 Web
+端到端示例（`contacts`、`board`；`python tests/run_web_example.py` 各构建一次、走真 socket
+与真 SQLite，和 `main.out` 逐行对拍，不计入 674）；`tests/` 下共 404 个 `.v` 文件。
+本轮同时复跑差分套件：词法 519/519（全仓库 519 个 `.v`）、AST 494 + 25、C 生成 236/236、
+语义 354 例错配 2（历史两条 `examples/compiler/*` 文案差异，`--max-mismatch 2` 门禁内；
+位置 same=115 diff=0）、自举 F4 236 例 + F5 双不动点。
 `bin/vlang.exe` 7,665,664 字节（TCC）；种子 5,291,000 字节 / `2DA67592ADD1…`。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
-不计入 674。
+不计入 674（本轮 21/21 通过）；体积门禁 `hello` 22,016 / `fib` 25,600 字节，与基线一致。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。
 v0.5.0 收口在 Windows TCC（0.9.27，32 位）与 GCC 上把 15 个套件全部跑了一遍：

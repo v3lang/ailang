@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Web 版通讯录示例的端到端回归。
+"""Web 示例的端到端回归（通讯录 / 论坛）。
 
-构建 `examples/web/contacts/selftest/main.v`，跑起来（真 socket、真 SQLite），
-和 `examples/web/contacts/selftest/main.out` 逐行比对。和 c-only 用例一样，
-找不到 sqlite3 时用例自己打印 `SKIP: ...`，脚本按跳过处理。
+每个示例都构建 `selftest/main.v`，跑起来（真 socket、真 SQLite），和同目录的
+`main.out` 逐行比对。和 c-only 用例一样，找不到 sqlite3 时用例自己打印
+`SKIP: ...`，脚本按跳过处理。
 
 用法：
-    python tests/run_web_example.py            # 回环
+    python tests/run_web_example.py            # 两个示例都跑
+    python tests/run_web_example.py contacts   # 只跑通讯录
+    python tests/run_web_example.py board      # 只跑论坛
     $env:VLANG_TEST_HOST='192.168.1.128'; python tests/run_web_example.py
     $env:V_SQLITE_DLL='D:\\vlang\\third\\sqlite3\\sqlite3.dll'; python tests/run_web_example.py
 """
@@ -20,22 +22,24 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SRC = ROOT / "examples" / "web" / "contacts" / "selftest" / "main.v"
-EXPECTED = SRC.with_suffix(".out")
 VTCC = ROOT / "vlib" / "compiler" / "vcc.py"
 TCC = ROOT / "third" / "tcc" / "tcc.exe"
 TIMEOUT = 120
 
+EXAMPLES = {
+    "contacts": ROOT / "examples" / "web" / "contacts" / "selftest" / "main.v",
+    "board": ROOT / "examples" / "web" / "board" / "selftest" / "main.v",
+}
 
-def build(out_dir: Path) -> Path:
+
+def build(src: Path, out_dir: Path) -> Path:
     out = out_dir / ("selftest.exe" if os.name == "nt" else "selftest")
     p = subprocess.run(
-        [sys.executable, str(VTCC), str(SRC), "-o", str(out)],
+        [sys.executable, str(VTCC), str(src), "-o", str(out)],
         cwd=str(ROOT), capture_output=True, text=True,
     )
     if p.returncode != 0:
-        print("FAIL(build) " + (p.stderr.strip() or p.stdout.strip()))
-        sys.exit(1)
+        raise RuntimeError("build failed: " + (p.stderr.strip() or p.stdout.strip()))
     return out
 
 
@@ -51,15 +55,20 @@ def run(exe: Path) -> tuple[int, str]:
     return p.returncode, p.stdout
 
 
-def main() -> int:
-    if not EXPECTED.is_file():
-        print(f"FAIL(missing expected) {EXPECTED}")
-        return 1
-    want = EXPECTED.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip("\n")
+def check(name: str, src: Path) -> str:
+    """跑一个示例，返回 passed / skipped / failed。"""
+    expected = src.with_suffix(".out")
+    if not expected.is_file():
+        print(f"FAIL(missing expected) {name}: {expected}")
+        return "failed"
+    want = expected.read_text(encoding="utf-8").replace("\r\n", "\n").rstrip("\n")
     with tempfile.TemporaryDirectory(prefix="vlang_web_") as tmp:
         # 模板和静态资源按 exe 所在目录找，所以产物必须放在例子目录里。
-        exe_dir = SRC.parent.parent
-        exe = build(exe_dir)
+        try:
+            exe = build(src, src.parent.parent)
+        except RuntimeError as exc:
+            print(f"FAIL({name}) {exc}")
+            return "failed"
         code, got = run(exe)
         try:
             exe.unlink()
@@ -67,18 +76,33 @@ def main() -> int:
             pass
     got = got.replace("\r\n", "\n").rstrip("\n")
     if got.strip().startswith("SKIP:"):
-        print("skip web example: " + got.strip())
-        return 0
+        print(f"skip {name}: " + got.strip())
+        return "skipped"
     if code != 0:
-        print(f"FAIL(exit {code}) web example: {got!r}")
-        return 1
+        print(f"FAIL(exit {code}) {name}: {got!r}")
+        return "failed"
     if got != want:
-        print("FAIL(diff) web example")
+        print(f"FAIL(diff) {name}")
         print(f"  want: {want!r}")
         print(f"  got:  {got!r}")
-        return 1
-    print("1 passed, 0 failed (web example)")
-    return 0
+        return "failed"
+    print(f"ok {name}")
+    return "passed"
+
+
+def main() -> int:
+    wanted = sys.argv[1:] or list(EXAMPLES)
+    unknown = [n for n in wanted if n not in EXAMPLES]
+    if unknown:
+        print("unknown example(s): " + ", ".join(unknown)
+              + " (known: " + ", ".join(EXAMPLES) + ")")
+        return 2
+    tally = {"passed": 0, "skipped": 0, "failed": 0}
+    for name in wanted:
+        tally[check(name, EXAMPLES[name])] += 1
+    print(f"{tally['passed']} passed, {tally['failed']} failed"
+          f" ({tally['skipped']} skipped, web example)")
+    return 0 if tally["failed"] == 0 else 1
 
 
 if __name__ == "__main__":

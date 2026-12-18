@@ -245,11 +245,13 @@ pub fn (r Request) query_param(name string) string {
 }
 
 // `application/x-www-form-urlencoded` 正文取值；其它类型返回空串。
+// 值随后做一次解码：`+` 当空格、`%XX` 还原（见 `url_decode`），
+// 所以调用方拿到的就是用户看到的文本，不用再解一遍。
 pub fn (r Request) form_param(name string) string {
 	if !strings.contains(strings.to_lower(r.header('content-type')), 'x-www-form-urlencoded') {
 		return ''
 	}
-	return param_of(r.body, name)
+	return url_decode(param_of(r.body, name))
 }
 
 // `Cookie: a=1; b=2` 里取 `a`。
@@ -301,6 +303,104 @@ pub fn param_of(query string, name string) string {
 }
 
 // ---- 响应构造 ----
+
+// url_decode 解 `application/x-www-form-urlencoded` 里的值：`+` 当空格，
+// `%XX` 按 UTF-8 还原（连写的多字节序列会合成一个码点，中文不会变乱码），
+// 非法转义原样保留三个字符。查询串取原值的接口（`param_of`/`query_param`）
+// 不带这层，调用方需要时自己解。
+pub fn url_decode(s string) string {
+	if s.len == 0 {
+		return s
+	}
+	mut b := strings.new_builder(s.len)
+	mut i := 0
+	for i < s.len {
+		ch := strings.byte_at(s, i)
+		if ch == 43 {
+			b.write_string(' ')
+			i = i + 1
+			continue
+		}
+		if ch == 37 {
+			cp, used := decode_pct(s, i)
+			if used > 0 {
+				b.write_string(strings.from_codepoint(cp))
+				i = i + used
+				continue
+			}
+		}
+		b.write_string(s[i..i + 1])
+		i = i + 1
+	}
+	return b.str()
+}
+
+// decode_pct 从 `at` 处的 `%XX` 起解析一个完整码点，返回 (码点, 消耗的字节数)；
+// 解析不了时消耗数为 0，调用方按普通字符处理。
+fn decode_pct(s string, at int) (int, int) {
+	n0, ok := pct_byte(s, at)
+	if !ok {
+		return 0, 0
+	}
+	if n0 < 128 {
+		return n0, 3
+	}
+	if n0 >= 192 && n0 < 224 {
+		n1, ok1 := pct_byte(s, at + 3)
+		if !ok1 || n1 < 128 || n1 >= 192 {
+			return 0, 0
+		}
+		return (n0 - 192) * 64 + (n1 - 128), 6
+	}
+	if n0 >= 224 && n0 < 240 {
+		n1, ok1 := pct_byte(s, at + 3)
+		n2, ok2 := pct_byte(s, at + 6)
+		if !ok1 || !ok2 || n1 < 128 || n1 >= 192 || n2 < 128 || n2 >= 192 {
+			return 0, 0
+		}
+		return (n0 - 224) * 4096 + (n1 - 128) * 64 + (n2 - 128), 9
+	}
+	if n0 >= 240 && n0 < 248 {
+		n1, ok1 := pct_byte(s, at + 3)
+		n2, ok2 := pct_byte(s, at + 6)
+		n3, ok3 := pct_byte(s, at + 9)
+		if !ok1 || !ok2 || !ok3 || n1 < 128 || n1 >= 192 || n2 < 128 || n2 >= 192 || n3 < 128 || n3 >= 192 {
+			return 0, 0
+		}
+		return (n0 - 240) * 262144 + (n1 - 128) * 4096 + (n2 - 128) * 64 + (n3 - 128), 12
+	}
+	return 0, 0
+}
+
+// pct_byte 读 `at` 处 `%XX` 的字节值；不够长或格式不对给 ok=false。
+fn pct_byte(s string, at int) (int, bool) {
+	if at + 3 > s.len {
+		return 0, false
+	}
+	if strings.byte_at(s, at) != 37 {
+		return 0, false
+	}
+	hi := hex_digit(strings.byte_at(s, at + 1))
+	lo := hex_digit(strings.byte_at(s, at + 2))
+	if hi < 0 || lo < 0 {
+		return 0, false
+	}
+	return hi * 16 + lo, true
+}
+
+// hex_digit 把 ASCII 字符的字节值转成 0..15；不是十六进制字符给 -1。
+fn hex_digit(c int) int {
+	if c >= 48 && c <= 57 {
+		return c - 48
+	}
+	if c >= 65 && c <= 70 {
+		return c - 55
+	}
+	if c >= 97 && c <= 102 {
+		return c - 87
+	}
+	return -1
+}
 
 pub fn error_response(code int, detail string) Response {
 	mut r := Response{}

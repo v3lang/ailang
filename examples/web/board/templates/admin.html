@@ -1,0 +1,44 @@
+<section class="admin">
+<h1>@C.L.admin_title</h1>
+
+<div class="stats">
+<div class="stat"><b>@user_count</b><span>@C.L.admin_users</span></div>
+<div class="stat"><b>@post_count</b><span>@C.L.admin_posts</span></div>
+<div class="stat"><b>@comment_count</b><span>@C.L.admin_comments</span></div>
+</div>
+
+<p class="meta">@stats_text</p>
+
+<h2>@C.L.admin_users</h2>
+@if has_users {
+<table>
+<thead><tr><th>@C.L.auth_name</th><th>@C.L.admin_role</th><th>@C.L.admin_joined</th><th>@C.L.admin_count</th></tr></thead>
+<tbody>
+@for u in users {
+<tr>
+<td>@{u.name}</td>
+<td><span class="role">@{u.role_text}</span></td>
+<td>@{u.joined}</td>
+<td>@{u.posts}</td>
+</tr>
+}
+</tbody>
+</table>
+}
+
+<h2>@C.L.admin_posts</h2>
+@if has_recent {
+<ul class="plain">
+@for r in recent {
+<li>
+<a href="@{r.url}">@{r.title}</a>
+<span class="sub">@{r.author} · @{r.created}</span>
+<form class="inline" method="post" action="/posts/@{r.id}/delete">
+<input type="hidden" name="_csrf" value="@C.csrf">
+<button class="link danger" type="submit">@C.L.post_delete</button>
+</form>
+</li>
+}
+</ul>
+}
+</section>

@@ -1,0 +1,70 @@
+# vlang-board 的界面文案：第一列是 key，其余列是 locale。
+# 同一句话的各语种并排在同一行，缺格用 vlib/i18n 的 missing() 一眼可见。
+# 单元格不要用半角逗号（会被切成多列），需要时用全角「，」或改写。
+key,zh,en
+nav_home,首页,Home
+nav_new_post,写文章,New post
+nav_admin,管理,Admin
+nav_login,登录,Sign in
+nav_register,注册,Sign up
+nav_logout,退出,Sign out
+nav_lang_zh,中文,中文
+nav_lang_en,English,English
+
+list_title,文章,Posts
+list_search_ph,搜索标题或正文,Search title or body
+list_search,搜索,Search
+list_clear,清除,Clear
+list_total,共 {0} 篇 · 第 {1} / {2} 页,{0} posts · page {1} / {2}
+list_empty,还没有文章。,No posts yet.
+list_empty_cta,写第一篇,Write the first one
+list_prev,← 上一页,← Prev
+list_next,下一页 →,Next →
+list_comments,{0} 条评论,{0} comments
+
+post_new,写文章,New post
+post_edit,编辑文章,Edit post
+post_title_label,标题,Title
+post_body_label,正文,Body
+post_save,保存,Save
+post_cancel,取消,Cancel
+post_delete,删除,Delete
+post_back,返回列表,Back to list
+post_by,由 {0} 发布于 {1},by {0} on {1}
+post_updated,最后修改 {0},last edited {0}
+post_comment_label,评论,Comment
+post_comment_btn,发表评论,Post comment
+post_comments,评论（{0}）,Comments ({0})
+post_no_comments,还没有评论，来说两句。,No comments yet.
+post_comment_by,{0} · {1},{0} · {1}
+
+auth_login_title,登录,Sign in
+auth_register_title,注册,Sign up
+auth_name,用户名,Username
+auth_pass,密码,Password
+auth_login_btn,登录,Sign in
+auth_register_btn,注册,Sign up
+auth_no_account,没有账号？,No account?
+auth_have_account,已有账号？,Already registered?
+auth_bad,用户名或密码不正确,Invalid username or password
+auth_tip_name,用户名 3–32 位，字母数字下划线,3-32 chars: letters digits underscore
+auth_tip_pass,密码至少 8 位,At least 8 characters
+
+admin_title,管理,Admin
+admin_users,用户,Users
+admin_posts,文章,Posts
+admin_comments,评论,Comments
+admin_role,角色,Role
+admin_joined,注册时间,Joined
+admin_count,文章数,Posts
+admin_deny,只有管理员能进这里,Admins only
+admin_stats,{0} 位用户 · {1} 篇文章 · {2} 条评论,{0} users · {1} posts · {2} comments
+admin_role_admin,管理员,admin
+admin_role_user,普通,user
+
+err_title_required,标题不能为空,Title is required
+err_body_required,正文不能为空,Body is required
+err_forbidden,没有权限,Not allowed
+err_name_invalid,用户名需 3–32 位（字母 数字 下划线）,Username must be 3-32 chars (letters digits underscore)
+err_pass_short,密码至少 8 位,Password must be at least 8 characters
+err_name_taken,用户名已被占用,That username is taken

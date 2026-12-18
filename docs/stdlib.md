@@ -427,12 +427,20 @@ fn main() {
 | `parse_request(head string) (Request, string)` / `read_body(c net.TcpConn, req Request) string` | 请求解析（可单测） |
 | `(r Request) ok/header(name)/path()/query()/query_param(name)/form_param(name)/cookie(name)` | 请求访问 |
 | `path_of(target)` / `param_of(query, name)` | 纯函数版 |
+| `url_decode(s string) string` | `%XX` 解码、`+` 当空格；非法转义（`%zz`、尾部半截）原样保留 |
 | `(mut r Response) set_header/set_status/send(content_type, body)/text/html/json/not_found/redirect/cookie` | 响应构造 |
 | `static_response(dir string, rel string) Response` | 静态文件（自带类型与路径穿越防护） |
 | `content_type_of(path string) string` / `status_text(code int) string` | 映射表 |
 | `error_response(code int, detail string) Response` / `response_text(r Response) string` | 错误页与序列化 |
 
 handler 必须是**实现了 interface 的类型**：函数值、闭包、方法值三种写法在当前子集都生成不出可调用的 C 函数指针（已实测，见提交 `478f01e`）。
+
+- **`form_param` 返回已解码的值**：浏览器按 `application/x-www-form-urlencoded` 提交，
+  `title=Hello+World` 里的 `+` 就是空格，不解码会把 `dump+comment` 原样写进库里
+  （vlang-board 实测踩过）。解码按 UTF-8 合成 1–4 字节码点，所以中文与 emoji 都能还原。
+- `query_param` / `param_of` 仍返回原值，要解码就自己调 `url_decode`：query 串里 `+`
+  是否代表空格取决于谁拼的，这两个函数不做这个假设。
+- 非法转义不报错也不吞字节：`a%zz%4` 解成它本身，避免半截 UTF-8 变成乱码。
 
 ## 16. `thread` 与 `sync`
 
@@ -602,7 +610,7 @@ fn main() {
 | --- | --- |
 | `@name` / `@{a.b.0}` | 取路径值，**HTML 转义**后输出（`& < > " '` 五个字符） |
 | `@raw name` / `@raw{a.b}` | 取路径值，原样输出（只对可信内容用） |
-| `@if 条件 { ... } @else if 条件 { ... } @else { ... }` | 条件分支；`@else if` 可以省掉空格写成 `@else{...}` |
+| `@if 条件 { ... } @else if 条件 { ... } @else { ... }` | 条件分支；`@else if` 可以省掉空格写成 `@else{...}`，`}` 与 `@else` 之间可以有空格或换行 |
 | `@for it in items { ... }` | 数组逐项，`items` 可以是根路径或循环变量下的路径 |
 | `@include "name"` | 插入注册表里另一个模板，渲染期解析，深度上限 16 层 |
 | `@content` | 布局占位，由 `render_layout` 用正文填充 |
@@ -625,6 +633,11 @@ fn main() {
 
 坑位：
 
+- **分支要写 `@else`，不是 `else`**：漏掉 `@` 时 `else` 和它的花括号会被当正文原样输出
+  （页面里直接出现 `else {`），所以模板里检查 `@` 比检查逻辑更划算。
+- **`}` 与 `@else` 之间可以有空白**（2026-12-18 修）：此前必须写成 `}@else{`，写成
+  `} @else {` 或换行后写 `@else` 会报 `` `@else` without `@if` ``。现在两者都行；
+  后面不是 `@else` 时，那段空白仍按正文输出（`@if a { V }  tail` 保留两个空格）。
 - **缺键不报错**，渲染成空串（`@nope.deeper` → `''`），方便模板先写后填数据。
 - 一切入口都是**自由函数**，因为本子集的**方法不支持多返回值**
   （渲染要同时给出结果与错误）。同理，`return f()` 也不能直接转发多返回值，要先解构。

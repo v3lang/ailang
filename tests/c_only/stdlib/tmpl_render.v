@@ -40,6 +40,15 @@ fn main() {
 	r4, _r4e := tmpl.render(t4, d)
 	println('bool [' + r4 + ']')
 
+	// `}` 与 `@else` 之间可以有空白（空格、换行都行）
+	t4b, _e4b := tmpl.parse('t4b', '@if role == "guest" {G} @else {not-guest}')
+	r4b, _r4be := tmpl.render(t4b, d)
+	println('else_space [' + r4b + ']')
+	// 后面不是 `@else` 时，`}` 之后那段空白必须原样留在正文里
+	t4c, _e4c := tmpl.parse('t4c', '@if user.vip {V}  tail')
+	r4c, _r4ce := tmpl.render(t4c, d)
+	println('space_kept [' + r4c + ']')
+
 	// 循环 + 内层字段 + 循环变量遮蔽
 	t5, _e5 := tmpl.parse('t5', '@for it in items {<li>@it.t=@it.n</li>}')
 	r5, _r5e := tmpl.render(t5, d)
