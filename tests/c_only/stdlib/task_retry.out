@@ -1,0 +1,13 @@
+no_retry attempts=1 d1=0
+attempts=5 delay=100 cap=60000
+d0=0
+d1=100
+d2=200
+d3=400
+d9=25600
+capped=60000
+clamped attempts=1 delay=0
+flaky ok=true attempts=3 calls=3
+never ok=false attempts=3 calls=3
+once_true=true
+once_false=false

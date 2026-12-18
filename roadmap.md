@@ -924,7 +924,15 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       用例 `tests/c_only/stdlib/auth_password.v`、`auth_session.v`、`auth_http.v`；
       示例 `examples/web/contacts` 接入登录/退出/CSRF，`selftest` 覆盖未登录跳转、
       错误口令 401、无 CSRF 403、退出后会话失效）
-- [ ] 后台任务：`spawn` + `chan` 工作池、重试、优雅停止
+- [x] 后台任务：`spawn` + `chan` 工作池、重试、优雅停止
+      （`vlib/task`：`Job = fn () bool`、固定大小 `Pool`（`sync.Chan` 当队列，搬的是函数值
+      位模式，worker 侧由运行时 `v_fn_bits_call0` 还原调用）、`RetryPolicy` 指数退避
+      （`attempts`/`delay_ms` 翻倍/封顶 60s，`delay_for` 是纯函数）、`run_once`/
+      `run_with_retry` 同步版本；统计在 `sync.Counter` 里，`drain` 等排空，
+      `stop` 只拒收新任务、已入队照跑完，`close(settle_ms)` 排空→关队列→join→释放。
+      不 import `veb`/`sqlite`，任务要写库就捕获 `sqlite.Db` 句柄。
+      用例 `tests/c_only/stdlib/task_retry.v`、`task_pool.v`、`task_shutdown.v`；
+      示例 `examples/bgjob`）
 - [ ] 配置：环境变量/配置文件、密钥管理、开发/生产分环境
 - [ ] 参考应用 `vlang-board`：用户、登录、文章、评论、分页、搜索、i18n、管理页
 - [ ] 部署：Linux 单二进制、Windows exe、Dockerfile、启动脚本

@@ -871,7 +871,64 @@ n := s.sweep()                                    // 清过期行，返回条数
 - **`crypto.rand` 的随机性依赖系统源**：Windows 走 `bcrypt.dll` 的 `BCryptGenRandom`，
   POSIX 读 `/dev/urandom`；两者都不可用时退回「时钟 + 计数器」，只够区分值、不能当密钥。
 
-## 25. 已知缺口（别在这儿找）
+## 25. `task`（工作池、退避重试、优雅停止）
+
+把活干到请求线程之外。只依赖 `sync` / `thread` / `runtime`，**不 import `veb` 或
+`sqlite`**；任务要写库就把 `sqlite.Db` 捕获进闭包（C 句柄，多个线程指同一连接）。
+
+队列是 `sync.Chan`，跑的是**函数值的位模式**：任务在运行时是 tag 20 的 Value，
+payload 是堆上的 `VFn` 指针（闭包捕获环境 `v_clo_env` 也在堆上），所以同一份 VFn
+被多个 worker 只读共享是安全的；还原并调用那一层在 C 侧（`v_fn_bits_call0`），V
+侧永远只搬 `i64`。
+
+```v
+import sync
+import task
+
+mut pool := task.new_pool_with_retry(2, 64, task.new_retry(3, 200))  // 2 worker、队列 64、最多 3 次
+if pool.problem != '' {
+	println(pool.problem)          // 非法尺寸被钳到 1，原文案留在这里
+}
+pool.start()
+
+mut job task.Job = fn [] () bool {
+	// 干一件事；返回 false 表示这次尝试失败
+	return true
+}
+pool.submit(job)                    // 队列满则阻塞；try_submit 不阻塞
+pool.drain(5000)                    // 等队列排空且在跑的也结束；超时返回 false
+println('${pool.succeeded()} / ${pool.failed()} / ${pool.pending()}')
+pool.close(5000)                    // 排空 → 关队列 → join → 释放句柄
+```
+
+| 签名 | 说明 |
+| --- | --- |
+| `type Job = fn () bool` | 一个工作单元；`false` = 这次尝试失败，交给重试策略 |
+| `no_retry() RetryPolicy` / `new_retry(attempts, delay_ms) RetryPolicy` | 只跑一次 / 指数退避（首次 `delay_ms`，翻倍，封顶 60s，`attempts` 至少 1） |
+| `(r) delay_for(attempt int) int` | 第 `attempt` 次失败后等多久；纯函数，不 sleep |
+| `run_once(job) bool` / `run_with_retry(job, r) Outcome` | 在**当前线程**同步跑（`Outcome{ok, attempts}`），适合启动迁移、CLI |
+| `new_pool(workers, queue) Pool` / `new_pool_with_retry(workers, queue, r) Pool` | 构造；`< 1` 钳到 1，诊断放在 `problem` |
+| `(mut p) start()` | 起 `workers` 个线程，顺带切到加锁分配器；再调一次会再加一批 worker |
+| `(p) submit(job) bool` / `(p) try_submit(job) bool` | 入队；`false` 表示池已停（`submit` 满时阻塞，`try_submit` 满时也返回 false） |
+| `(p) pending() int` / `started_count()` / `succeeded()` / `failed()` / `completed()` / `outstanding() int` | 队列长度 / 已开始 / 成功 / 用完尝试 / 出结果 / 未完成（队列 + 在跑） |
+| `(p) drain(timeout_ms int) bool` | 等到 `outstanding() == 0`；超时 false（池继续干活，只是这次等待放弃） |
+| `(mut p) stop()` / `(mut p) wait()` | 关队列（拒收新任务，已入队照收）/ join 所有 worker |
+| `(mut p) close(settle_ms int) bool` | 优雅停止四步；返回 false 表示 `settle_ms` 内没排空（任务仍会跑完才返回） |
+| `(p) stopped() bool` | 队列是否已关 |
+
+- **`close` 之后 `Pool` 不可再用**：它释放了队列与计数器句柄，`succeeded()` 之类的读数会
+  碰到已释放的句柄。要留统计就在 `close` 之前读。
+- **`stop` 不等于丢任务**：队列关闭只拒收新任务，缓冲区里的值仍然可被接收，worker
+  会一直取到空才退出 —— 这就是「优雅停止」的实现方式。
+- **任务之间不要共享非句柄状态**：`sync.Counter` / `sync.Chan` / `sqlite.Db` 拷来拷去是
+  同一个句柄，可以共享；数组字段 `push` 会让副本与原件分家，别在 worker 里改捕获的
+  数组。要累计结果就写库或写日志。
+- **重试发生在 worker 里，会占住该 worker**：退避期间这个线程不接别的任务。退避时间
+  长的任务宁可单独用一个池。
+- **队列只能搬 64 位**：`Job` 本身是位模式（函数指针），所以能过 `Chan`；字符串、数组、
+  `map` 不能过 `Chan`，要带参数就捕获进闭包。
+
+## 26. 已知缺口（别在这儿找）
 
 | 缺口 | 影响 | 备注 |
 | --- | --- | --- |

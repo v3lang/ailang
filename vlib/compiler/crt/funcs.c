@@ -498,6 +498,22 @@ static int v_truth(Value v) {
     return v.u.i != 0;
 }
 
+/* Calls a callable handed over as a raw bit pattern, with no arguments, and
+ * reports whether it returned a truthy value. The FFI only marshals scalars, so
+ * a function value crosses as the VFn pointer it carries (tag 20). Used by
+ * vlib/task workers, which receive job handles through a Chan.
+ *
+ * Kept free of other helper names on purpose: the runtime trimmer decides
+ * reachability by scanning source text, so mentioning a helper in a comment
+ * would drag its whole block into every program. */
+static long long v_fn_bits_call0(long long bits) {
+    Value fn;
+    fn.tag = 20;
+    memset(&fn.u, 0, sizeof(fn.u));
+    fn.u.p = (void *)(size_t)bits;
+    return v_truth(v_fn_call(fn, NULL, 0)) ? 1 : 0;
+}
+
 static char *v_strdup_len(const char *s, long long n) {
     char *p = (char *)v_alloc((size_t)n + 1);
     if (!p) v_die(VMSG_OOM);

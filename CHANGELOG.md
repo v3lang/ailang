@@ -25,6 +25,24 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`task` 后台任务（P5 第七项，2026-12-18）**：`vlib/task` 提供工作池、指数退避重试与
+  优雅停止，只依赖 `sync`/`thread`/`runtime`（不 import `veb` 或 `sqlite`）。
+
+  - 任务类型是 `Job = fn () bool`，返回 `false` 表示这次尝试失败，交给重试策略。
+  - 队列用 `sync.Chan`：本子集模块内没有可变全局，数组字段按值拷贝后 push 会与原件分家，
+    而 `Chan` 拷来拷去是同一个句柄。队列里跑的是**函数值位模式**——任务在运行时是 tag 20
+    的 Value、payload 是堆上的 `VFn` 指针（闭包捕获环境 `v_clo_env` 也在堆上），同一份
+    VFn 被多个 worker 只读共享安全；还原并调用那一层在 C 侧新增的 `v_fn_bits_call0`。
+  - 重试：`no_retry`/`new_retry(attempts, delay_ms)`；`delay_for(attempt)` 是纯函数
+    （首次 `delay_ms`、翻倍、封顶 60s），`run_once`/`run_with_retry` 是当前线程同步版本。
+  - 池：`new_pool`/`new_pool_with_retry`（`< 1` 钳到 1，诊断留 `problem`）、`start`（切到
+    加锁分配器）、`submit`/`try_submit`、`pending`/`started_count`/`succeeded`/`failed`/
+    `completed`/`outstanding`、`drain(timeout_ms)`；`stop` 只拒收新任务、已入队照跑完，
+    `wait` join，`close(settle_ms)` = 排空 → 关队列 → join → 释放。
+  - 用例 `tests/c_only/stdlib/task_retry.v`、`task_pool.v`、`task_shutdown.v`；
+    示例 `examples/bgjob`（工作池 + 退避重试 + 优雅停止，含 web 接入片段）。
+- **运行时 `v_fn_bits_call0`**：把位模式还原成函数值并无参调用、返回是否真值。
+  与 `v_thread_start_bits` 同一座桥（FFI 只搬标量），供 `task` worker 使用。
 - **`auth` 认证与会话（P5 第六项，2026-12-18）**：`vlib/auth` 是认证相关的安全原语，
   **不 import `veb`**（否则成环），只依赖 `net.http`/`sqlite`/`crypto.*`。
 

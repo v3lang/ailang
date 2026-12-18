@@ -10,7 +10,8 @@ examples/
 ├── advanced/      # C 式 for、多维下标、argv、字符串操作
 ├── compiler/      # vlex、vparse、vgen 三个纯 V 编译器前端
 ├── multi_file/    # v.mod 项目根：greet/ shapes/ 与 main.v 同级
-└── web/contacts/  # 全栈示例：veb + tmpl + static + auth + orm/SQLite（Web 版通讯录，带登录/CSRF）
+├── web/contacts/  # 全栈示例：veb + tmpl + static + auth + orm/SQLite（Web 版通讯录，带登录/CSRF）
+└── bgjob/         # 后台任务：task 工作池 + 退避重试 + 优雅停止
 ```
 
 默认 C/TCC 产物依赖 libc；Legacy 汇编 AOT 才是不依赖 libc 的静态 ELF。
@@ -99,6 +100,8 @@ ld -o /tmp/hello /tmp/hello.o bin/obj/rt.o bin/obj/rt_linux.o bin/obj/data.o
 | `compiler/vparse.v` | 纯 V 语法器，与汇编 `--ast` 对齐 |
 | `compiler/vgen.v` | 纯 V 代码生成器与自举入口 |
 | `multi_file/` | `v.mod` 项目根下的 `greet` / `shapes` 两个模块目录 |
+| `web/contacts/` | 全栈示例：veb + tmpl + static + auth + orm/SQLite，Web 版通讯录（带登录/CSRF） |
+| `bgjob/` | 后台任务示例：`task` 工作池 + 指数退避重试 + 优雅停止（含 web 接入片段） |
 
 `advanced/` 与 `features/` 下的示例覆盖超出里程碑 3 基础语法子集的能力，因此不进入
 token/AST 逐字节比对；它们仍由解释器、AOT 和 `vgen` 的功能回归覆盖。

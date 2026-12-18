@@ -1,0 +1,21 @@
+problem=task: worker count 0 is below 1, using 1
+workers=1 queue=1
+tiny close=true
+drain=true
+started=10 succ=10 fail=0
+pending=0 ctr=10
+close=true
+retry drain=true succ=4 fail=0
+retry close=true
+bad drain=true succ=0 fail=2
+stopped_before=false
+stopped_after=true
+submit_after_stop=false
+try_after_stop=false
+close_after_stop=true
+try1=true
+try2=false
+full_pending=1
+full close=false
+single drain=true succ=1
+single close=true
