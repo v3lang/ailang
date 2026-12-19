@@ -134,6 +134,24 @@ GCC 8.4 与 TCC 0.9.27 两条 stage，TCC 从源码构建（现代 glibc 下省�
 脚本依次构建解释器、跑共享语言与平台回归、`test-tcc`、`test-ir`、C-only、模块
 回归，并校验基准脚本可导入。本地可用 `CC_KIND=tcc bash scripts/ci_linux.sh` 复现。
 
+## 新项目：`v new` / `v run`
+
+```sh
+python vlib/compiler/vcmd.py new blog   # 生成 blog/：v.mod、main.v、README、.gitignore、v.bat、v.sh
+cd blog
+./v.sh run                              # Windows: v.bat run
+# 打开 http://127.0.0.1:3000/ ，/healthz 返回 ok
+```
+
+- `v run [dir]` 编译到 `<dir>/.build/` 再启动，`--` 之后的参数原样交给程序
+  （`v run -- -host 0.0.0.0 -port 8080`）。
+- `v build [dir] [-o out]` 编译到 `<dir>/bin/`；`--release` / `--cc tcc|gcc|clang` /
+  `--no-cache` 直接转发给 `vcc`。
+- 项目根 = 最近的 `v.mod`（没有则用含 `main.v` 的目录），项目名 = `v.mod` 的 `name`，
+  入口固定 `main.v`。
+- `python vlib/compiler/vcc.py new|run|build|version` 是同一入口，只用记一个脚本路径；
+  文案在 `vlib/compiler/vcmd_msgs.py`。回归 `make test-vcmd`（15 项，含真实起服务探活）。
+
 ## 编译可执行文件（默认：C / TCC）
 
 新的默认编译入口是 `vcc`：复用 `vc.py` 的词法/语法前端，由 `vtcc.py` 生成 C99，
@@ -673,6 +691,7 @@ make test-selfhost # 自举：三阶段不动点 + 用 bin/vlang 重跑 202 个�
 make test-compile  # 自举件的命令行：一步出 exe、-o/-c/-k、C 与裁剪 funcs.c 对拍 37 项
 make test-size   # 产物体积门禁：hello/fib 对比 tests/size_baseline.json
 make test-safety # 安全基线 6 项：越界/切片/除零报错退出码 2，整数 64 位回绕、map 缺键读 0
+make test-vcmd   # v new / v run / v build 15 项（脚手架、错误路径、真实起服务探活）
 pwsh -File build_win.ps1   # Windows 本机自举 bin\v001.exe
 ./build_win.sh   # POSIX 上交叉构建 bin/v001.exe
 ./tests/run_tests.sh

@@ -69,6 +69,7 @@
 | 后台任务 `vlib/task`（`Job = fn () bool`、固定大小 `Pool`：`sync.Chan` 当有界队列、搬函数值位模式、worker 侧由运行时 `v_fn_bits_call0` 还原调用；`RetryPolicy` 指数退避（`delay_for` 纯函数、封顶 60s）、`run_once`/`run_with_retry` 同步版本；`sync.Counter` 统计、`drain` 等排空、`stop` 只拒收新任务、`close(settle_ms)` 排空→关队列→join→释放）；不 import `veb`/`sqlite` | 否 | 是 | 否 | 否 | `c-only` |
 | 分层配置 `vlib/config`（`Settings` 是启动时装配的**只读快照**，`with_default`/`with_defaults`/`set`/`load_file` 均返回新对象 —— 靠结构体字面量 `rebuild` 复制，`mut out := s` 只复制引用会改到原件；四层 `set`(CLI) > 环境变量 `<PREFIX>_<KEY>` > `.env` > 默认值，`origin` 报来源；`.env` 支持 `export `、同种引号、` #` 行内注释、CRLF/BOM、重复键后者胜、错误带行号；`load_profile(dir)` 叠 `app.env` + `app.<env>.env`，目录/底稿缺失直接报错；密钥 `gen_secret`/`load_or_create_secret`（幂等）/`secret_ok`/`redact`/`summary`；`validate` 校验环境名与 prod 密钥长度）；示例 `examples/config` | 否 | 是 | 否 | 否 | `c-only` |
 | 参考应用 `examples/web/board`（全栈论坛：模块 `app` 直接放示例目录（无 `modules/` 层）、`users`/`posts`/`comments` 三表三条迁移、`-seed` 种子、`/posts/new` 必须先于 `/posts/:id` 注册、`can_touch` 内容级权限（越权 403）、所有 POST 校验 CSRF、`?q=` 搜索 + `?page=` 分页、`i18n/messages.csv` 三列并排 61 key × 2 语言、`/admin` 管理页；脱网 E2E 在 `examples/web/board/selftest/`，由 `tests/run_web_example.py` 对拍 `main.out`） | 否 | 是 | 否 | 否 | `c-only` |
+| 项目脚手架与一键运行 `vlib/compiler/vcmd.py`（`v new <name>` 生成 `v.mod`/`main.v`/`README.md`/`.gitignore`/`v.bat`/`v.sh`；`v run [dir]` 先编译到 `<dir>/.build/` 再启动，`--` 之后原样透传给程序；`v build [dir] [-o out]` 编译到 `<dir>/bin/`；`--release`/`--cc`/`--no-cache` 转发给 `vcc`；项目根=最近的 `v.mod`（否则含 `main.v` 的目录）、项目名=`v.mod` 的 `name`、入口=`main.v`；`vcc.py new\|run\|build\|version` 转发到同一入口；文案在 `vcmd_msgs.py`） | 否 | 否 | 否 | 否 | Python 驱动 |
 
 “否”表示该端没有实现；遇到 `c-only` 语法时应报语法/节点不支持，不能静默产生
 另一种结果。
@@ -950,6 +951,7 @@ fn main() {
 | `make test-size` | 2 | 产物体积门禁：`hello` 22,016 字节、`fib` 25,600 字节（Windows TCC）记入 `tests/size_baseline.json`，超基线 2% 或超硬上限（48 KB / 64 KB）即失败 |
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
+| `make test-vcmd` | 15 | `v new` / `v run` / `v build`：脚手架 6 个文件与占位替换、重名/非法名/缺名/非项目目录的退出码与文案、`build` 产物、`run` 真实起服务并探活 `/healthz` 与 `/`、`-port` 不被当成目录、`vcc.py` 转发入口。工作目录建在 `.build/vcmd_tests/` |
 
 当前总回归：`182 + 23 + 7 + 354 + 83 + 19 + 6 = 674` 项（`net` 组已按上文改用
 `VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，354 项全过、0 跳过）；另有 2 个 Web

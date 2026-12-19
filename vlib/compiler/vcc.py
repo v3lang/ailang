@@ -111,6 +111,12 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # `vcc.py new|run|build` is the same entry point as `vcmd.py`, so a newcomer
+    # only has to remember one file path.  The compiler itself stays here.
+    if argv and argv[0] in ("new", "run", "build", "version"):
+        import vcmd
+        return vcmd.main(argv)
     parser = argparse.ArgumentParser(
         prog="vcc",
         description="vlang compiler driver: TCC/C by default, GAS AOT with --asm",

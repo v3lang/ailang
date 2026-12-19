@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-sem test-size test-cache tools tools-check run tokens aot vgen win win-ps bootstrap bootstrap-check bsd macos bench bench-gcc
+.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-sem test-size test-cache test-vcmd tools tools-check run tokens aot vgen win win-ps bootstrap bootstrap-check bsd macos bench bench-gcc
 
 tools:
 	python3 scripts/setup_tools.py
@@ -92,6 +92,10 @@ test-size: $(BIN)
 
 test-cache:
 	python3 ./tests/run_cache_tests.py
+
+# `v new` / `v run` / `v build`：脚手架与一键起项目（含真实起服务探活）
+test-vcmd:
+	python3 ./tests/run_vcmd_tests.py
 
 bench: $(BIN)
 	python3 ./tests/run_benchmarks.py

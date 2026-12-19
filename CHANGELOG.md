@@ -25,6 +25,18 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **`v new` / `v run` / `v build`（P5 第十项，2026-12-19）**：`vlib/compiler/vcmd.py` 补上
+  全栈 DoD 里「一条命令起项目」这条。`v new <name>` 在当前位置生成 `v.mod`/`main.v`/
+  `README.md`/`.gitignore`/`v.bat`/`v.sh`（`main.v` 是 `veb` 路由 + `/healthz` + `flag`
+  参数的起步项目）；`v run [dir]` 编到 `<dir>/.build/` 后启动，`--` 之后原样透传给程序；
+  `v build [dir] [-o out]` 编到 `<dir>/bin/`；`--release`/`--cc`/`--no-cache` 转发给 `vcc`。
+  项目根是最近的 `v.mod`（否则含 `main.v` 的目录），项目名取 `v.mod` 的 `name`，入口固定
+  `main.v`。`vcc.py new|run|build|version` 转发到同一入口，只需记一个脚本路径。
+  文案集中在 `vcmd_msgs.py`，代码里不写死错误串。回归 `tests/run_vcmd_tests.py`
+  （`make test-vcmd`，15 项，含真实起服务探活 `/healthz` 与 `/`）。
+  实测：生成的 `helloapp` 用 TCC 编出 469,504 字节，`v run` 走缓存 1 秒内起服务，
+  `/healthz` 返回 `ok`、`/` 返回 265 字节页面。
+
 - **`vlang-board` 参考应用（P5 第九项，2026-12-18）**：`examples/web/board/` 是一个小型论坛，
   把 P5 攒下的模块一次用齐——`veb` 路由、`tmpl` 模板、`static` 静态资源、`orm`+`sqlite`
   三张表与迁移、`auth` 会话与 CSRF、`i18n` 双语，对应 roadmap 第 9 项

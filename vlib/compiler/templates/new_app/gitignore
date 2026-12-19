@@ -1,0 +1,11 @@
+# v run 的产物
+/.build/
+/bin/
+*.exe
+
+# 运行时数据与密钥
+*.db
+*.db-journal
+*.secret
+funcs.c
+messages.h
