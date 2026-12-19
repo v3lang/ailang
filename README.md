@@ -152,6 +152,25 @@ cd blog
 - `python vlib/compiler/vcc.py new|run|build|version` 是同一入口，只用记一个脚本路径；
   文案在 `vlib/compiler/vcmd_msgs.py`。回归 `make test-vcmd`（15 项，含真实起服务探活）。
 
+## 部署：`scripts/package.py`
+
+```sh
+python scripts/package.py --app board                      # Windows: TCC 调试产物
+python scripts/package.py --app board --release --cc gcc    # 发布：gcc -O2
+python scripts/package.py --app contacts
+```
+
+产出 `dist/<app>-<platform>/`（exe + 模板/静态/i18n + `sqlite3.dll`（Windows）+
+`run.cmd`/`run.sh` + `README.md` + `SHA256SUMS`）并打成 zip / tar.gz。整目录拷到
+目标机就能跑，不需要源码、Python 或编译器：`run.cmd` / `./run.sh` 起服务，
+`/healthz` 返回 `ok`，数据落在 `data/`。
+
+- `-db` 的父目录不存在时会自动建（`open_db` 里做的），空目录直接起也行。
+- Linux 的包要在 Linux 上打（`dist/board-linux-x64`）：实测 481,608 字节的 ELF，
+  `ldd` 只依赖 `libm`/`libc`，sqlite3 运行时 `dlopen` `libsqlite3.so.0`。
+- Docker（多阶段 `deploy/Dockerfile`）与 systemd（`deploy/vlang-board.service`）
+  见 `docs/deploy.md`；这两条路径**未实测**，文档里如实标注了。
+
 ## 编译可执行文件（默认：C / TCC）
 
 新的默认编译入口是 `vcc`：复用 `vc.py` 的词法/语法前端，由 `vtcc.py` 生成 C99，

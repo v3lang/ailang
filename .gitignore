@@ -9,6 +9,11 @@ vlang.win.exe
 vlang.linux
 verify/vlang.win.exe
 verify/vlang.linux
+# packaged example apps (scripts/package.py) — the release notes stay tracked
+/dist/*-win64/
+/dist/*-linux-x64/
+/dist/*.zip
+/dist/*.tar.gz
 
 # generated test artifacts
 /tests/features/out.txt

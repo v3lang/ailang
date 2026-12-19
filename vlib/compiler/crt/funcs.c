@@ -2771,9 +2771,35 @@ typedef struct VDb {
     long long row;
 } VDb;
 
+/* vlib/sqlite spells the default library name as "sqlite3.dll" because that is
+ * the Windows file name and the project started there.  On POSIX the same
+ * library is libsqlite3.so.0, so loading the bare default name would fail on a
+ * machine that does have sqlite3 installed.  Translate only the default name:
+ * a caller that passes anything else (a path, a versioned soname, an explicit
+ * name) means it literally, on both platforms. */
+static int v_sqlite_default_name(const char *name) {
+    return name != NULL && strcmp(name, "sqlite3.dll") == 0;
+}
+
+static void *v_dyn_open_sqlite(const char *name) {
+    void *lib = v_dyn_open(name);
+#if !defined(_WIN32)
+    if (!lib && v_sqlite_default_name(name)) {
+        static const char *const alts[] = {
+            "libsqlite3.so.0", "libsqlite3.so", "libsqlite3.dylib"
+        };
+        size_t i;
+        for (i = 0; i < sizeof(alts) / sizeof(alts[0]) && !lib; i++) {
+            lib = v_dyn_open(alts[i]);
+        }
+    }
+#endif
+    return lib;
+}
+
 static void *v_sqlite_open(const char *lib_name, const char *path) {
     VDb *d = (VDb *)v_zalloc(sizeof(VDb));
-    d->lib = v_dyn_open(lib_name);
+    d->lib = v_dyn_open_sqlite(lib_name);
     if (!d->lib) {
         d->err = -1;
         return d;

@@ -1,0 +1,27 @@
+# Docker 构建上下文：源码要进，产物与本机工具链不进。
+.git
+.cache
+.build
+.scratch
+dist
+bin
+**/__pycache__
+**/*.exe
+
+# 本机的 C 工具链（容器里用 apt 的 gcc）
+third/tcc
+third/pygcc
+third/w64devkit
+third/bin
+third/include
+third/lib
+third/share
+
+# 本机的 sqlite3 动态库（容器里用 libsqlite3-0）
+third/sqlite3
+
+# 示例运行时数据
+**/*.db
+**/*.db-journal
+**/*.log
+**/*.secret

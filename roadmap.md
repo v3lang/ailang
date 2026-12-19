@@ -954,10 +954,19 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       页面数据带互补布尔字段。脱网 E2E 在 `selftest/`（真 socket + 真 SQLite，
       覆盖登录/发帖/评论/编辑/删除/越权/搜索/双语/404/400/优雅停止），
       由 `tests/run_web_example.py` 对拍 `main.out`；README 记了路由表与限制。）
-- [ ] 部署：Linux 单二进制、Windows exe、Dockerfile、启动脚本
-- [ ] `v new` 创建项目，`v run` 一条命令启动
+- [x] 部署：Linux 单二进制、Windows exe、Dockerfile、启动脚本
+      （`scripts/package.py` 出 `dist/<app>-<platform>/` + zip/tar.gz，含 `run.cmd`/`run.sh`、
+      `SHA256SUMS`、`README.md`；Windows 实测 board.exe 693,248 / contacts.exe 595,456 字节，
+      Linux 实测 board 481,608 字节 ELF，`ldd` 只有 libm/libc，sqlite 走 `dlopen libsqlite3.so.0`；
+      `deploy/Dockerfile` 多阶段 + `deploy/vlang-board.service` + `docs/deploy.md`，
+      Docker 与 systemd **未实测**，文档已如实标注。POSIX 上 `sqlite3.dll` 默认名在 C 运行时
+      回退到 `libsqlite3.so.0/.so/.dylib`；`-db` 父目录不在时 `open_db` 自动建。）
+- [x] `v new` 创建项目，`v run` 一条命令启动
+      （`vlib/compiler/vcmd.py`：`new/run/build/version`，文案在 `vcmd_msgs.py`；
+      `v run` 编到 `.build/` 再启动、`--` 之后透传；回归 `make test-vcmd` 15 项）
 - [ ] E2E 覆盖注册/登录/发文/评论/删除
 - [ ] 24h soak + 压测报告；干净 Linux/Windows 可运行
+
 
 ### v0.7.0 — 工具链与生态（P6）
 

@@ -116,6 +116,7 @@ fn list_text(items []string) string {
 // 先用内存库确认库能加载，再用它打开 `path`。第二个返回值是给调用方打印的
 // 错误（空串表示成功）——「库没找到」和「库找到了但路径打不开」分开报。
 pub fn open_db(lib string, path string) (sqlite.Db, string) {
+	prepare_db_dir(path)
 	cands := lib_candidates(lib)
 	mut found := ''
 	mut i := 0
@@ -134,6 +135,20 @@ pub fn open_db(lib string, path string) (sqlite.Db, string) {
 		return d, fill2(msg_no_db, 'path', path, 'why', d.error())
 	}
 	return d, ''
+}
+
+// prepare_db_dir 让 `-db data/contacts.db` 这种「目录还没建」的写法也能跑：
+// 父目录不存在就先建出来；建不出来不在这里报错——后面的 open 会失败，
+// 由 open_db 统一报「库能加载但路径打不开」。`:memory:` 与空路径直接跳过。
+fn prepare_db_dir(path string) {
+	if path == '' || path == ':memory:' {
+		return
+	}
+	parent := os.dir(path)
+	if parent == '' || parent == '.' || os.is_dir(parent) {
+		return
+	}
+	os.mkdir_all(parent)
 }
 
 // setup 建表并（可选）灌示例数据。返回 (应用的迁移条数, 错误文本)；

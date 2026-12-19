@@ -25,6 +25,31 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **部署：目录打包 / Dockerfile / systemd / 部署文档（P5 第十一项，2026-12-19）**：
+  `scripts/package.py --app board|contacts [--release] [--cc ...] [--no-archive]` 把应用编到
+  `.build/package/`，再摊成 `dist/<app>-<platform>/`（exe、按需带 `templates/`/`public/`/
+  `i18n/`、Windows 另带 `sqlite3.dll`、`run.cmd`+`run.sh`、`README.md`、`SHA256SUMS`），
+  并打 `zip`（Windows）或 `tar.gz`（POSIX）。`run.cmd` 用 `%~dp0` 定位、`run.sh` 认
+  `HOST`/`PORT`，两者都支持 `ADMIN_PASS`。新增 `deploy/Dockerfile`（多阶段：
+  `debian:bookworm-slim` + gcc 构建，运行阶段只留 `libsqlite3-0` 与 `curl`，
+  `HEALTHCHECK` 打 `/healthz`，`VOLUME /app/data`）、`deploy/vlang-board.service`
+  （systemd，口令走 `/etc/vlang-board.env`）、`.dockerignore`、`docs/deploy.md`
+  （三种方式 + 参数表 + 运维要点 + 如实标注未验证部分）。
+  实测：Windows 上 `board-win64` 2,331,905 字节（`board.exe` 693,248 + `sqlite3.dll`）、
+  `contacts-win64` 2,224,707 字节（`contacts.exe` 595,456），起服务后 `/healthz`=`ok`、
+  `/`=302、`data/*.db` 自动建表；Linux（Ubuntu 22.04 / gcc 11.4）上打包 10.7 s 得
+  `board-linux-x64` 499,699 字节，其中 ELF 481,608 字节，`ldd` 只依赖 `libm`/`libc`，
+  运行后 `/healthz`=`ok`。Docker 与 systemd **未实测**（本机无 Docker），文档里写明。
+
+- **POSIX 默认 SQLite 库名回退（P5 第十一项）**：`vlib/compiler/crt/funcs.c` 的
+  `v_sqlite_open` 改走 `v_dyn_open_sqlite`：只在名字恰为 `sqlite3.dll` 时，非 Windows 平台
+  依次回退 `libsqlite3.so.0` / `libsqlite3.so` / `libsqlite3.dylib`，显式传入的其它名字原样
+  使用。此前 Linux 上 `dlopen("sqlite3.dll")` 必然失败，`vlib/sqlite` 在 POSIX 上等于不可用。
+
+- **`-db` 父目录自动创建（P5 第十一项）**：`board`/`contacts` 的 `app.open_db` 先按 `-db`
+  的父目录 `os.mkdir_all`，所以把 exe 拷到空目录直接起（`board -db data/board.db`）也能跑，
+  不必先手动 `mkdir data`。`:memory:` 与空路径跳过；建不出来时仍由 open 失败统一报错。
+
 - **`v new` / `v run` / `v build`（P5 第十项，2026-12-19）**：`vlib/compiler/vcmd.py` 补上
   全栈 DoD 里「一条命令起项目」这条。`v new <name>` 在当前位置生成 `v.mod`/`main.v`/
   `README.md`/`.gitignore`/`v.bat`/`v.sh`（`main.v` 是 `veb` 路由 + `/healthz` + `flag`

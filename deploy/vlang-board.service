@@ -1,0 +1,40 @@
+# vlang-board 的 systemd 单元（参考模板）。
+#
+# 约定：
+#   /opt/vlang-board/          由 scripts/package.py 打出来的目录（board + templates/public/i18n/data）
+#   /opt/vlang-board/run.sh    启动脚本（监听 0.0.0.0:$PORT，数据在 data/board.db）
+#
+# 安装：
+#   sudo cp -r dist/board-linux-x64 /opt/vlang-board
+#   sudo cp deploy/vlang-board.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now vlang-board
+#
+# 口令不要写进单元文件（它对所有本地用户可读）：用 /etc/vlang-board.env，
+# 里面写一行 ADMIN_PASS=... 并把权限设成 600。
+
+[Unit]
+Description=vlang-board
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vlang
+Group=vlang
+WorkingDirectory=/opt/vlang-board
+EnvironmentFile=-/etc/vlang-board.env
+Environment=PORT=19600
+Environment=HOST=0.0.0.0
+ExecStart=/opt/vlang-board/run.sh
+Restart=on-failure
+RestartSec=2s
+
+# 只允许写数据目录与临时目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/vlang-board/data
+
+[Install]
+WantedBy=multi-user.target
