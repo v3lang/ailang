@@ -12,7 +12,7 @@ OBJ     = $(addprefix $(OBJDIR)/,$(addsuffix .o,$(MODULES)))
 BIN     = bin/v001
 VCC     = vlib/compiler/vcc-asm.sh
 
-.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-sem test-size test-cache test-vcmd tools tools-check run tokens aot vgen win win-ps bootstrap bootstrap-check bsd macos bench bench-gcc
+.PHONY: all clean test test-version test-module-lookup test-conformance test-tcc test-ir test-c-only test-safety test-modules test-lexer test-ast test-cgen test-selfhost test-compile test-sem test-size test-cache test-vcmd tools tools-check run tokens aot vgen win win-ps bootstrap bootstrap-check bsd macos bench bench-gcc bench-selfhost bench-http soak
 
 tools:
 	python3 scripts/setup_tools.py
@@ -106,6 +106,14 @@ bench-gcc: $(BIN)
 # 自举件的 -O × C 优化开关矩阵（产物体积稳定，时间与机器相关，不进 CI 门禁）
 bench-selfhost: $(BIN)
 	python3 ./tests/run_selfhost_opt_bench.py
+
+# HTTP 压测与 soak（真服务、真 socket；见 docs/perf.md）
+# 本机拦回环时先设 VLANG_TEST_HOST=<局域网地址>，再设 V_SQLITE_DLL=<sqlite3 路径>。
+bench-http:
+	python3 ./tests/bench_http.py --requests 2000 --concurrency 8 --release --cc gcc
+
+soak:
+	python3 ./tests/soak_http.py --duration 60 --release --cc gcc
 
 win:
 	./build_win.sh

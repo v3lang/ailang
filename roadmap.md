@@ -964,8 +964,24 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
 - [x] `v new` 创建项目，`v run` 一条命令启动
       （`vlib/compiler/vcmd.py`：`new/run/build/version`，文案在 `vcmd_msgs.py`；
       `v run` 编到 `.build/` 再启动、`--` 之后透传；回归 `make test-vcmd` 15 项）
-- [ ] E2E 覆盖注册/登录/发文/评论/删除
-- [ ] 24h soak + 压测报告；干净 Linux/Windows 可运行
+- [x] E2E 覆盖注册/登录/发文/评论/删除
+      （`examples/web/board/selftest/main.v` 真 socket + 真 SQLite 全跑一遍：注册（含重名
+      409 与弱口令 400）、登录（错口令 401）、发帖（CSRF 403/成功）、评论、编辑、删除、
+      越权 403、搜索（中英）、双语、404/400、优雅停止；`tests/run_web_example.py`
+      对拍 `main.out`，2/2 通过。contacts 同构。）
+- [x] 压测与 soak 脚本 + 短跑报告
+      （`tests/bench_http.py` / `tests/soak_http.py`，共用 `tests/loadlib.py`；
+      `make bench-http` / `make soak`。board release 8 并发 2,000 请求：2,083 QPS、
+      p50 1.87 ms、p99 12.14 ms、0 失败；contacts 2,944 QPS。Linux（Ubuntu 22.04 /
+      gcc 11.4）同参数 2,285 QPS、p99 6.53 ms、0 失败。报告 `docs/perf.md`。
+      顺带修 `v_net_recv_line`/`v_net_recv_upto` 的整块缓冲：探针路由 36.8 → 12.9 KiB/请求。）
+- [ ] 24h soak：内存增长 < 5%（**阻塞**：每请求 12–100 KiB 常驻、线性增长，180 s/2,400
+      请求即 Windows +398% / Linux +2,684%，按混合流量 1 QPS ≈ 2.1 GiB/天。根因是运行时
+      没有回收机制，要把 `runtime.scope_begin/scope_end` 接到请求边界（含"可逃逸"白名单）
+      或做 GC，属改运行时语义，列为 v0.7 首项；验收基线见 `docs/perf.md`）
+- [x] 干净 Linux/Windows 可运行（`dist/board-linux-x64` 在 Ubuntu 22.04 起服务
+      `/healthz`=ok；`dist/board-win64` 在本机起服务 ok，两边都不需要源码/Python/编译器）
+
 
 
 ### v0.7.0 — 工具链与生态（P6）

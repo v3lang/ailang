@@ -2363,14 +2363,18 @@ static long long v_net_send(long long h, const char *text) {
     return off;
 }
 
+/* 读一行：临时缓冲用 malloc/free（不占 V 堆），返回值按实际长度复制成 V 字符串。
+   以前把 max+1 的缓冲直接当返回串，一个 HTTP 头 9 行就是 9*4 KiB 常驻——无 GC 的
+   运行时里等于每请求泄漏 36 KiB。 */
 static char *v_net_recv_line(long long h, long long max) {
     char *buf;
+    char *out;
     long long n = 0;
     long long r;
     if (h <= 0) return v_strdup("");
     if (max <= 0 || max > 65536) max = 4096;
-    buf = (char *)v_alloc(max + 1);
-    memset(buf, 0, (size_t)(max + 1));
+    buf = (char *)malloc((size_t)(max + 1));
+    if (!buf) return v_strdup("");
     for (;;) {
         if (n >= max) break;
         r = (long long)recv((VNetSocket)h, buf + n, 1, 0);
@@ -2379,21 +2383,25 @@ static char *v_net_recv_line(long long h, long long max) {
         n++;
     }
     if (n > 0 && buf[n - 1] == '\r') n--;
-    buf[n] = 0;
-    return buf;
+    out = v_strdup_len(buf, n);
+    free(buf);
+    return out;
 }
 
+/* 读一段：同上，返回值只按真正收到的字节数分配。 */
 static char *v_net_recv_upto(long long h, long long max) {
     char *buf;
+    char *out;
     long long r;
     if (h <= 0) return v_strdup("");
     if (max <= 0 || max > 65536) max = 4096;
-    buf = (char *)v_alloc(max + 1);
-    memset(buf, 0, (size_t)(max + 1));
+    buf = (char *)malloc((size_t)(max + 1));
+    if (!buf) return v_strdup("");
     r = (long long)recv((VNetSocket)h, buf, (int)max, 0);
     if (r < 0) r = 0;
-    buf[r] = 0;
-    return buf;
+    out = v_strdup_len(buf, r);
+    free(buf);
+    return out;
 }
 
 static long long v_net_sock_timeout(VNetSocket s, long long ms) {

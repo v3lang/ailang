@@ -953,6 +953,9 @@ fn main() {
 | `make test-cache` | 21 | 编译缓存矩阵：冷/热命中、删除产物后命中可复原、`touch` 不失效、改源/改模块/往模块目录加文件/换标志/换 cwd/换路径写法全部失效、`--no-cache`、`--keep-c`、`VLANG_NO_CACHE`、告警重放、目录参与键、条目损坏按未命中、`vtcc` 层 C 缓存、`--stats`/`--clear` |
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 | `make test-vcmd` | 15 | `v new` / `v run` / `v build`：脚手架 6 个文件与占位替换、重名/非法名/缺名/非项目目录的退出码与文案、`build` 产物、`run` 真实起服务并探活 `/healthz` 与 `/`、`-port` 不被当成目录、`vcc.py` 转发入口。工作目录建在 `.build/vcmd_tests/` |
+| `make bench-http` | — | 不是门禁：HTTP 压测（board release、8 并发、2000 请求混合免认证路由），打印 QPS 与 p50/p90/p99，可用 `--json` 落盘。Windows 2,083 QPS / p99 12.14 ms，Linux 2,285 QPS / p99 6.53 ms，数据见 `docs/perf.md` |
+| `make soak` | — | 不是门禁：60 秒 soak，按失败率与常驻内存增长率判定 PASS/FAIL；24h 用 `python tests/soak_http.py --duration 86400`。当前**内存门槛未达标**（无回收机制），见 `docs/perf.md` |
+
 
 当前总回归：`182 + 23 + 7 + 354 + 83 + 19 + 6 = 674` 项（`net` 组已按上文改用
 `VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，354 项全过、0 跳过）；另有 2 个 Web

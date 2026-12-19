@@ -25,6 +25,20 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 
 ### Added
 
+- **HTTP 压测与 soak（P5 第十二项，2026-12-19）**：`tests/loadlib.py` 提供"编译示例 →
+  绑 0.0.0.0 起真服务 → 轮询 `/healthz` 就绪 → 收尾"的共用底座；`tests/bench_http.py`
+  按 6:2:2 打 `/healthz`、`/static/style.css`、`/login`（免认证，覆盖路由 + 模板渲染 +
+  文件 IO），报 QPS 与 p50/p90/p99，`--json` 落盘；`tests/soak_http.py` 按固定节奏
+  长跑，采样服务进程常驻内存（Windows `GetProcessMemoryInfo` / Linux `/proc/<pid>/statm`），
+  按"0 失败 + 内存增长 < `--max-growth`"判 PASS/FAIL；`make bench-http` / `make soak`。
+  报告 `docs/perf.md`。实测（Windows 11、GCC 15.2.0 `-O2`、8 并发、2000 请求）：
+  board 2,083 QPS / p50 1.87 ms / p99 12.14 ms / 0 失败，contacts 2,944 QPS / p99 11.82 ms；
+  Linux（Ubuntu 22.04 / gcc 11.4 / 2 核 3 GB）同参数 board 2,285 QPS / p99 6.53 ms / 0 失败。
+  **soak 的内存门槛未达标**：release 版 180 s / 2,400 请求从 14.6 MiB 涨到 72.5 MiB
+  （+398%，约 24.7 KiB/请求），Linux 同跑 4.6 → 128.8 MiB（+2,684%），根因是无回收机制；
+  `roadmap` 里"24h soak < 5%"保持未勾，阻塞原因与前置工作（请求级 arena 接线或 GC）
+  写在 `docs/perf.md` 与 `roadmap.md`。
+
 - **部署：目录打包 / Dockerfile / systemd / 部署文档（P5 第十一项，2026-12-19）**：
   `scripts/package.py --app board|contacts [--release] [--cc ...] [--no-archive]` 把应用编到
   `.build/package/`，再摊成 `dist/<app>-<platform>/`（exe、按需带 `templates/`/`public/`/
@@ -41,15 +55,6 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   `board-linux-x64` 499,699 字节，其中 ELF 481,608 字节，`ldd` 只依赖 `libm`/`libc`，
   运行后 `/healthz`=`ok`。Docker 与 systemd **未实测**（本机无 Docker），文档里写明。
 
-- **POSIX 默认 SQLite 库名回退（P5 第十一项）**：`vlib/compiler/crt/funcs.c` 的
-  `v_sqlite_open` 改走 `v_dyn_open_sqlite`：只在名字恰为 `sqlite3.dll` 时，非 Windows 平台
-  依次回退 `libsqlite3.so.0` / `libsqlite3.so` / `libsqlite3.dylib`，显式传入的其它名字原样
-  使用。此前 Linux 上 `dlopen("sqlite3.dll")` 必然失败，`vlib/sqlite` 在 POSIX 上等于不可用。
-
-- **`-db` 父目录自动创建（P5 第十一项）**：`board`/`contacts` 的 `app.open_db` 先按 `-db`
-  的父目录 `os.mkdir_all`，所以把 exe 拷到空目录直接起（`board -db data/board.db`）也能跑，
-  不必先手动 `mkdir data`。`:memory:` 与空路径跳过；建不出来时仍由 open 失败统一报错。
-
 - **`v new` / `v run` / `v build`（P5 第十项，2026-12-19）**：`vlib/compiler/vcmd.py` 补上
   全栈 DoD 里「一条命令起项目」这条。`v new <name>` 在当前位置生成 `v.mod`/`main.v`/
   `README.md`/`.gitignore`/`v.bat`/`v.sh`（`main.v` 是 `veb` 路由 + `/healthz` + `flag`
@@ -61,6 +66,28 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   （`make test-vcmd`，15 项，含真实起服务探活 `/healthz` 与 `/`）。
   实测：生成的 `helloapp` 用 TCC 编出 469,504 字节，`v run` 走缓存 1 秒内起服务，
   `/healthz` 返回 `ok`、`/` 返回 265 字节页面。
+
+### Fixed
+
+- **`v_net_recv_line` / `v_net_recv_upto` 每行泄漏整块缓冲（P5 第十二项，2026-12-19）**：
+  两个函数原来 `v_alloc(max + 1)` 后把整块缓冲直接当返回值交给 V，一个 HTTP 请求头 9 行
+  就是 9 × 4 KiB 常驻，且永不释放。改为临时缓冲 `malloc`/`free` + `v_strdup_len` 按实际
+  长度复制。单路由实测：`/healthz` 36.8 → 12.9 KiB/请求、`/static/style.css` 70.5 → 45.8、
+  `/login` 124.0 → 100.2；压测吞吐与尾延迟不变（p99 12.14 ms）。
+
+- **压测探活在 Linux 上误报"端口被占用"（P5 第十二项，2026-12-19）**：`tests/loadlib.py`
+  的 `port_free` 直接 `bind("127.0.0.1", port)`，上一轮压测留下的 `TIME_WAIT` 会让它失败，
+  脚本因此拒绝启动。POSIX 上改为先开 `SO_REUSEADDR` 再探（与服务端 bind 的选项一致）；
+  Windows 的 `SO_REUSEADDR` 语义是"允许抢端口"，保持不开。
+
+- **POSIX 默认 SQLite 库名回退（P5 第十一项）**：`vlib/compiler/crt/funcs.c` 的
+  `v_sqlite_open` 改走 `v_dyn_open_sqlite`：只在名字恰为 `sqlite3.dll` 时，非 Windows 平台
+  依次回退 `libsqlite3.so.0` / `libsqlite3.so` / `libsqlite3.dylib`，显式传入的其它名字原样
+  使用。此前 Linux 上 `dlopen("sqlite3.dll")` 必然失败，`vlib/sqlite` 在 POSIX 上等于不可用。
+
+- **`-db` 父目录自动创建（P5 第十一项）**：`board`/`contacts` 的 `app.open_db` 先按 `-db`
+  的父目录 `os.mkdir_all`，所以把 exe 拷到空目录直接起（`board -db data/board.db`）也能跑，
+  不必先手动 `mkdir data`。`:memory:` 与空路径跳过；建不出来时仍由 open 失败统一报错。
 
 - **`vlang-board` 参考应用（P5 第九项，2026-12-18）**：`examples/web/board/` 是一个小型论坛，
   把 P5 攒下的模块一次用齐——`veb` 路由、`tmpl` 模板、`static` 静态资源、`orm`+`sqlite`
