@@ -1,4 +1,4 @@
-# 编译缓存（vcache）— v0.4.0
+# 编译缓存（vcache）— 0.4.0 引入，0.6.0 沿用
 
 同一份源码编两次是这个项目的常态：`run_cgen_diff_tests.py` 要把 180 个语料重放一遍，
 `run_selfhost_tests.py` 要把 `selfhost/codegen.v` 生成三次 C，调一个函数时更是「改一行、

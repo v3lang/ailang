@@ -231,12 +231,14 @@ w64devkit GCC 15.2 `-O2` takes about 95 ms (about 14× faster), with a 46 KB
 artifact. See [docs/tcc-backend.md](docs/tcc-backend.md) for compilation details
 and the verification matrix.
 
-## C-only Language Stage (v0.2.1)
+## C-only Language Stage (since v0.2.1)
 
 The language core is currently implemented first in the C/TCC backend as the
 reference implementation; the interpreter, legacy assembly AOT, and `vgen` are
-temporarily frozen. The minimum type layer and container capabilities already
-landed:
+temporarily frozen. What follows is the minimum type layer and container set as
+of 0.2.1; sum types, generics, `$if T is`, function values and closures, multiple
+return values and default/variadic parameters landed later (batches D/E) — the
+full matrix lives in [docs/status.md](docs/status.md).
 
 - `vlib/compiler/sem.py`: scope symbol tables, function signatures, struct
   fields, duplicate declarations, call argument counts, `if`/`for` condition bool

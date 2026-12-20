@@ -1,6 +1,6 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.6.0（2026-12-19）。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.6.0（2026-12-20）。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
 最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体、
@@ -971,12 +971,13 @@ fn main() {
 `VLANG_TEST_HOST` 复跑；本轮设了 `V_SQLITE_DLL`，354 项全过、0 跳过）；另有 2 个 Web
 端到端示例（`contacts`、`board`；`python tests/run_web_example.py` 各构建一次、走真 socket
 与真 SQLite，和 `main.out` 逐行对拍，不计入 674）；`tests/` 下共 404 个 `.v` 文件。
-本轮同时复跑差分套件：词法 519/519（全仓库 519 个 `.v`）、AST 494 + 25、C 生成 236/236、
+本轮同时复跑差分套件：词法 520/520（全仓库 520 个 `.v`）、AST 495 + 25、C 生成 236/236、
 语义 354 例错配 2（历史两条 `examples/compiler/*` 文案差异，`--max-mismatch 2` 门禁内；
 位置 same=115 diff=0）、自举 F4 236 例 + F5 双不动点。
-`bin/vlang.exe` 7,665,664 字节（TCC）；种子 5,291,000 字节 / `2DA67592ADD1…`。
+`bin/vlang.exe` 7,666,688 字节（TCC，2026-12-20 由 C 种子重建，双不动点）；
+C 种子 5,292,748 字节 / `D5F5BA302509…`。
 `make test-cache` 的 21 项是缓存自检（每个用例用自己的 `VLANG_CACHE_DIR`），
-不计入 674（本轮 21/21 通过）；体积门禁 `hello` 22,016 / `fib` 25,600 字节，与基线一致。
+不计入 674（本轮 21/21 通过）；体积门禁 `hello` 23,040 / `fib` 26,624 字节，与基线一致。
 共享前端抽取后 Legacy AOT 独立复跑 25/25；WSL 基础套件在比较前统一去除 CRLF
 后 20/20；Linux IR 在 `TCC=gcc` 下 7/7。
 v0.5.0 收口在 Windows TCC（0.9.27，32 位）与 GCC 上把 15 个套件全部跑了一遍：
@@ -1060,7 +1061,8 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 `vtcc.py --no-opt` 逐字节相同，共 37 项（含 `--cc-opt` 转发与缓存分离）。
 `make test-size` 是体积门禁：`examples/basics/hello.v` 与 `fib.v` 经默认 TCC
 后端编出的可执行文件大小写进 `tests/size_baseline.json`（Windows:
-22,016 / 25,600 字节，v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），
+22,016 / 25,600 字节为 v0.3.1 时的基线，0.6.0 的 arena 改动后为
+23,040 / 26,624 字节；v0.3.1 的运行时裁剪已把 hello 从 43 KB 降到 22 KB），
 超过基线 2% 或超过硬上限（48 KB / 64 KB）即失败；Linux 没有基线时按硬上限判定，
 `--update` 才有意刷新基线。
 `make test-cache` 自检编译缓存：`vlib/compiler/vcache.py` 的内容键覆盖编译器源码、
@@ -1072,7 +1074,7 @@ Python 自己拒绝的 211 个诊断/模块夹具直接跳过。解析器同时�
 `docs/build-cache.md`。
 基准测试由 `tests/run_benchmarks.py` 单独运行，不计入回归门禁；`baseline.json`
 记录一次 Windows TCC/GCC 快照。`tests/run_version_tests.py` 验证 `vlang -v`、
-`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.5.1`，并拒绝多余的版本参数。
+`vlang --version` 与 `vcc -v` 都输出同一个 `vlang 0.6.0`，并拒绝多余的版本参数。
 `tests/run_module_lookup_tests.py` 用临时目录验证 `vlib`、当前目录、项目根三级
 优先级，以及 `modules/` 兼容回退和缺失模块的搜索根提示。
 `tests/run_conformance_tests.py` 对 `tests/conformance/cases/` 做官方 V 0.5.2

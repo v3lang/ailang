@@ -5,7 +5,13 @@ clang/gcc 链接宿主 libc。本文第 1–7 节描述的是 **Legacy 汇编路
 `vc.py`/`vgen` 的 AOT 产物）：x86-64、零 libc、直接系统调用，平台差异只允许
 出现在运行时最外层的几个文件里。
 
-C/TCC 默认后端当前验证：Linux TCC 0.9.28rc 与 gcc 13.3 各 23/23，Windows
+C/TCC 默认后端在 0.6.0 的验证（2026-12-20）：Windows TCC 0.9.27 与 w64devkit
+GCC 15.2.0 上 c-only 354/354、模块 83/83、自举驱动 37/37、缓存 21/21、版本 4/4、
+`v new`/`v run`/`v build` 15/15、web E2E 2/2、AST 495（另 25 个诊断夹具两侧同时
+拒绝）、C 代码生成 236、语义 354（与 Python 侧仅 2 例措辞差异）、词法器 520；
+Linux 侧在云主机（Ubuntu 22.04 / gcc 11.4 与 TCC）与 WSL2（Ubuntu 24.04 / gcc 13 /
+TCC 0.9.27）上完成 board 编译与 1,800 s soak（常驻内存 0.00%）。0.3.x 时代的旧矩阵：
+Linux TCC 0.9.28rc 与 gcc 13.3 各 23/23，Windows
 TCC 0.9.27 与 w64devkit GCC 15.2 各 23/23；IR 专项在 Linux/Windows、TCC/GCC
 下均为 7/7；词法器差分 392/392、AST 差分 367/367（另 25 个诊断夹具两侧同时拒绝）、C-only 专项 272/272、模块专项 83/83 在全部四条工具链（Windows
 TCC/GCC、Linux TCC 0.9.28rc、Linux gcc 13.3）与 Linux AOT 25/25、`make test`
@@ -20,11 +26,12 @@ TCC/GCC、Linux TCC 0.9.28rc、Linux gcc 13.3）与 Linux AOT 25/25、`make test
 | Linux x86_64 | ELF64 | `./build.sh` / `make` | 完整：基础 182 项 + conformance golden 19 项 |
 | FreeBSD / OpenBSD / NetBSD x86_64 | ELF64 | `./build_bsd.sh` | 仅 Linux 上交叉汇编 + 静态链接；未在 BSD 真机运行 |
 | macOS x86_64 | Mach-O | `./build_macos.sh` | 未验证：本仓库没有 macOS/clang/ld64 环境 |
-| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C-only 272/272、模块 83/83、conformance 19/19（TCC 与 GCC，含 sum type、泛型、`$if T is` 分派、闭包、多返回值、默认参数与可变参数、文件系统/`Builder`、`unsafe`/`vlib/runtime`）；PS 5.1 与 PS 7 均通过 |
+| Windows x86_64 | PE32+ | `./build_win.sh` | 解释器 20/20、功能 11/11；C 后端 0.6.0：c-only 354/354、模块 83/83、自举驱动 37/37、缓存 21/21、AST 495、cgen 236、语义 354、词法器 520、conformance 19/19（TCC 与 GCC，含 sum type、泛型、`$if T is` 分派、闭包、多返回值、默认参数与可变参数、文件系统/`Builder`、`unsafe`/`vlib/runtime`）；PS 5.1 与 PS 7 均通过 |
 
-**结论先说清楚**：Linux 是唯一经过端到端验证的目标；BSD 的 ELF 与系统调用编号
-已经静态核对，但“能链接”不等于“能运行”；macOS 是实验性移植，不能按稳定平台
-对外承诺。Apple 官方不保证 raw syscall 层跨系统版本稳定。
+**结论先说清楚**：在 Legacy 汇编路径上，Linux 是唯一端到端验证过的目标；BSD 的 ELF
+与系统调用编号已经静态核对，但"能链接"不等于"能运行"；macOS 是实验性移植，不能按稳定
+平台对外承诺（Apple 官方不保证 raw syscall 层跨系统版本稳定）。C/TCC 默认后端则是另一
+回事：它在 Windows 与 Linux（含 WSL2）上都有端到端验证，macOS 尚未验证。
 
 ## 2. 为什么可以共享主体
 

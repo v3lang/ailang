@@ -217,10 +217,12 @@ TCC `-O2` 并给出警告——TCC 的优化能力有限。Windows `fib(32)` 实
 `-O0` 约 1257 ms，w64devkit GCC 15.2 `-O2` 约 95 ms（约 14×），产物 46 KB。
 编译细节和验证矩阵见 [docs/tcc-backend.md](docs/tcc-backend.md)。
 
-## C-only 语言阶段（v0.2.1）
+## C-only 语言阶段（自 v0.2.1 起）
 
 当前先把语言核心放在 C/TCC 后端做参考实现，解释器、Legacy 汇编 AOT 和 `vgen`
-暂时冻结。已落地的最小类型层与容器能力：
+暂时冻结。下面是 0.2.1 时落地的最小类型层与容器能力；此后 sum type、泛型函数与
+结构体、`$if T is`、函数值与闭包、多返回值、默认/可变参数等已随批次 D/E 补齐，
+完整矩阵见 [docs/status.md](docs/status.md)。
 
 - `vlib/compiler/sem.py`：作用域符号表、函数签名、结构体字段、重复声明、调用参数
   数量、`if`/`for` 条件 bool、数组/map 索引与赋值类型检查。
@@ -785,7 +787,7 @@ break outside loop` 七类错误，逐字节比对 stdout 与退出码。Windows
   字段支持标量、`[]T` 数组和嵌套结构体。
 - 文件 IO 只有整文件 `read_file`、`write_file`、`append_file`；没有逐行读写、没有目录操作。
 - Windows argv 已合成完整 `argv[]`：解释器里 `arg(0)` 是 exe，`arg(1)` 是源文件，`arg(2)` 起是用户参数。
-- C 后端产物的 `argv` 与 V 一致（当前开发版起）：`arg(0)` 是 exe，`arg(1)` 起就是用户参数，
+- C 后端产物的 `argv` 与 V 一致（v0.4.0 起）：`arg(0)` 是 exe，`arg(1)` 起就是用户参数，
   不再把源文件路径塞进 `argv[1]`；`os.args()` 在两种路径下都是 `[exe, 参数...]`。
 - Windows 路径建议用 `/`，因为字符串里的 `\t`、`\n` 会按转义处理。
 - `x = 3` 在名字未定义时声明一个**不可变**变量；想后续修改必须写 `mut x = 3`。同名重复赋值会报 `cannot assign to immutable variable`。

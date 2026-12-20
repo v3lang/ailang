@@ -1,14 +1,15 @@
 # vlang 全栈路线图
 
-> 基线：vlang `v0.4.0`（2026-12-10）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、运行时按可达性裁剪、`tests/conformance/` 官方对照 19 例，以及 F1/F2/F3 自举差分（词法器 393 个 `.v`、AST 368 个 `.v`、C 代码生成 180 个 `.v`，全部与 Python 侧逐字节一致，`selfhost/codegen.v` 已能生成自己；F4 自编译 180 个语料 + F5 三阶段不动点；产物体积门禁 `hello` 22,016 / `fib` 25,600 字节；编译缓存 `hello` 162→67 ms、`codegen.v` 879→97 ms）（2026-12-10，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
+> 当前基线：vlang `v0.6.0`（2026-12-20）——P5 生产可用收口：`vlib` 20 个模块（`veb` 路由、`tmpl`、`static`、`ops`、`sqlite`、`orm`、`auth`、`task`、`config`）、board 与 contacts 两个 E2E 示例、`v new`/`v run`/`v build`、目录打包 + Dockerfile + systemd、运行时请求级 arena + 结构体 `v_zalloc` + 连接级作用域；soak 门槛达标（Linux 1,800 s / 12,000 请求 0.00%，Windows 1,200 s / 24,000 请求 −24%）。回归：c-only 354 + module 83 + selfhost 37 + cache 21 + vcmd 15 + version 4 + web E2E 2 + AST 495 + cgen 236 + sem 354 + lexer 520
+> 历史基线：vlang `v0.4.0`（2026-12-10）+ C/TCC 默认后端、IR 第一版、C-only 容器/数组/字符串插值与方法、接口（值接收者、跨模块 `pub interface`）、`const`/`type`/`enum`、`match`、`defer`/`assert`、完整可选类型、嵌套容器与类型化 map 字面量、C-only 模块与 `v.mod`、结构体字段修饰/嵌入、`vlang -v`、模块查找、`file:line:col` 诊断、共享 `front.py`、C FFI MVP 与 `vlib/math|os|strings|arrays`、sum type、泛型函数与结构体、`$if T is` 编译期类型分派、函数值与闭包、多返回值、默认参数与可变参数、文件系统 API/`strings.Builder`/排序、分配器抽象与最小 `unsafe`（`vlib/runtime`）、运行时按可达性裁剪、`tests/conformance/` 官方对照 19 例，以及 F1/F2/F3 自举差分（词法器 393 个 `.v`、AST 368 个 `.v`、C 代码生成 180 个 `.v`，全部与 Python 侧逐字节一致，`selfhost/codegen.v` 已能生成自己；F4 自编译 180 个语料 + F5 三阶段不动点；产物体积门禁 `hello` 22,016 / `fib` 25,600 字节；编译缓存 `hello` 162→67 ms、`codegen.v` 879→97 ms）（2026-12-10，182 项 + C 23 项 + IR 7 项 + C-only 272 项 + 模块 83 项 + conformance 19 项 = 586）
 > 对齐目标：V `0.5.2`（2026-07-12，commit `7647ce1`）
-> 文档状态：执行中 + 可勾选检查清单，2026-12-10
+> 文档状态：执行中 + 可勾选检查清单，2026-12-20
 > 设计原则：One Policy Principle（唯一做法原则）——同一语义只允许一种行为，同一能力只保留一种对外写法，任何语义变更必须通过同一套四端回归。
 > 当前执行口径：**只推进 C/TCC 后端；解释器、Legacy AOT、`vgen` 冻结在共享子集**。清单中的“四端一致”项在解冻前只按 C-only 验收，解冻后补跑另外三端。
 
-## 0. 当前执行计划（2026-12-10）
+## 0. 当前执行计划（2026-12-20）
 
-> 目标：批次 D 语言核心随 v0.3.0 发布，自举前置批次 E/F 随 v0.3.1 收口；v0.4.0 已完成 F4（自编译产物跑通语料）、F5（三阶段不动点）、产物体积门禁与编译缓存最小版，运行时拆多翻译单元经实测否决（数据见 `docs/tcc-backend.md`），下一步按 5.3 的顺延清单推进 `comptime` 基础、共享 AST→HIR 与 1,000 行 CLI 目标。
+> 目标：批次 A–F、S1–S7、P3–P5 均已完成，v0.6.0 收口（生产可用：web 栈、数据层、部署、soak 门槛）。运行时拆多翻译单元经实测否决（数据见 `docs/tcc-backend.md`）；下一步按 5.3 的顺延清单推进 `comptime` 基础、attributes、共享 AST→HIR 与 1,000 行 CLI 目标。
 > 本节只记录批次门禁，细项仍在 5.3 对应版本清单；销项必须同时有代码、测试、文档和 commit/平台证据。
 
 ### 批次 A：v0.2.2 收口（已完成）
