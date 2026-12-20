@@ -1,6 +1,6 @@
 English | [简体中文](README.md)
 
-# vlang — Minimal V Language Implementation (v0.5.1, C/TCC by default)
+# vlang — Minimal V Language Implementation (v0.6.0, C/TCC by default)
 
 The default compilation path is **shared front end → C99 → TinyCC**: `vc.py` lexes
 and parses the source into an AST, `vtcc.py` lowers it to C, and the `vcc` driver
@@ -10,18 +10,24 @@ libc-free x86-64 runtime in GNU as (Intel syntax)** is also maintained for Linux
 static ELF, Windows PE32+, and experimental BSD / macOS targets. It serves the
 interpreter and the freestanding legacy mode.
 
-The current development version is **v0.5.1** (full matrix re-run of the self-hosting
-foundation: the S1–S6 suites were replayed across Windows/Linux × TCC/GCC, all four
-cells agree, and four test-harness defects were fixed — a missing `struct` keyword in
-the V lexer, a size gate that compared gcc products against tcc baselines, a
-byte-identical size check that gcc cannot satisfy, and a cache suite poisoned by a
-stray `v.mod` above the system temp directory. Language and stdlib content is still
-the v0.5.0 P4 close-out: JSON value tree, TCP/UDP, HTTP client and server,
+The current development version is **v0.6.0** (the P5 production-readiness close-out:
+20 `vlib` modules — `veb` routing, `tmpl`, `static`, `ops`, `sqlite`, `orm`, `auth`,
+`task`, `config` — the board/contacts end-to-end examples, `v new`/`v run`/`v build`,
+directory packaging and a Docker deploy. The runtime now opens a **request-scoped
+arena at the HTTP request boundary** and allocates heap struct instances with
+`v_zalloc` instead of raw `calloc`: every `json.Value` used to be 144 bytes outside
+the arena, which made a 180 s soak grow 398%. A second **connection-level scope** then
+covered `TcpConn` and friends, which are built after `accept()` and leaked ~100 bytes
+per new connection (only visible on Linux: +27% over 1,800 s). Today: Linux 1,800 s /
+12,000 requests 7.9 → 7.9 MiB (0.00%), Windows 1,200 s / 24,000 requests −24%
+(numbers and the acceptance command in `docs/perf.md`). Before that, v0.5.1 was the
+full platform matrix re-run of the self-hosting foundation, v0.5.0 the P4 data and
+network close-out (JSON value tree, TCP/UDP, HTTP client and server,
 `json`/`maps`/`flag`/`log`/`crypto`/`i18n`, structured logging with request IDs and
-the `panic` builtin, 17 `vlib` modules; before that v0.4.0 was the self-hosting loop
-plus build cache, v0.3.1 the prerequisites (multiple return values, default/variadic
-parameters, allocator abstraction) and batch D the language core (sum types, generics,
-`$if T is`, function values and closures). The interpreter is still
+the `panic` builtin), v0.4.0 the self-hosting loop plus build cache, v0.3.1 the
+prerequisites (multiple return values, default/variadic parameters, allocator
+abstraction) and batch D the language core (sum types, generics, `$if T is`,
+function values and closures). The interpreter is still
 tree-walking: read source → lex → recursive-descent AST → walk and evaluate.
 The C backend reuses the same AST directly.
 
@@ -29,7 +35,7 @@ The command-line entry point is `vlang`, and the version has a single source in
 `vlib/compiler/version.py`:
 
 ```sh
-./vlang.sh -v          # vlang 0.5.1
+./vlang.sh -v          # vlang 0.6.0
 ./vlang.sh examples/basics/hello.v
 ```
 

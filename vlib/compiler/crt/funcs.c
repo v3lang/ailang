@@ -116,15 +116,21 @@ static long long g_alloc_calls;
 static long long g_alloc_bytes;
 
 static void *v_sys_alloc(long long size) {
-    return malloc((size_t)(size > 0 ? size : 1));
+    void *p;
+    p = malloc((size_t)(size > 0 ? size : 1));
+    return p;
 }
 
 static void *v_sys_zalloc(long long size) {
-    return calloc(1, (size_t)(size > 0 ? size : 1));
+    void *p;
+    p = calloc(1, (size_t)(size > 0 ? size : 1));
+    return p;
 }
 
 static void *v_sys_realloc(void *ptr, long long size) {
-    return realloc(ptr, (size_t)(size > 0 ? size : 1));
+    void *p;
+    p = realloc(ptr, (size_t)(size > 0 ? size : 1));
+    return p;
 }
 
 static void v_sys_free(void *ptr) {
@@ -146,6 +152,36 @@ typedef struct VArenaBlock {
 static VArenaBlock *g_arena_blocks;
 static long long g_arena_block_size = 1 << 16;
 static long long g_arena_used;
+/* 作用域结束后把空块挂到这条链上给下一个作用域复用：请求级 arena 每请求都要
+ * 一块 64 KiB，反复 malloc/free 会让堆一直长（实测 /login 每请求 +62 KiB，
+ * 就是因为一次请求里有两个作用域轮流要新块）。留几块够周转即可。 */
+static VArenaBlock *g_arena_spare;
+static long long g_arena_spare_count;
+static long long g_arena_new_blocks;
+#define V_ARENA_SPARE_MAX 8
+
+/* 0 表示 arena 没有打开；否则是打开它的线程 id。作用域 arena 是**线程自有**的：
+ * 别的线程进来分配时仍然走系统分配器，而不是往这个线程的 bump 块里塞——
+ * 否则请求作用域一收，工作线程手里的指针就成了悬垂指针。 */
+static long long g_arena_owner;
+
+static long long v_thread_id(void);
+
+static int v_ptr_in_arena(void *ptr) {
+    VArenaBlock *b = g_arena_blocks;
+    char *p = (char *)ptr;
+    while (b) {
+        char *lo = (char *)(b + 1);
+        char *hi = lo + b->cap;
+        if (p >= lo && p < hi) return 1;
+        b = b->next;
+    }
+    return 0;
+}
+
+static int v_arena_mine(void) {
+    return g_arena_owner != 0 && g_arena_owner == v_thread_id();
+}
 
 static void *v_arena_alloc(long long size) {
     long long need = (size + 8 + 7) & ~7LL;
@@ -153,11 +189,19 @@ static void *v_arena_alloc(long long size) {
     char *home;
     if (!b || b->used + need > b->cap) {
         long long cap = need > g_arena_block_size ? need : g_arena_block_size;
-        VArenaBlock *nb = (VArenaBlock *)malloc(sizeof(VArenaBlock) + (size_t)cap);
-        if (!nb) return NULL;
+        VArenaBlock *nb = g_arena_spare;
+        if (nb && nb->cap >= need) {
+            g_arena_spare = nb->next;
+            g_arena_spare_count--;
+            nb->used = 0;
+        } else {
+            nb = (VArenaBlock *)malloc(sizeof(VArenaBlock) + (size_t)cap + 16);
+            if (!nb) return NULL;
+            g_arena_new_blocks++;
+            nb->cap = cap;
+            nb->used = 0;
+        }
         nb->next = g_arena_blocks;
-        nb->cap = cap;
-        nb->used = 0;
         g_arena_blocks = nb;
         b = nb;
     }
@@ -185,18 +229,21 @@ static void *v_arena_realloc(void *ptr, long long size) {
     return out;
 }
 
-static void v_arena_free(void *ptr) {
-    (void)ptr;
-}
-
-static VAllocator v_arena_allocator = {
-    v_arena_alloc, v_arena_zalloc, v_arena_realloc, v_arena_free
-};
-
 static VAllocator *g_alloc = &v_sys_allocator;
 
+/* 诊断计数器：区分「走 arena」与「走系统堆」的分配，用来查请求级常驻增长。 */
+static long long g_sys_calls;
+static long long g_sys_bytes;
+
 static void *v_alloc(long long size) {
-    void *p = g_alloc->alloc(size);
+    void *p;
+    if (v_arena_mine()) {
+        p = v_arena_alloc(size);
+    } else {
+        p = g_alloc->alloc(size);
+        g_sys_calls++;
+        g_sys_bytes += size;
+    }
     g_alloc_calls++;
     g_alloc_bytes += size;
     if (!p) v_die(VMSG_OOM);
@@ -204,15 +251,37 @@ static void *v_alloc(long long size) {
 }
 
 static void *v_zalloc(long long size) {
-    void *p = g_alloc->zalloc(size);
+    void *p;
+    if (v_arena_mine()) {
+        p = v_arena_zalloc(size);
+    } else {
+        p = g_alloc->zalloc(size);
+        g_sys_calls++;
+        g_sys_bytes += size;
+    }
     g_alloc_calls++;
     g_alloc_bytes += size;
     if (!p) v_die(VMSG_OOM);
     return p;
 }
 
+/* realloc 要看指针是不是本线程 arena 里发的：是就在 arena 里搬，不是就走系统
+ * realloc（作用域外分配的对象被请求内改动时，它就留在系统堆上，不会跟着
+ * scope_end 一起消失）。 */
 static void *v_realloc(void *ptr, long long size) {
-    void *p = g_alloc->realloc(ptr, size);
+    void *p;
+    /* realloc(NULL, n) 就是 malloc(n)：生成码里「空串/空数组先长成缓冲」走的正是
+     * 这条路，若把它丢给系统堆，整条倍增链（128→256→…→4096）都会留在堆上，
+     * 每请求泄漏十几 KiB（实测 /login 每请求 +60 KiB 的主因）。 */
+    if (!ptr && v_arena_mine()) {
+        p = v_arena_alloc(size);
+    } else if (ptr && v_arena_mine() && v_ptr_in_arena(ptr)) {
+        p = v_arena_realloc(ptr, size);
+    } else {
+        p = g_alloc->realloc(ptr, size);
+        g_sys_calls++;
+        g_sys_bytes += size;
+    }
     g_alloc_calls++;
     g_alloc_bytes += size;
     if (!p) v_die(VMSG_OOM);
@@ -220,19 +289,23 @@ static void *v_realloc(void *ptr, long long size) {
 }
 
 static void v_free(void *ptr) {
-    if (ptr) g_alloc->free(ptr);
+    if (!ptr) return;
+    /* arena 指针不收（作用域结束整块放掉）；系统指针照常 free，哪怕当前就在
+     * 作用域里——请求里释放启动期分配的对象是合法的。 */
+    if (g_arena_owner != 0 && v_ptr_in_arena(ptr)) return;
+    g_alloc->free(ptr);
 }
 
 /* Arena lifetime is the whole compile run: everything allocated after
- * v_arena_on() is released by v_arena_off(), and free() becomes a no-op. */
+ * v_arena_on() is released by v_arena_off(). */
 static void v_arena_on(long long block) {
     if (block > 0) g_arena_block_size = block;
-    g_alloc = &v_arena_allocator;
+    g_arena_owner = v_thread_id();
 }
 
 static void v_arena_off(void) {
     VArenaBlock *b = g_arena_blocks;
-    g_alloc = &v_sys_allocator;
+    g_arena_owner = 0;
     while (b) {
         VArenaBlock *next = b->next;
         free(b);
@@ -240,10 +313,54 @@ static void v_arena_off(void) {
     }
     g_arena_blocks = NULL;
     g_arena_used = 0;
+    /* 待用块不解散：请求级 arena 是「每请求 on/off」，若在这里一并 free，就变成
+     * 每请求一次 64 KiB malloc/free，Windows 堆不会把页面还给系统，RSS 一直涨
+     * （实测 /login +62 KiB/请求）。这些块由 v_arena_pool_release() 统一回收。 */
+}
+
+/* 进程收尾时把待用块还回去；长驻服务不需要调用，块会一直复用。保留为外部符号
+ * 是为了让生成的 C 在 -Wall 下不报「定义未使用」。 */
+void v_arena_pool_release(void) {
+    while (g_arena_spare) {
+        VArenaBlock *n = g_arena_spare->next;
+        free(g_arena_spare);
+        g_arena_spare = n;
+    }
+    g_arena_spare_count = 0;
 }
 
 static long long v_arena_bytes(void) {
     return g_arena_used;
+}
+
+long long v_arena_new_blocks(void) {
+    return g_arena_new_blocks;
+}
+
+long long v_sys_calls(void) {
+    return g_sys_calls;
+}
+
+long long v_sys_bytes(void) {
+    return g_sys_bytes;
+}
+
+/* Resident set size in bytes: 让监管与 soak 直接在进程内读 RSS，省得外部抓 pid。
+ * POSIX 读 /proc/self/statm；Windows 下不链 psapi（TCC 的导入库没有
+ * K32GetProcessMemoryInfo），返回 0，由外部用 ctypes 采 WorkingSet
+ * （tests/loadlib.py 就是这么做的）。 */
+long long v_rss_bytes(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    FILE *f = fopen("/proc/self/statm", "r");
+    long long total = 0, resident = 0;
+    long long page = (long long)sysconf(_SC_PAGESIZE);
+    if (!f) return 0;
+    if (fscanf(f, "%lld %lld", &total, &resident) != 2) resident = 0;
+    fclose(f);
+    return resident * page;
+#endif
 }
 
 /* Scoped arenas: a request handler opens one, everything it allocates lands in
@@ -280,12 +397,12 @@ static long long v_arena_scope_begin(long long block) {
     s->block = g_arena_blocks;
     s->used = g_arena_blocks ? g_arena_blocks->used : 0;
     s->live = v_arena_live();
-    s->owned = g_alloc == &v_arena_allocator ? 0 : 1;
+    s->owned = g_arena_owner == 0 ? 1 : 0;
     s->prev = g_arena_scopes;
     g_arena_scopes = s;
     if (s->owned) {
         if (block > 0) g_arena_block_size = block;
-        g_alloc = &v_arena_allocator;
+        g_arena_owner = v_thread_id();
     }
     return s->live;
 }
@@ -300,7 +417,15 @@ static long long v_arena_scope_end(void) {
     g_arena_scopes = s->prev;
     while (g_arena_blocks != s->block) {
         VArenaBlock *n = g_arena_blocks->next;
-        free(g_arena_blocks);
+        if (g_arena_spare_count < V_ARENA_SPARE_MAX && g_arena_blocks->cap >= g_arena_block_size) {
+            /* 挂到待用链上，省掉每请求一次 malloc/free 的堆抖动。 */
+            g_arena_blocks->used = 0;
+            g_arena_blocks->next = g_arena_spare;
+            g_arena_spare = g_arena_blocks;
+            g_arena_spare_count++;
+        } else {
+            free(g_arena_blocks);
+        }
         g_arena_blocks = n;
     }
     if (g_arena_blocks) g_arena_blocks->used = s->used;

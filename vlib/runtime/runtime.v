@@ -56,6 +56,28 @@ fn C.v_arena_live() i64
 fn C.v_arena_depth() i64
 fn C.v_arena_scope_begin(block i64) i64
 fn C.v_arena_scope_end() i64
+fn C.v_arena_new_blocks() i64
+fn C.v_sys_calls() i64
+fn C.v_sys_bytes() i64
+fn C.v_rss_bytes() i64
+
+// rss_bytes is the resident set size of this process; 0 when the host cannot
+// report it. Long-running servers use it for their own soak logs.
+pub fn rss_bytes() int {
+	return int(C.v_rss_bytes())
+}
+
+// arena_new_blocks counts the bump blocks ever malloc'd; a healthy request loop
+// should stop growing once the spare pool is warm.
+pub fn arena_new_blocks() int {
+	return int(C.v_arena_new_blocks())
+}
+
+// sys_stats is the (calls, bytes) that went straight to the system heap instead
+// of the active arena; useful when tracking down per-request growth.
+pub fn sys_stats() (int, int) {
+	return int(C.v_sys_calls()), int(C.v_sys_bytes())
+}
 
 // scope_begin opens a request scope: if no arena is active it switches one on,
 // and every allocation until the matching scope_end comes from bump blocks.

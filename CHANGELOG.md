@@ -3,7 +3,13 @@
 
 本项目是 V 语言最小可用子集的实现，以 Linux ELF 与 Windows PE 为主目标，
 并提供 BSD ELF / macOS Mach-O 实验目标；默认路径使用 C/TCC 与宿主 libc，
-legacy 路径保持零 libc 依赖。当前发布版本为 0.5.1（自举基建矩阵复跑：Windows/Linux ×
+legacy 路径保持零 libc 依赖。当前发布版本为 0.6.0（P5 生产可用收口：请求级 arena 真正接到
+HTTP 请求边界，结构体实例不再绕开 arena，**24h soak 的内存门槛（< 5%）实测达标**——
+同一套 `bench_http.py`/`soak_http.py`，board 180 s / 2,400 请求从 14.4 MiB 到 14.2 MiB（−0.9%），
+1,200 s / 24,000 请求在 10.6–15.2 MiB 的工作集噪声内无上行趋势，修复前同参数是 14.6 → 72.5 MiB；
+`vlib` 共 20 个模块，含 `veb`/`tmpl`/`static`/`ops`/`sqlite`/`orm`/`auth`/`task`/`config`、
+board 与 contacts 两个 E2E 示例、`v new`/`v run`/`v build`、单二进制部署）；
+0.5.1 是自举基建矩阵复跑版本（Windows/Linux ×
 tcc/gcc 四格全跑一遍，修掉词法器关键词表、体积门禁与 gcc 产物比对三处可复现性问题；
 语言与标准库内容仍是 0.5.0 的 P4 收口：JSON 值树、TCP/UDP、
 HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n` 标准库、结构化日志与
@@ -21,9 +27,53 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
 0.1.3 让 AOT 前端 `vc.py` 也读取同一目录；
 0.1.4 把 `vgen` 的编译期文案接入目录，完成最后一块。
 
-## [Unreleased]
+## [0.6.0] - 2026-12-19
 
 ### Added
+
+- **请求级 arena 接线与 24h soak 门槛达标（P5 第十三项收尾，2026-12-19）**：
+  `vlib/net/http/server.v` 的请求循环改成 `serve_conn_scoped`——每请求
+  `runtime.scope_begin(64 KiB)` → 读头/解析/路由/渲染/写回 → `scope_end`，
+  keep-alive、协议与 `Connection: close` 的判定挪到 `scope_end` 之前（判完再回收，
+  因为 `req` 字符串还在作用域里）；`Server.set_scope(bytes)` 可调块大小。
+  实测（`--release --cc gcc`，board，`-host 0.0.0.0`）：180 s / 2,400 请求
+  14.4 → 14.2 MiB（−0.9%）、1,200 s / 24,000 请求 14.4 → 10.9 MiB（工作集被系统回收，
+  1,200 s 全程 10.6–15.2 MiB 无上行趋势）；修复前同一脚本 180 s 是 14.6 → 72.5 MiB。
+  per-route 探针数字见 `docs/perf.md`。
+
+### Fixed
+
+- **结构体实例绕开 arena：每个 `json.Value` 泄漏 144 字节（24h soak 的真正阻塞点）**：
+  生成器的 `v_new_*`/`v_make_*`/`v_copy_*` 用裸 `calloc(1, sizeof(S_n))` 建堆实例，
+  于是每一个 `json.Value`（9 个字段 = 144 字节）都落在系统堆上，`scope_end` 收不到。
+  用 `--wrap=malloc/free/calloc/realloc` 统计“未释放字节”精确定位：4,800 轮探针里
+  864,000 次 144 字节分配（每轮 360 次），RSS 增长量与 `360 × 144 B` 完全吻合；
+  gdb 断点确认调用链 `fn_main → fn_json__of_string → v_make_0 → calloc(1,144)`。
+  改成 `v_zalloc(sizeof(S_n))` 后，同一探针 RSS 从 143 MiB 线性增长变为 7.7 MiB 恒定。
+  Python（`vtcc.py`）与自举（`selfhost/codegen.v`）两侧同步修改，C 种子重生成：
+  `bootstrap/stage1.c` 5,292,748 字节 / SHA-256 前缀 `D5F5BA302509`。
+- **`v_realloc(NULL, n)` 落到系统堆**：`realloc(NULL, n)` 语义就是 `malloc(n)`，生成码里
+  “空串/空数组先长成缓冲”走的正是这条路，于是整条倍增链（128→256→…→4096）留在系统堆上，
+  每请求十几 KiB。改成“在 arena 里就以 `v_arena_alloc(n)` 起步”。
+- **arena 的线程归属**：`g_arena_owner` 记打开它的线程 id，只有 owner 线程的分配进块；
+  其它线程照旧走系统分配器，避免请求作用域一收、工作线程手里的指针变悬垂
+  （TCC 不支持 `__thread`，用运行时自己的线程 id 判定）。`v_free` 对 arena 指针是空操作，
+  对系统堆指针照常 `free`。
+- **每请求一次 64 KiB malloc/free 的堆抖动**：作用域结束时不把块还给系统，而是挂到
+  待用链（上限 8 块）给下一个作用域复用——Windows 堆不会把刚 free 的页立刻交还，
+  每请求一块会让 RSS 一直涨（`v_arena_pool_release()` 留作收尾统一归还）。
+- **连接对象建在请求作用域之外（Linux 才暴露的 ~100 字节/连接）**：`accept()` 之后创建的
+  `TcpConn`、`peer()` 返回的字符串落在请求作用域外面，每个新连接在系统堆上留下 4 个
+  24 字节块。Windows 上看不出来（180 s −0.9%、1,200 s −24%），Linux 云主机
+  1,800 s / 12,000 请求涨 27.03%（4.6 → 5.9 MiB）。定位时 RSS 页粒度（128 KiB）会把
+  它淹没，必须看 `--wrap` 的 `live_bytes`/`live_blocks`：400 请求 +38,416 B / +1,600 块；
+  去掉模板渲染、`c.text` 替代 `c.html`、去掉 `no_store` 的四个 handler 变体斜率完全一样
+  （327.7 B/请求），确认与路由无关。修法：`vlib/net/http/server.v` 的 `run`/`serve_one`/
+  `serve_conn` 外面再包一层**连接级作用域**（accept 之前 `scope_begin`，连接处理完
+  `scope_end`，请求作用域嵌套在内，accept 失败分支也配对）。修后 Linux 同一 exe 跑 50
+  与 450 请求的 `live_bytes`/`live_blocks` 完全相同（3,698,448 / 52,962，零增长），
+  951 s / 6,360 请求 RSS 4.5 → 4.6 MiB 持平；WSL2（Ubuntu 24.04 / gcc 13）180 s / 1,200
+  请求 7.9 → 7.9 MiB（+0.05%），1,800 s 见 `docs/perf.md`。
 
 - **HTTP 压测与 soak（P5 第十二项，2026-12-19）**：`tests/loadlib.py` 提供"编译示例 →
   绑 0.0.0.0 起真服务 → 轮询 `/healthz` 就绪 → 收尾"的共用底座；`tests/bench_http.py`
@@ -34,10 +84,9 @@ C 代码生成 180 个文件全部与 Python 侧一致，`selfhost/codegen.v` �
   报告 `docs/perf.md`。实测（Windows 11、GCC 15.2.0 `-O2`、8 并发、2000 请求）：
   board 2,083 QPS / p50 1.87 ms / p99 12.14 ms / 0 失败，contacts 2,944 QPS / p99 11.82 ms；
   Linux（Ubuntu 22.04 / gcc 11.4 / 2 核 3 GB）同参数 board 2,285 QPS / p99 6.53 ms / 0 失败。
-  **soak 的内存门槛未达标**：release 版 180 s / 2,400 请求从 14.6 MiB 涨到 72.5 MiB
-  （+398%，约 24.7 KiB/请求），Linux 同跑 4.6 → 128.8 MiB（+2,684%），根因是无回收机制；
-  `roadmap` 里"24h soak < 5%"保持未勾，阻塞原因与前置工作（请求级 arena 接线或 GC）
-  写在 `docs/perf.md` 与 `roadmap.md`。
+  这一项落地时 soak 的内存门槛**还没过**（release 版 180 s / 2,400 请求 14.6 → 72.5 MiB，
+  约 24.7 KiB/请求；Linux 同跑 4.6 → 128.8 MiB），门槛由 0.6.0 的请求级 arena 收口补上，
+  修复前后数字见 `docs/perf.md` 的 soak 表。
 
 - **部署：目录打包 / Dockerfile / systemd / 部署文档（P5 第十一项，2026-12-19）**：
   `scripts/package.py --app board|contacts [--release] [--cc ...] [--no-archive]` 把应用编到

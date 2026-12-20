@@ -1,6 +1,6 @@
 简体中文 | [English](README.en.md)
 
-# vlang — V 语言最小实现（v0.5.1，C/TCC 默认）
+# vlang — V 语言最小实现（v0.6.0，C/TCC 默认）
 
 默认编译路径是 **共享前端 → C99 → TinyCC**：`vc.py` 的词法/语法器建 AST，
 `vtcc.py` 降成 C，`vcc` 驱动 TinyCC 编译；`--release` 优先 clang/gcc 做优化，
@@ -8,13 +8,18 @@ Windows 会自动识别仓库内的 w64devkit GCC。同时保留一套 **GNU as�
 Linux 静态 ELF、Windows PE32+，以及 BSD / macOS 实验目标，供解释器和
 freestanding legacy 模式使用。
 
-当前开发版本为 **v0.5.1**（自举基建的全平台矩阵复跑：Windows/Linux × TCC/GCC
-四格重跑 S1–S6 的套件，判定一致，修掉词法器关键词表、产物体积门禁与 gcc 产物
-比对的四处测试基建缺陷。语言与标准库内容仍是 v0.5.0 的 P4 收口：JSON 值树、
-TCP/UDP、HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n`
-标准库、结构化日志与请求 ID、`panic` 内建，`vlib` 共 17 个模块；再往前 v0.4.0
-是自举闭环 + 编译缓存，v0.3.1 是自举前置的多返回值、默认/可变参数与分配器抽象，
-批次 D 收口了 sum type、泛型函数/结构体、`$if T is` 编译期分派、函数值与闭包）。
+当前开发版本为 **v0.6.0**（P5 生产可用收口：`vlib` 20 个模块——`veb` 路由、`tmpl`、
+`static`、`ops`、`sqlite`、`orm`、`auth`、`task`、`config`，board/contacts 两个 E2E
+示例，`v new`/`v run`/`v build`，目录打包与 Docker 部署；运行时把**请求级 arena 接到
+HTTP 请求边界**，并让结构体实例走 `v_zalloc` 而不是裸 `calloc`——此前每个 `json.Value`
+144 字节绕开 arena，soak 180 s 涨 398%；之后又补了一层**连接级作用域**（此前每个新连接
+在系统堆上留约 100 字节，只有 Linux 1,800 s 才暴露 +27%）。现在 Linux 1,800 s / 12,000
+请求常驻内存 7.9 → 7.9 MiB（0.00%），Windows 1,200 s / 24,000 请求 −24%，数字与验收命令
+见 `docs/perf.md`。再往前 v0.5.1 是自举基建的全平台矩阵复跑，v0.5.0 是
+P4 数据与网络收口（JSON 值树、TCP/UDP、HTTP 客户端与服务端、`json`/`maps`/`flag`/
+`log`/`crypto`/`i18n`、结构化日志与请求 ID、`panic` 内建），v0.4.0 是自举闭环 +
+编译缓存，v0.3.1 是自举前置的多返回值、默认/可变参数与分配器抽象，批次 D 收口了
+sum type、泛型函数/结构体、`$if T is` 编译期分派、函数值与闭包）。
 自举件已是可用编译器：`bin/vlang hello.v` 一步出可执行文件，产物与 `vcc.py`
 路径字节数相同；`-Release`/`--release` 用 gcc `-O2` 产出 3,458,090 字节的优化版。
 解释器仍是 tree-walking：读源码 → 词法 →
@@ -23,7 +28,7 @@ TCP/UDP、HTTP 客户端与服务端、`json`/`maps`/`flag`/`log`/`crypto`/`i18n
 命令行入口统一为 `vlang`，版本只有一个来源 `vlib/compiler/version.py`：
 
 ```sh
-./vlang.sh -v          # vlang 0.5.1
+./vlang.sh -v          # vlang 0.6.0
 ./vlang.sh examples/basics/hello.v
 ```
 

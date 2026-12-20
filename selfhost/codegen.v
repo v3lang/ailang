@@ -2527,7 +2527,7 @@ fn (mut g G) structs_code() {
 		st := 'S_' + str(sid)
 		g.emit('Value v_new_' + str(sid) + '(void) {')
 		g.indent = g.indent + 1
-		g.emit(st + ' *p = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+		g.emit(st + ' *p = (' + st + ' *)v_zalloc(sizeof(' + st + '));')
 		g.emit('if (!p) v_die(VMSG_OOM);')
 		for f in s.fields {
 			g.emit('p->f_' + f.name + ' = ' + g.zero_for(f.typ) + ';')
@@ -2537,7 +2537,7 @@ fn (mut g G) structs_code() {
 		g.emit('}')
 		g.emit('Value v_make_' + str(sid) + '(' + g.named_values(s.fields.len) + ') {')
 		g.indent = g.indent + 1
-		g.emit(st + ' *p = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+		g.emit(st + ' *p = (' + st + ' *)v_zalloc(sizeof(' + st + '));')
 		g.emit('if (!p) v_die(VMSG_OOM);')
 		mut j := 0
 		for f in s.fields {
@@ -2551,7 +2551,7 @@ fn (mut g G) structs_code() {
 			g.emit('Value v_copy_' + str(sid) + '(Value v) {')
 			g.indent = g.indent + 1
 			g.emit(st + ' *src = (' + st + ' *)v.u.p;')
-			g.emit(st + ' *dst = (' + st + ' *)calloc(1, sizeof(' + st + '));')
+			g.emit(st + ' *dst = (' + st + ' *)v_zalloc(sizeof(' + st + '));')
 			g.emit('if (!dst) v_die(VMSG_OOM);')
 			g.emit('if (src) *dst = *src;')
 			g.emit('return v_obj(' + str(t_obj + sid) + ', dst);')

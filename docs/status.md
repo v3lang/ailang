@@ -1,6 +1,6 @@
 # 语言能力矩阵与 C-only 阶段
 
-状态：v0.5.1（2026-12-15）。C/TCC 是默认后端，也是新语法的参考实现。
+状态：v0.6.0（2026-12-19）。C/TCC 是默认后端，也是新语法的参考实现。
 解释器、Legacy 汇编 AOT、`vgen` 在本阶段冻结；它们只保证共享子集，不跟随
 `c-only` 语法。方法值、诊断 span、未使用告警、接口、字段修饰/嵌入、版本命令、C FFI、
 最小标准库、共享 `front.py`、`?T` 分支收窄、sum type、泛型函数、泛型结构体、
@@ -10,7 +10,17 @@
 语料 + 三阶段不动点”；`bin/vlang` 已是可用编译器本身（一步出可执行文件，产物与
 `vcc.py` 路径字节数相同）；产物体积有 CI 门禁，编译缓存默认开启。P3 的第一批
 （线程与同步：`vlib/thread`、`vlib/sync`、加锁分配器）已落地，没有引入新语法，
-取舍见 `docs/threads.md`。同名重载仍留待解冻批次。
+取舍见 `docs/threads.md`。
+
+P5（生产可用）在 0.6.0 收口：`vlib` 增到 20 个模块（`veb` 路由、`tmpl`、`static`、
+`ops`、`sqlite`、`orm`、`auth`、`task`、`config`），board/contacts 两个 E2E 示例，
+`v new`/`v run`/`v build`，目录打包与 Docker 部署；运行时把**请求级 arena 接到 HTTP 请求
+边界**，并把结构体的堆实例从裸 `calloc` 改为 `v_zalloc`（此前每个 `json.Value` 144 字节
+绕开 arena），再补一层**连接级作用域**（之前每个新连接在系统堆上留约 100 字节，Linux
+1,800 s 才暴露 +27%）。soak 现在：Linux 1,800 s / 12,000 请求 **7.9 MiB 全程不变（0.00%）**，
+Windows 1,200 s / 24,000 请求 −24%，指针级（`--wrap` 的 `live_bytes`）50 与 450 请求完全相同；
+数字与验收命令见 `docs/perf.md`。同名重载仍留待解冻批次。
+
 
 ## 能力矩阵
 
@@ -954,7 +964,7 @@ fn main() {
 | `make test-conformance` | 19 | 官方 V 0.5.2 对照；`--golden-only` 无官方 V 门禁，`--official-v` 实时差分 |
 | `make test-vcmd` | 15 | `v new` / `v run` / `v build`：脚手架 6 个文件与占位替换、重名/非法名/缺名/非项目目录的退出码与文案、`build` 产物、`run` 真实起服务并探活 `/healthz` 与 `/`、`-port` 不被当成目录、`vcc.py` 转发入口。工作目录建在 `.build/vcmd_tests/` |
 | `make bench-http` | — | 不是门禁：HTTP 压测（board release、8 并发、2000 请求混合免认证路由），打印 QPS 与 p50/p90/p99，可用 `--json` 落盘。Windows 2,083 QPS / p99 12.14 ms，Linux 2,285 QPS / p99 6.53 ms，数据见 `docs/perf.md` |
-| `make soak` | — | 不是门禁：60 秒 soak，按失败率与常驻内存增长率判定 PASS/FAIL；24h 用 `python tests/soak_http.py --duration 86400`。当前**内存门槛未达标**（无回收机制），见 `docs/perf.md` |
+| `make soak` | — | 不是门禁：60 秒 soak，按失败率与常驻内存增长率判定 PASS/FAIL；24h 用 `python tests/soak_http.py --duration 86400`。0.6.0 起内存门槛已达标：Linux 1,800 s / 12,000 请求 0.00%、Windows 1,200 s −24%，见 `docs/perf.md` |
 
 
 当前总回归：`182 + 23 + 7 + 354 + 83 + 19 + 6 = 674` 项（`net` 组已按上文改用

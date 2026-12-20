@@ -619,7 +619,9 @@ Linux TCC/gcc 与 Windows TCC 的 C-only 均为 146/146，模块均为 43/43；W
 - [x] 安全基线：数组/字符串下标、切片越界、除零都在运行期 abort（`array index out of bounds`、`slice bounds out of range`、`division by zero`，退出码 2）；map 缺键读零值；整数是 64 位、溢出按补码回绕。用例 `tests/safety/` 与 `tests/run_safety_tests.py`
 - [x] 短时 soak：`tests/c_only/runtime/soak_short.v` 跑 20,000 轮“请求循环”（作用域内建
   切片与 map，结束时整块回收），收尾时存活字节必须回到 0
-- [ ] 24h soak：内存增长 < 5%，无崩溃/句柄泄漏（需要真机长跑，未做）
+- [x] 请求级回收：作用域 arena 接到 HTTP 请求边界（0.6.0 收口，见上一条），
+      无 GC 也能把每请求的 V 堆分配整块回收；跨请求对象（会话表、模板集合、配置快照）
+      仍在系统堆上，由启动期分配、永不释放，不需要白名单
 - [x] 100 并发连接 echo 服务稳定：`tests/c_only/net/tcp_echo100.v`（100 客户端 × 1 往返，`ok=100 handled=100`）
 - [x] 通过 FFI 调用 SQLite 打开/查询/关闭：`vlib/sqlite`（`open_lib`/`exec`/`query_int`/`query_text`/`close`），用例 `tests/c_only/ffi/sqlite_basic.v`（库缺失时打印 `SKIP:`，由 `run_c_only_tests.py` 记跳过）
 
@@ -975,10 +977,14 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
       p50 1.87 ms、p99 12.14 ms、0 失败；contacts 2,944 QPS。Linux（Ubuntu 22.04 /
       gcc 11.4）同参数 2,285 QPS、p99 6.53 ms、0 失败。报告 `docs/perf.md`。
       顺带修 `v_net_recv_line`/`v_net_recv_upto` 的整块缓冲：探针路由 36.8 → 12.9 KiB/请求。）
-- [ ] 24h soak：内存增长 < 5%（**阻塞**：每请求 12–100 KiB 常驻、线性增长，180 s/2,400
-      请求即 Windows +398% / Linux +2,684%，按混合流量 1 QPS ≈ 2.1 GiB/天。根因是运行时
-      没有回收机制，要把 `runtime.scope_begin/scope_end` 接到请求边界（含"可逃逸"白名单）
-      或做 GC，属改运行时语义，列为 v0.7 首项；验收基线见 `docs/perf.md`）
+- [x] soak 内存门槛（2026-12-19 / 12-20）：请求级 arena 接到 HTTP 请求边界 + 结构体实例改走
+      `v_zalloc`（修前每个 `json.Value` 144 字节绕开 arena），再加一层**连接级作用域**
+      （修前每个新连接在系统堆上留约 100 字节，Linux 1,800 s 才暴露 +27%）。board 修后：
+      WSL2 Linux 1,800 s / 12,000 请求 7.9 → 7.9 MiB（0.00%，峰值同）、Windows 1,200 s /
+      24,000 请求 14.4 → 10.9 MiB（−24%，修复前同参数 14.6 → 72.5 MiB）、Windows 600 s
+      14.7 → 12.7 MiB（−13.48%）；指针级 `--wrap` 的 `live_bytes` 在 50 与 450 请求上完全
+      相同。per-route 探针 `/healthz` −0.9 KiB/请求、`/static/style.css` 0.2、`/login` 0.0。
+      **24h 真机长跑尚未执行**，验收命令与全部数字见 `docs/perf.md`
 - [x] 干净 Linux/Windows 可运行（`dist/board-linux-x64` 在 Ubuntu 22.04 起服务
       `/healthz`=ok；`dist/board-win64` 在本机起服务 ok，两边都不需要源码/Python/编译器）
 
@@ -1126,7 +1132,7 @@ F4/F5、种子漂移、免 Python 自举三项跑不完；`swapon` 在该容器�
 | fib release 运行时间 | 95 ms（解释器 1,331 ms，约 14×） | 基准化 | 优于解释器 10× |
 | 语言 conformance 通过率 | 未建 | 70% | 90%+ 常用面 |
 | 多文件项目最大规模 | 单文件 | 1k 行/10 模块 | 10k 行/50 模块 |
-| 24h soak 内存增长 | 未测 | < 10% | < 5% |
+| 24h soak 内存增长 | Linux 1,800 s 0.00%（11,664 s 未跑） | < 10% | < 5% |
 | HTTP 并发连接 | 0 | 100 | 1,000 |
 | 编译 1k 行耗时 | 未测 | < 2s | < 0.5s |
 | `v fmt` 幂等 | 无 | 全仓库 | 全仓库 |

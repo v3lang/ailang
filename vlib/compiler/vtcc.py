@@ -1936,7 +1936,7 @@ class CGen:
             sid = self.struct_ids[name]
             self.emit(f"Value v_new_{sid}(void) {{")
             self.indent += 1
-            self.emit(f"S_{sid} *p = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
+            self.emit(f"S_{sid} *p = (S_{sid} *)v_zalloc(sizeof(S_{sid}));")
             self.emit("if (!p) v_die(VMSG_OOM);")
             for fname, ftype in fields:
                 self.emit(f"p->{self.c_field(fname)} = {self.zero_for(ftype)};")
@@ -1946,7 +1946,7 @@ class CGen:
             params = ", ".join(f"Value a{i}" for i in range(len(fields))) or "void"
             self.emit(f"Value v_make_{sid}({params}) {{")
             self.indent += 1
-            self.emit(f"S_{sid} *p = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
+            self.emit(f"S_{sid} *p = (S_{sid} *)v_zalloc(sizeof(S_{sid}));")
             self.emit("if (!p) v_die(VMSG_OOM);")
             for i, (fname, ftype) in enumerate(fields):
                 tag = self.field_tag(ftype)
@@ -1958,7 +1958,7 @@ class CGen:
                 self.emit(f"Value v_copy_{sid}(Value v) {{")
                 self.indent += 1
                 self.emit(f"S_{sid} *src = (S_{sid} *)v.u.p;")
-                self.emit(f"S_{sid} *dst = (S_{sid} *)calloc(1, sizeof(S_{sid}));")
+                self.emit(f"S_{sid} *dst = (S_{sid} *)v_zalloc(sizeof(S_{sid}));")
                 self.emit("if (!dst) v_die(VMSG_OOM);")
                 self.emit("if (src) *dst = *src;")
                 self.emit(f"return v_obj({T_OBJ + sid}, dst);")

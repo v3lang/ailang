@@ -8,6 +8,7 @@ module net.http
 
 import net
 import os
+import runtime
 import strings
 
 const server_name = 'vlang/0.4.0'
@@ -28,6 +29,9 @@ pub mut:
 	err        string
 	// timeout_ms > 0 时给每个已接受连接的读操作设超时（慢客户端不会一直占着）。
 	timeout_ms int
+	// scope_bytes > 0 时每个请求跑在一个运行时作用域里（块大小即此值），
+	// 响应写完就把这次请求分配的内存整块放掉。0 表示关掉（见 set_scope）。
+	scope_bytes int
 	// 已经请求停止（`stop()` 置位）。`run` 在下一轮 accept 前检查它。
 	stopped    bool
 }
@@ -37,6 +41,7 @@ pub fn serve(host string, port int) Server {
 	mut s := Server{}
 	s.host = host
 	s.port = port
+	s.scope_bytes = default_scope_bytes
 	s.listener = net.listen(host, port)
 	if !s.listener.ok() {
 		s.err = fill2(msg_err_bind, 'host', host, 'why', s.listener.err())
@@ -58,14 +63,26 @@ pub fn (s Server) serve_one(handler Handler) bool {
 	if !s.ok() {
 		return false
 	}
+	// 连接自己的对象（`TcpConn`、`peer()` 的字符串）是 accept 之后才建的，
+	// 生命周期比单个请求长，所以外面再包一层连接级作用域：连接关掉才整块放掉。
+	conn_scoped := s.scope_bytes > 0
+	if conn_scoped {
+		runtime.scope_begin(0)
+	}
 	c := s.listener.accept()
 	if !c.ok() {
+		if conn_scoped {
+			runtime.scope_end()
+		}
 		return false
 	}
 	if s.timeout_ms > 0 {
 		c.set_timeout(s.timeout_ms)
 	}
-	serve_conn(c, handler)
+	serve_conn_scoped(c, handler, s.scope_bytes)
+	if conn_scoped {
+		runtime.scope_end()
+	}
 	return true
 }
 // accept 循环。
@@ -79,14 +96,24 @@ pub fn (s Server) run(handler Handler) {
 		if s.stopped {
 			break
 		}
+		conn_scoped := s.scope_bytes > 0
+		if conn_scoped {
+			runtime.scope_begin(0)
+		}
 		c := s.listener.accept()
 		if !c.ok() {
+			if conn_scoped {
+				runtime.scope_end()
+			}
 			break
 		}
 		if s.timeout_ms > 0 {
 			c.set_timeout(s.timeout_ms)
 		}
-		serve_conn(c, handler)
+		serve_conn_scoped(c, handler, s.scope_bytes)
+		if conn_scoped {
+			runtime.scope_end()
+		}
 	}
 }
 
@@ -98,33 +125,71 @@ pub fn (mut s Server) stop() {
 
 // 处理一个已连上的 socket。HTTP/1.1 且没写 `Connection: close` 时继续读下一个请求，
 // 对端先关（读到空）就结束。
+//
+// 每个请求包在一个运行时作用域里（`runtime.scope_begin` / `scope_end`）：解析、
+// handler、响应拼装分配的东西在响应写完后整块放掉，常驻内存不随请求数增长。
+// **外面还有一层连接级作用域**（`run`/`serve_one`/`serve_conn`）：`TcpConn`、`peer()`
+// 这些按连接建的对象活到连接关掉，否则每来一条连接就在系统堆上留下约 100 字节
+// （实测新连接 4 × 24 B/请求，1,800 s 涨 27%，见 `docs/perf.md`）。
+// 作用域是**线程自有**的：如果 `run` 跑在 spawned 线程里，只有那个线程用 arena，
+// 工作线程照旧走系统分配器。要关掉这层（调试分配问题时）设 `set_scope(0)`。
 pub fn serve_conn(c net.TcpConn, handler Handler) {
+	// 连接级作用域：`c` 自身和它的字符串活到这条连接结束。
+	runtime.scope_begin(0)
+	serve_conn_scoped(c, handler, default_scope_bytes)
+	runtime.scope_end()
+}
+
+// default_scope_bytes 是每个请求作用域的块大小：一次请求 12–100 KiB，
+// 64 KiB 的块通常一到两个就够，块本身按需 malloc、作用域结束就还。
+pub const default_scope_bytes = 65536
+
+// set_scope 设每个请求作用域的块大小；0 表示不开作用域（一切走系统分配器，
+// 便于用分配器探针定位"谁在常驻"）。
+pub fn (mut s Server) set_scope(bytes int) {
+	s.scope_bytes = bytes
+}
+
+fn serve_conn_scoped(c net.TcpConn, handler Handler, scope_bytes int) {
 	mut keep := true
 	for keep {
+		mut scoped := false
+		if scope_bytes > 0 {
+			runtime.scope_begin(scope_bytes)
+			scoped = true
+		}
 		head := read_head(c)
-		if head.len == 0 {
-			break
-		}
-		parsed, perr := parse_request(head)
-		mut req := Request{}
-		req = parsed
-		req.peer = c.peer()
-		mut res := Response{}
-		if perr != '' {
-			res = error_response(400, perr)
-		} else {
-			if req.body_wanted > 0 {
-				req.body = read_body(c, req)
+		mut opened := head.len > 0
+		mut sent := true
+		if opened {
+			parsed, perr := parse_request(head)
+			mut req := Request{}
+			req = parsed
+			req.peer = c.peer()
+			mut res := Response{}
+			if perr != '' {
+				res = error_response(400, perr)
+			} else {
+				if req.body_wanted > 0 {
+					req.body = read_body(c, req)
+				}
+				if strings.to_lower(req.header('expect')) == '100-continue' {
+					c.write('HTTP/1.1 100 Continue\r\n\r\n')
+				}
+				res = handler.handle(req)
 			}
-			if strings.to_lower(req.header('expect')) == '100-continue' {
-				c.write('HTTP/1.1 100 Continue\r\n\r\n')
+			if c.write(response_text(res)) <= 0 {
+				sent = false
 			}
-			res = handler.handle(req)
+			// 可能在作用域内存里的判断，必须在 scope_end 之前做完。
+			if req.proto != 'HTTP/1.1' || strings.to_lower(req.header('connection')) == 'close' {
+				keep = false
+			}
 		}
-		if c.write(response_text(res)) <= 0 {
-			break
+		if scoped {
+			runtime.scope_end()
 		}
-		if req.proto != 'HTTP/1.1' || strings.to_lower(req.header('connection')) == 'close' {
+		if !opened || !sent {
 			keep = false
 		}
 	}
